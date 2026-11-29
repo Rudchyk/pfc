@@ -26,7 +26,12 @@ import { useGlobalLoading } from '@/providers/LoadingProvider';
 import { useNotifier } from '@/providers/NotificationProvider';
 
 import { mutateTodo } from './actions';
-import { DEFAULT_TODO_CATEGORY_CODE, type TodoCategory, type TodoItem, type TodoMutation } from './types';
+import {
+  DEFAULT_TODO_CATEGORY_CODE,
+  type TodoCategory,
+  type TodoItem,
+  type TodoMutation,
+} from './types';
 
 type Editor = { id?: string; title: string; categoryCode: string };
 

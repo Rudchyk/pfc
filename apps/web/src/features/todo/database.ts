@@ -1,6 +1,11 @@
 import 'server-only';
 
-import { createDatabase, registerTodoCategoryModel, registerTodoModel, todoCategories } from '@pfc/db';
+import {
+  createDatabase,
+  registerTodoCategoryModel,
+  registerTodoModel,
+  todoCategories,
+} from '@pfc/db';
 
 import type { TodoCategory, TodoItem } from './types';
 
