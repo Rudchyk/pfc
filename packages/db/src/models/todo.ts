@@ -9,7 +9,10 @@ type TodoAttributes = {
   updatedAt: Date;
 };
 
-type TodoCreationAttributes = Optional<TodoAttributes, 'completed' | 'categoryCode' | 'createdAt' | 'updatedAt'>;
+type TodoCreationAttributes = Optional<
+  TodoAttributes,
+  'completed' | 'categoryCode' | 'createdAt' | 'updatedAt'
+>;
 
 export function registerTodoModel(database: Sequelize) {
   return database.define<Model<TodoAttributes, TodoCreationAttributes>>(

@@ -31,8 +31,7 @@ export function findSeedSet(name: string | undefined): SeedSet {
 }
 
 type SeedInvocation =
-  | { command: 'list' }
-  | { command: 'plan' | 'apply' | 'remove'; set: SeedSet; db: string };
+  { command: 'list' } | { command: 'plan' | 'apply' | 'remove'; set: SeedSet; db: string };
 
 export function parseSeedInvocation(argv: string[]): SeedInvocation {
   const { values, positionals, tokens } = parseArgs({
@@ -74,7 +73,13 @@ export function planSeed(set: SeedSet, stored: readonly StoredSeedRow[]) {
     return {
       code: row.code,
       apply: !existing ? 'insert' : owned ? 'unchanged' : 'conflict',
-      remove: !existing ? 'absent' : !owned ? 'conflict' : existing.referenced ? 'referenced' : 'delete',
+      remove: !existing
+        ? 'absent'
+        : !owned
+          ? 'conflict'
+          : existing.referenced
+            ? 'referenced'
+            : 'delete',
     } as const;
   });
   const unexpectedOwned = stored

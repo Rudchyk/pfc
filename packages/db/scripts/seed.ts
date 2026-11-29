@@ -6,9 +6,18 @@ import { DatabaseOperationError, resolveLocalTarget } from '../src/target.ts';
 try {
   const invocation = parseSeedInvocation(process.argv.slice(2));
   if (invocation.command === 'list') {
-    console.log(JSON.stringify(seedSets.map(({ name, kind, version, rows }) => ({
-      name, kind, version, rows: rows.length,
-    })), null, 2));
+    console.log(
+      JSON.stringify(
+        seedSets.map(({ name, kind, version, rows }) => ({
+          name,
+          kind,
+          version,
+          rows: rows.length,
+        })),
+        null,
+        2,
+      ),
+    );
   } else {
     const target = resolveLocalTarget(invocation.db, process.env);
     const result = await withVerifiedDatabase(target, (database) =>
@@ -18,8 +27,11 @@ try {
     console.log('[PASS] seed ' + invocation.command + ': ' + target.name);
   }
 } catch (error) {
-  console.error('[FAIL] ' + (error instanceof DatabaseOperationError
-    ? error.message
-    : 'Seed operation failed; check arguments, configuration, migrations and local PostgreSQL.'));
+  console.error(
+    '[FAIL] ' +
+      (error instanceof DatabaseOperationError
+        ? error.message
+        : 'Seed operation failed; check arguments, configuration, migrations and local PostgreSQL.'),
+  );
   process.exitCode = 1;
 }

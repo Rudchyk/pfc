@@ -30,16 +30,21 @@ export async function runSeed(
 ) {
   const status = await migrationStatus(database);
   if (status.pending.length || status.unknown.length) {
-    throw new DatabaseOperationError('Apply and verify all known migrations before seed operations.');
+    throw new DatabaseOperationError(
+      'Apply and verify all known migrations before seed operations.',
+    );
   }
   return database.transaction(async (transaction) => {
     if (command === 'plan') {
       await database.query('SET TRANSACTION READ ONLY', { transaction });
     } else {
       // Serialize reference writes and prevent concurrent TODO changes during removal checks.
-      await database.query('LOCK TABLE public.todo_categories, public.todos IN SHARE ROW EXCLUSIVE MODE', {
-        transaction,
-      });
+      await database.query(
+        'LOCK TABLE public.todo_categories, public.todos IN SHARE ROW EXCLUSIVE MODE',
+        {
+          transaction,
+        },
+      );
     }
     const plan = planSeed(set, await readRows(database, transaction, set));
     if (command === 'plan') return plan;
@@ -51,7 +56,9 @@ export async function runSeed(
           : item.remove === 'conflict' || item.remove === 'referenced',
       )
     ) {
-      throw new DatabaseOperationError('Seed conflict or referenced category; run seed plan. No changes applied.');
+      throw new DatabaseOperationError(
+        'Seed conflict or referenced category; run seed plan. No changes applied.',
+      );
     }
     let changed = 0;
     for (const item of plan.items) {
@@ -75,9 +82,13 @@ export async function runSeed(
     const after = planSeed(set, await readRows(database, transaction, set));
     if (
       after.unexpectedOwned.length ||
-      after.items.some((item) => command === 'apply' ? item.apply !== 'unchanged' : item.remove !== 'absent')
+      after.items.some((item) =>
+        command === 'apply' ? item.apply !== 'unchanged' : item.remove !== 'absent',
+      )
     ) {
-      throw new DatabaseOperationError('Seed post-operation verification failed; transaction rolled back.');
+      throw new DatabaseOperationError(
+        'Seed post-operation verification failed; transaction rolled back.',
+      );
     }
     return { ...plan, changed };
   });
