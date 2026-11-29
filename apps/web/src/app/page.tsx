@@ -4,18 +4,19 @@ import Typography from '@mui/material/Typography';
 import { connection } from 'next/server';
 
 import { TodoList } from '@/features/todo/TodoList';
-import { listTodos, todoEnabled } from '@/features/todo/database';
-import type { TodoItem } from '@/features/todo/types';
+import { categoriesReady, listCategories, listTodos, todoEnabled } from '@/features/todo/database';
+import type { TodoCategory, TodoItem } from '@/features/todo/types';
 
 export default async function Home() {
   await connection();
 
-  let todos: TodoItem[] | null = null;
+  let data: { todos: TodoItem[]; categories: TodoCategory[] } | null = null;
   const enabled = todoEnabled();
 
   if (enabled) {
     try {
-      todos = await listTodos();
+      const [todos, categories] = await Promise.all([listTodos(), listCategories()]);
+      data = { todos, categories };
     } catch {
       // Do not reveal database configuration or driver errors to the browser.
     }
@@ -29,13 +30,17 @@ export default async function Home() {
       <Typography color="text.secondary">Базовий вебзастосунок Next.js та Material UI.</Typography>
       {!enabled ? (
         <Alert severity="info">Модуль TODO доступний у локальному режимі розробки.</Alert>
-      ) : todos === null ? (
+      ) : data === null ? (
         <Alert severity="error">
           Не вдалося завантажити задачі. Перевірте налаштування БД і міграції, а потім оновіть
           сторінку.
         </Alert>
       ) : (
-        <TodoList todos={todos} />
+        <TodoList
+          todos={data.todos}
+          categories={data.categories}
+          categoriesAvailable={categoriesReady(data.categories)}
+        />
       )}
     </Stack>
   );
