@@ -26,7 +26,7 @@
     "db:migrate": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts migrate",
     "db:backup": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts backup",
     "db:restore": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts restore",
-    "db:check": "node --test packages/db/src/target.test.ts packages/db/src/workflows.test.ts packages/db/src/seed-plan.test.ts packages/db/src/content-plan.test.ts",
+    "db:check": "node --test \"packages/db/src/**/*.unit.test.ts\"",
     "db:clone": "dotenv --no-expand -e .env.local -- node packages/db/scripts/db.ts clone",
     "dev:web:branch": "dotenv --no-expand -e .env.local -- node scripts/dev-web.mjs branch",
     "db:seed:list": "node packages/db/scripts/seed.ts list",
@@ -35,7 +35,8 @@
     "db:seed:remove": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/seed.ts remove",
     "db:content:validate": "node packages/db/scripts/content.ts validate",
     "db:content:plan": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/content.ts plan",
-    "db:content:apply": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/content.ts apply"
+    "db:content:apply": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/content.ts apply",
+    "test:unit": "node --test \"scripts/**/*.unit.test.mjs\" \"packages/*/src/**/*.unit.test.ts\" \"apps/*/src/**/*.unit.test.ts\""
   },
   "engines": {
     "node": ">=24 <25",
