@@ -17,3 +17,7 @@
 
 - Before linting, configuring quality checks, or committing changes, follow
   [Linting and Git Hooks](docs/agents/linting.md).
+
+## Environment Configuration
+
+- Before proposing or implementing any environment configuration changes, follow the [Environment Configuration](docs/agents/environment.md) rules.

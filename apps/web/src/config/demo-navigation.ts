@@ -2,6 +2,11 @@ export const globalErrorDemoPath = '/demo/global-error';
 
 export const demoNavigation = [
   {
+    href: '/demo/envs',
+    label: 'Змінні середовища',
+    description: 'Демонстрація підвантаження змінних середовища.',
+  },
+  {
     href: '/demo/404',
     label: '404',
     description: 'Справжня сторінка для неіснуючого маршруту.',
