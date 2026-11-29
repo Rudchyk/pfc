@@ -5,12 +5,12 @@
 The repository root and each application under `apps/`
 use the following environment files:
 
-| File                    | Required | Purpose                            |
-| ----------------------- | -------- | ---------------------------------- |
-| `.env.example`          | Yes      | Environment configuration template |
-| `.env.local`            | No       | Local environment configuration    |
-| `.env.qa.local.example` | Yes      | QA configuration template          |
-| `.env.qa.local`         | No       | Local QA configuration             |
+| File              | Required | Purpose                            |
+| ----------------- | -------- | ---------------------------------- |
+| `.env.example`    | Yes      | Environment configuration template |
+| `.env.local`      | No       | Local environment configuration    |
+| `.env.qa.example` | Yes      | QA configuration template          |
+| `.env.qa.local`   | No       | Local QA configuration             |
 
 Shared environment configuration belongs to the repository root.
 

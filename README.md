@@ -144,7 +144,7 @@ cp -n apps/web/.env.qa.example apps/web/.env.qa.local
 Для QA — лише за потреби:
 
 ```bash
-cp -n apps/web/.env.example apps/web/.env.local
+cp -n .env.qa.example .env.qa.local
 cp -n apps/web/.env.qa.example apps/web/.env.qa.local
 ```
 
