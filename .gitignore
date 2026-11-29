@@ -42,3 +42,10 @@ coverage/
 
 # Database backups
 /packages/db/backups/
+
+# CMS-first: ignore real import packages; track only the synthetic example files
+/packages/db/content/*
+!/packages/db/content/todo-example/
+/packages/db/content/todo-example/*
+!/packages/db/content/todo-example/manifest.json
+!/packages/db/content/todo-example/data.json
