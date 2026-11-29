@@ -26,7 +26,17 @@ test('create rejects invalid titles and category code formats', () => {
   for (const title of ['', '   ', 'a'.repeat(256), 'a\0b', null, 123]) {
     assert.equal(parseTodoMutation({ type: 'create', title, categoryCode: 'other' }), null);
   }
-  for (const categoryCode of [undefined, null, '', ' Other', 'other ', 'A', '-other', 'home--garden', 'a'.repeat(65)]) {
+  for (const categoryCode of [
+    undefined,
+    null,
+    '',
+    ' Other',
+    'other ',
+    'A',
+    '-other',
+    'home--garden',
+    'a'.repeat(65),
+  ]) {
     assert.equal(parseTodoMutation({ type: 'create', title: 'Task', categoryCode }), null);
   }
 });
