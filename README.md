@@ -157,3 +157,26 @@ dotenv-cli.
 Turborepo працює в Loose Mode.
 
 Детальні правила: [Environment Configuration](docs/agents/environment.md).
+
+
+## PostgreSQL
+
+Спільний серверний пакет — `packages/db`. Для локальної розробки створіть бази `pfc` та `pfc_test` у pgAdmin або PostgreSQL CLI. Можна використовувати наявного локального користувача PostgreSQL. На staging і production застосовуються окремі обмежені ролі та процедури.
+
+У кореневому `.env.local` задайте `DATABASE_URL` для `pfc`, у `.env.qa.local` — `TEST_DATABASE_URL` для `pfc_test`. Використовуйте локальний TCP endpoint (`127.0.0.1` або `localhost`) і URL-кодування пароля. Для явних операцій DB CLI завантажує обидва root-файли через dotenv-cli, але вибирає лише відповідний URL за цільовою назвою. Звичайні dev/build/start не завантажують QA-файл.
+
+Додаткові локальні цілі: `pfc_dev_*` і `pfc_test_*` відповідно. Вони використовують той самий локальний сервер і користувача свого профілю. Немає автоматичного створення баз або fallback до робочої БД.
+
+| Команда | Призначення |
+| --- | --- |
+| `pnpm db:check` | DB-free перевірка захисту цільової БД |
+| `pnpm db:create --db=pfc_dev_example` | Явне створення БД |
+| `pnpm db:status --db=pfc_test` | Статус міграцій без змін |
+| `pnpm db:migrate --db=pfc_test` | Застосування міграцій |
+| `pnpm db:backup --db=pfc` | Custom-format дамп і SHA-256 |
+| `pnpm db:restore --db=pfc_test_restore --confirm=pfc_test_restore --file=PATH` | Відновлення в порожню БД |
+| `pnpm db:drop --db=pfc_dev_example --confirm=pfc_dev_example` | Видалення явно підтвердженої БД |
+
+Для backup/restore потрібні `pg_dump` та `pg_restore` у PATH. Стандартна директорія — `packages/db/backups/<database>/`, виключена з Git. Необов'язкова `DATABASE_BACKUP_DIR` перевизначає корінь зберігання; відносний шлях визначається від кореня репозиторію. Інший шлях усередині репозиторію поза канонічною директорією не дозволяється. Використовуйте лише довірені архіви із сусіднім файлом `.sha256`. `--file` — абсолютний або відносний до репозиторію шлях до дампа. Restore не переносить вихідних власників та ACL і не очищає цільову БД. Перед міграцією чи відновленням зупиніть конкурентні операції.
+
+Детальні правила: [Database Configuration and Operations](docs/agents/database.md).

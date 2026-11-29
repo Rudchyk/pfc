@@ -19,7 +19,14 @@
     "typecheck:web": "turbo run typecheck --filter=@pfc/web",
     "format:web": "turbo run format --filter=@pfc/web",
     "format:check:web": "turbo run format:check --filter=@pfc/web",
-    "env:check": "node scripts/env-check.mjs"
+    "env:check": "node scripts/env-check.mjs",
+    "db:create": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts create",
+    "db:drop": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts drop",
+    "db:status": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts status",
+    "db:migrate": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts migrate",
+    "db:backup": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts backup",
+    "db:restore": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts restore",
+    "db:check": "node --test packages/db/src/target.test.ts"
   },
   "engines": {
     "node": ">=24 <25",
