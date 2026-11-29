@@ -30,7 +30,11 @@ export function findSeedSet(name: string | undefined): SeedSet {
   return set;
 }
 
-export function parseSeedInvocation(argv: string[]) {
+type SeedInvocation =
+  | { command: 'list' }
+  | { command: 'plan' | 'apply' | 'remove'; set: SeedSet; db: string };
+
+export function parseSeedInvocation(argv: string[]): SeedInvocation {
   const { values, positionals, tokens } = parseArgs({
     args: argv,
     options: { db: { type: 'string' }, set: { type: 'string' }, confirm: { type: 'string' } },
@@ -46,7 +50,7 @@ export function parseSeedInvocation(argv: string[]) {
   if (positionals.length !== 1) throw new DatabaseOperationError('Expected a seed command.');
   if (command === 'list') {
     if (options.length) throw new DatabaseOperationError('Seed list accepts no options.');
-    return { command } as const;
+    return { command };
   }
   if (command !== 'plan' && command !== 'apply' && command !== 'remove') {
     throw new DatabaseOperationError('Expected list, plan, apply or remove.');
