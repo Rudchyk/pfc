@@ -14,6 +14,7 @@
 - Preserve real components and relevant providers when practical; mock only external boundaries. Explicitly reset mocks, clean up rendered trees and restore modified global state between tests.
 - Cover representative success, failure and boundary cases. Use specific assertions. Do not introduce arbitrary coverage targets or duplicate equivalent tests.
 - Use explicit suite commands and scoped runs. The default test command runs only DB-free unit and component suites, without build or database prerequisites.
+- For a specific test file, test name, workspace or diagnostic run, use existing runner arguments or direct project-local CLI commands (for example, `node --test <file>` or `pnpm --filter @pfc/web test:component <file> -t <name>`). Do not add permanent `package.json` scripts for individual tests, features, issues or temporary verification. Follow the root Package Scripts rules.
 - Integration and end-to-end tests require separately approved execution and isolation rules. Follow [Database Configuration and Operations](database.md) before accessing any actual database.
 - Keep test dependencies local to their owning workspace, pin versions and commit the package-manager-generated lockfile. Do not fabricate lockfile entries.
 - Record the exact commands, tested revision, suite discovery and actual results. Report PASS, FAIL, NOT RUN and BLOCKED accurately; do not infer a successful suite from lint or typecheck.

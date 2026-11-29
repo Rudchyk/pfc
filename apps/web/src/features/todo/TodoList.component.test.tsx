@@ -111,7 +111,7 @@ test('delete requires confirmation and cancellation sends no mutation', async ()
   expect(action).not.toHaveBeenCalled();
   await user.click(remove);
   dialog = screen.getByRole('dialog', { name: 'Видалити задачу?' });
-  await user.click(within(dialog).getByRole('button', { name: 'Видалити', exact: true }));
+  await user.click(within(dialog).getByRole('button', { name: 'Видалити' }));
   expect(action).toHaveBeenCalledExactlyOnceWith({ type: 'delete', id: item.id });
   expect(await screen.findByText('Задачу видалено.')).toBeInTheDocument();
 });
