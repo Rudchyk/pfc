@@ -35,3 +35,13 @@
 
 - Follow CMS-first: keep real content out of Git; track only explicitly approved synthetic import examples.
 - Before preparing or importing content, follow [Content Import Lifecycle](docs/agents/content-import.md).
+
+## Testing
+
+- Before adding, changing or running tests, follow [Testing](docs/agents/testing.md).
+
+## Package Scripts
+
+- Keep `package.json` scripts minimal, stable and reusable. Add scripts only for canonical recurring workflows that provide a meaningful repository-wide or workspace-level entry point.
+- Reuse existing commands and native CLI arguments, filters or file paths for scoped checks and one-off operations. Do not add task-specific, temporary, redundant or narrowly scoped scripts merely to run a check.
+- Before adding a script, inspect existing scripts and tool capabilities; justify a new permanent entry point and obtain owner approval. Do not duplicate commands across workspaces unless required for orchestration.
