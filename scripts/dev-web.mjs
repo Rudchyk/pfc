@@ -61,9 +61,8 @@ async function main({ mode, port, branch }) {
   let env = { ...process.env };
 
   if (mode === 'branch') {
-    const { branchDatabaseName, resolveLocalTarget, DatabaseOperationError } = await import(
-      '../packages/db/src/target.ts'
-    );
+    const { branchDatabaseName, resolveLocalTarget, DatabaseOperationError } =
+      await import('../packages/db/src/target.ts');
     const { withVerifiedDatabase } = await import('../packages/db/src/operations.ts');
     try {
       const target = resolveLocalTarget(branchDatabaseName(branch), env);
