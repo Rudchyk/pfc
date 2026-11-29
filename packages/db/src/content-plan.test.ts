@@ -21,7 +21,7 @@ const categories = todoCategories.rows.map((category) => category.code);
 
 test('example content package contains exactly three distinct TODOs', async () => {
   const content = await loadContentPackage(
-    fileURLToPath(new URL('../../../content/todo-example', import.meta.url)),
+    fileURLToPath(new URL('../content/todo-example', import.meta.url)),
   );
   assert.equal(content.rows.length, 3);
   assert.deepEqual(
@@ -51,7 +51,8 @@ test('content validation rejects invalid manifests, rows and duplicate identitie
 
 test('content CLI separates DB-free validation, preview and confirmed writes', () => {
   assert.equal(
-    parseContentInvocation(['validate', '--package=content/todo-example']).command,
+    parseContentInvocation(['validate', '--package=packages/db/content/todo-example'])
+      .command,
     'validate',
   );
   assert.equal(parseContentInvocation(['plan', '--package=x', '--db=pfc_dev_16']).command, 'plan');
