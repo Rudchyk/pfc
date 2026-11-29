@@ -13,12 +13,12 @@
 
 - The agent MUST use a project-specific lowercase database prefix and the following local naming convention:
 
-  | Purpose | Name |
-  | --- | --- |
-  | Persistent working database | `<project>` |
-  | Persistent integration database | `<project>_test` |
-  | Temporary development database | `<project>_dev_<suffix>` |
-  | Temporary integration database | `<project>_test_<suffix>` |
+  | Purpose                         | Name                      |
+  | ------------------------------- | ------------------------- |
+  | Persistent working database     | `<project>`               |
+  | Persistent integration database | `<project>_test`          |
+  | Temporary development database  | `<project>_dev_<suffix>`  |
+  | Temporary integration database  | `<project>_test_<suffix>` |
 
 - Database names MUST use lowercase ASCII letters, digits and underscores and MUST NOT exceed PostgreSQL's 63-byte identifier limit.
 - For issue-linked branch databases, the suffix MUST be the issue number extracted from the approved Git branch naming convention, for example `feat/11-todo-crud` maps to `<project>_dev_11` and optionally `<project>_test_11`.

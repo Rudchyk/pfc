@@ -1,7 +1,13 @@
 import { QueryTypes, type Sequelize } from 'sequelize';
 
 import { createDatabase } from './connection.ts';
-import { assertIdentity, DatabaseOperationError, maintenanceTarget, type DatabaseIdentity, type DatabaseTarget } from './target.ts';
+import {
+  assertIdentity,
+  DatabaseOperationError,
+  maintenanceTarget,
+  type DatabaseIdentity,
+  type DatabaseTarget,
+} from './target.ts';
 
 export async function withVerifiedDatabase<T>(
   target: DatabaseTarget,

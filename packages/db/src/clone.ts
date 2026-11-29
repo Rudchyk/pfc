@@ -19,8 +19,7 @@ export async function cloneBranchDatabase(branch: string | undefined, env: NodeJ
       return file;
     },
     create: () => createLocalDatabase(target),
-    restore: (file) =>
-      withVerifiedDatabase(target, (database) => restore(database, target, file)),
+    restore: (file) => withVerifiedDatabase(target, (database) => restore(database, target, file)),
   });
 
   return { name: target.name, archive };

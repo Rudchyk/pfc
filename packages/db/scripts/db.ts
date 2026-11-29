@@ -22,7 +22,9 @@ async function main(): Promise<void> {
     positionals.length !== 1 ||
     !['create', 'drop', 'status', 'migrate', 'backup', 'restore', 'clone'].includes(command)
   ) {
-    throw new DatabaseOperationError('Expected create, drop, status, migrate, backup, restore or clone.');
+    throw new DatabaseOperationError(
+      'Expected create, drop, status, migrate, backup, restore or clone.',
+    );
   }
 
   if (command === 'clone') {
