@@ -1,7 +1,7 @@
 'use client';
 
 import AddIcon from '@mui/icons-material/Add';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -79,7 +79,7 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
       <Stack spacing={2}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between' }}>
           <Box>
             <Typography variant="h5" component="h2">
               Мої задачі
@@ -146,7 +146,7 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
                   color="error"
                   onClick={() => setDeleting(todo)}
                 >
-                  <DeleteOutlineIcon />
+                  <DeleteOutlinedIcon />
                 </IconButton>
               </ListItem>
             ))}
