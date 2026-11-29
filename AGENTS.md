@@ -30,3 +30,7 @@
 ## Seed Data
 
 - Before defining or operating seed data, follow [Seed Data Lifecycle](docs/agents/seeds.md).
+
+## Content Import
+
+- Before preparing or importing content, follow [Content Import Lifecycle](docs/agents/content-import.md).

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "f1ac5723-6bb6-48a3-a02a-39bdcba1cc01",
+    "title": "Придбати ноутбук",
+    "categoryCode": "electronics",
+    "completed": false
+  },
+  {
+    "id": "f1ac5723-6bb6-48a3-a02a-39bdcba1cc02",
+    "title": "Купити садові рукавички",
+    "categoryCode": "home-garden",
+    "completed": false
+  },
+  {
+    "id": "f1ac5723-6bb6-48a3-a02a-39bdcba1cc03",
+    "title": "Придбати подарунок",
+    "categoryCode": "other",
+    "completed": false
+  }
+]
