@@ -10,7 +10,7 @@
     "lint:fix": "eslint . --fix",
     "prepare": "husky",
     "dev": "dotenv -e .env.local -- turbo run dev",
-    "dev:web": "dotenv -e .env.local -- turbo run dev --filter=@pfc/web",
+    "dev:web": "dotenv -e .env.local -- node scripts/dev-web.mjs working",
     "build": "turbo run build",
     "build:web": "turbo run build --filter=@pfc/web",
     "start:web": "pnpm --filter @pfc/web start",
@@ -28,7 +28,7 @@
     "db:restore": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/db.ts restore",
     "db:check": "node --test packages/db/src/target.test.ts packages/db/src/workflows.test.ts",
     "db:clone": "dotenv --no-expand -e .env.local -- node packages/db/scripts/db.ts clone",
-    "dev:web:branch": "dotenv --no-expand -e .env.local -- node packages/db/scripts/dev-web-branch.ts"
+    "dev:web:branch": "dotenv --no-expand -e .env.local -- node scripts/dev-web.mjs branch"
   },
   "engines": {
     "node": ">=24 <25",
