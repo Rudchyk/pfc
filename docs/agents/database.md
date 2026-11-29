@@ -58,7 +58,8 @@
 
 - Integration tests MUST use an explicitly verified test database, never a working database or its real-user data.
 - Each test MUST clean up its own test data after execution, on success or failure, including partial setup failures. Use transaction rollback where applicable or explicit scoped cleanup in teardown/finally.
-- Cleanup MUST preserve schema, migration ledger, baseline seed data and unrelated data. Do not truncate or drop persistent databases as a routine cleanup mechanism.
+- The persistent integration database MUST be schema-only between runs: all known migrations applied, no manually preloaded reference/demo seeds, imported content or test fixtures. Cleanup MUST preserve schema, migration ledger and unrelated data. Do not truncate or drop persistent databases as a routine cleanup mechanism.
+- Verify the empty application-data baseline and unchanged migration ledger before/after cases. Fail closed on unexpected rows; never delete them to make a test pass. Stop concurrent writers and lifecycle operations before integration execution; an advisory lock prevents overlapping cooperating runners only.
 - Cleanup failure MUST fail the test run and be reported; the agent MUST NOT proceed with a contaminated test database until the issue is resolved.
 
 ## Temporary Database Lifecycle

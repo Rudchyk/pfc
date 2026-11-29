@@ -10,6 +10,6 @@
 - Require migrated schema, stop concurrent writers and lifecycle operations, and apply or remove atomically. Recheck the plan within the write transaction; verify the result before commit.
 - Applying an identical owned set must be idempotent. Conflicting manual, modified or differently versioned records must fail closed. Do not silently overwrite, adopt, delete or upgrade them.
 - Removal must only affect verified owned, unchanged, unreferenced rows. Preserve user data and refuse unsafe removal. A required default reference must not be removed when legacy records depend on it.
-- Do not auto-seed on import, build, startup, migration or test. Use separately approved deployment procedures for remote environments.
+- Do not auto-seed on import, build, startup, migration or generic test startup. The integration database has no persistent seeds; individual integration cases may explicitly apply required sets in controlled setup and remove them in teardown. Use separately approved deployment procedures for remote environments.
 - Missing required seed data must be visible and actionable; do not silently synthesize missing database records in the UI.
 - Verify plan, apply, repeat, conflict and removal with authorized isolated data. Record evidence and distinguish unexecuted checks.

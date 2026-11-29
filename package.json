@@ -38,7 +38,8 @@
     "db:content:apply": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/content.ts apply",
     "test:unit": "node --test \"scripts/**/*.unit.test.mjs\" \"packages/*/src/**/*.unit.test.ts\" \"apps/*/src/**/*.unit.test.ts\"",
     "test:component": "pnpm --filter @pfc/web test:component",
-    "test": "pnpm test:unit && pnpm test:component"
+    "test": "pnpm test:unit && pnpm test:component",
+    "test:integration": "dotenv --no-expand -e .env.qa.local -- node packages/db/src/database.integration.test.ts"
   },
   "engines": {
     "node": ">=24 <25",
