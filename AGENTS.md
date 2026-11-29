@@ -26,3 +26,7 @@
 
 - Before proposing or implementing database changes or accessing a database, follow
   [Database Configuration and Operations](docs/agents/database.md).
+
+## Seed Data
+
+- Before defining or operating seed data, follow [Seed Data Lifecycle](docs/agents/seeds.md).
