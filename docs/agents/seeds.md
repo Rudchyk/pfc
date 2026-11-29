@@ -2,6 +2,7 @@
 
 - Keep schema migrations, versioned seed sets, real content imports and per-test fixtures independent.
 - Reference seeds supply required stable lookup data; demo seeds supply optional synthetic examples. Never use real user data as demo seeds.
+- Track versioned reference and synthetic demo seed definitions in Git. Never use seeds to store or synchronize real CMS-managed content; follow [Content Import Lifecycle](content-import.md).
 - Keep seed definitions in the database package, grouped by purpose. Register named sets explicitly. Select a single set by name; never implicitly apply all.
 - Use stable identities, a versioned definition and explicit ownership. Do not infer ownership from matching labels or keys alone.
 - List registered sets without database access. Plan against the explicitly verified target without mutations; report proposed changes and conflicts.
