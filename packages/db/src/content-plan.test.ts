@@ -51,8 +51,7 @@ test('content validation rejects invalid manifests, rows and duplicate identitie
 
 test('content CLI separates DB-free validation, preview and confirmed writes', () => {
   assert.equal(
-    parseContentInvocation(['validate', '--package=packages/db/content/todo-example'])
-      .command,
+    parseContentInvocation(['validate', '--package=packages/db/content/todo-example']).command,
     'validate',
   );
   assert.equal(parseContentInvocation(['plan', '--package=x', '--db=pfc_dev_16']).command, 'plan');
