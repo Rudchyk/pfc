@@ -2,11 +2,12 @@ import { QueryTypes, type Sequelize } from 'sequelize';
 import { SequelizeStorage, Umzug } from 'umzug';
 
 import { baseline } from '../migrations/0001-baseline.ts';
+import { createTodos } from '../migrations/0002-create-todos.ts';
 import { backup, verifyBackup } from './backup.ts';
 import type { DatabaseTarget } from './target.ts';
 import { runMigrationFlow } from './workflows.ts';
 
-const migrations = [baseline];
+const migrations = [baseline, createTodos];
 
 export async function migrationStatus(database: Sequelize) {
   // SequelizeStorage.executed() may initialize its table; status must stay read-only.

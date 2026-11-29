@@ -4,6 +4,8 @@ import process from 'node:process';
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  transpilePackages: ['@pfc/db'],
+  serverExternalPackages: ['sequelize', 'pg', 'pg-hstore'],
   // The workspace scripts execute from the application directory.
   outputFileTracingRoot: resolve(process.cwd(), '../..'),
 };
