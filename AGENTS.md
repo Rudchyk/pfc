@@ -35,3 +35,7 @@
 
 - Follow CMS-first: keep real content out of Git; track only explicitly approved synthetic import examples.
 - Before preparing or importing content, follow [Content Import Lifecycle](docs/agents/content-import.md).
+
+## Testing
+
+- Before adding, changing or running tests, follow [Testing](docs/agents/testing.md).

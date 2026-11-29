@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "format": "prettier --ignore-path ../../.prettierignore --write .",
-    "format:check": "prettier --ignore-path ../../.prettierignore --check ."
+    "format:check": "prettier --ignore-path ../../.prettierignore --check .",
+    "test:component": "vitest run --config vitest.config.mts"
   },
   "dependencies": {
     "@emotion/cache": "11.14.0",

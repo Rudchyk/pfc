@@ -112,7 +112,7 @@ pnpm start:web
 - `useNotifier()` — черга сповіщень; виклик `notify('Повідомлення', 'success')`.
 - `useGlobalLoading()` — початок операції повертає функцію завершення; викликати її у `finally`. Індикатор не приховується, доки всі активні операції не завершені.
 
-Тести (Vitest, Playwright) і Lighthouse ще не підключено.
+Unit- і component-тести підключено; інтеграційні тести, Playwright і Lighthouse реалізуються окремо.
 
 ### TODO
 
@@ -275,3 +275,27 @@ pnpm db:content:apply --db=pfc_dev_16 --package=packages/db/content/todo-example
 Політика insert-only: відсутній UUID — insert, ідентичний запис — unchanged, відмінні дані або відсутня категорія — блокування всього пакета. Перший імпорт прикладу в порожній щодо цих UUID стан додає три записи (`changed: 3`), повторний — нуль. Імпорт не перезаписує та не видаляє користувацькі записи, не публікує контент і не запускається автоматично.
 
 Детальні правила: [Content Import Lifecycle](docs/agents/content-import.md).
+
+## Тестування
+
+Unit-тести використовують вбудований `node:test`, component-тести React — Vitest, jsdom і React Testing Library. Обидва набори працюють без PostgreSQL, секретів, dev-сервера та production-збірки.
+
+```bash
+pnpm test:unit
+pnpm test:component
+pnpm test
+pnpm db:check
+```
+
+`test:unit` запускає лише файли `*.unit.test.ts` у `apps/*/src` і `packages/*/src` та `*.unit.test.mjs` у `scripts/`. `db:check` залишено для окремої DB-free перевірки пакета БД. `test:component` запускає лише `*.component.test.tsx` у web; `test` послідовно запускає обидва набори.
+
+Для цільової перевірки:
+
+```bash
+node --test apps/web/src/features/todo/validation.unit.test.ts
+pnpm --filter @pfc/web test:component src/features/todo/TodoList.component.test.tsx
+```
+
+Component-тести використовують синтетичні props, реальні MUI-компоненти та провайдери, але підміняють серверну дію. Інтеграційні `*.integration.test.ts` та Playwright `*.spec.ts` не входять до цих наборів. Реальна БД використовується лише в окремо погодженому інтеграційному тестуванні.
+
+Детальні правила: [Testing](docs/agents/testing.md).

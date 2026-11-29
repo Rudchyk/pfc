@@ -36,7 +36,9 @@
     "db:content:validate": "node packages/db/scripts/content.ts validate",
     "db:content:plan": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/content.ts plan",
     "db:content:apply": "dotenv --no-expand -e .env.local -e .env.qa.local -- node packages/db/scripts/content.ts apply",
-    "test:unit": "node --test \"scripts/**/*.unit.test.mjs\" \"packages/*/src/**/*.unit.test.ts\" \"apps/*/src/**/*.unit.test.ts\""
+    "test:unit": "node --test \"scripts/**/*.unit.test.mjs\" \"packages/*/src/**/*.unit.test.ts\" \"apps/*/src/**/*.unit.test.ts\"",
+    "test:component": "pnpm --filter @pfc/web test:component",
+    "test": "pnpm test:unit && pnpm test:component"
   },
   "engines": {
     "node": ">=24 <25",
