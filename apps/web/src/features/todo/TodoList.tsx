@@ -79,7 +79,11 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
       <Stack spacing={2}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between' }}>
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={2}
+          sx={{ justifyContent: 'space-between' }}
+        >
           <Box>
             <Typography variant="h5" component="h2">
               Мої задачі
@@ -156,7 +160,9 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
 
       <Dialog
         open={editor !== null}
-        onClose={() => { if (!busy) setEditor(null); }}
+        onClose={() => {
+          if (!busy) setEditor(null);
+        }}
         fullWidth
         maxWidth="xs"
         aria-labelledby="todo-editor-title"
@@ -177,12 +183,14 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
               slotProps={{ htmlInput: { maxLength: 255 } }}
               onChange={(event) => {
                 const title = event.target.value;
-                setEditor((current) => current ? { ...current, title } : null);
+                setEditor((current) => (current ? { ...current, title } : null));
               }}
             />
           </DialogContent>
           <DialogActions>
-            <Button disabled={busy} onClick={() => setEditor(null)}>Скасувати</Button>
+            <Button disabled={busy} onClick={() => setEditor(null)}>
+              Скасувати
+            </Button>
             <Button type="submit" variant="contained" disabled={busy || !editor?.title.trim()}>
               Зберегти
             </Button>
@@ -192,7 +200,9 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
 
       <Dialog
         open={deleting !== null}
-        onClose={() => { if (!busy) setDeleting(null); }}
+        onClose={() => {
+          if (!busy) setDeleting(null);
+        }}
         fullWidth
         maxWidth="xs"
         aria-labelledby="todo-delete-title"
@@ -205,7 +215,9 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button autoFocus disabled={busy} onClick={() => setDeleting(null)}>Скасувати</Button>
+          <Button autoFocus disabled={busy} onClick={() => setDeleting(null)}>
+            Скасувати
+          </Button>
           <Button
             disabled={busy}
             color="error"

@@ -24,7 +24,10 @@ export function getTodoModel() {
 export async function listTodos(): Promise<TodoItem[]> {
   const rows = await getTodoModel().findAll({
     attributes: ['id', 'title', 'completed'],
-    order: [['createdAt', 'ASC'], ['id', 'ASC']],
+    order: [
+      ['createdAt', 'ASC'],
+      ['id', 'ASC'],
+    ],
   });
   return rows.map((row) => ({
     id: row.getDataValue('id'),
