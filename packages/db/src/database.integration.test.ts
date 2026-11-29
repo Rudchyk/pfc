@@ -89,6 +89,7 @@ test('PostgreSQL integration', async (t) => {
           }) => Promise<void>,
         ) {
           await verifyBaseline();
+          let cleanupFailed = false;
           await t.test(name, async () => {
             const ids: string[] = [];
             let usedSeeds = false;
@@ -135,12 +136,16 @@ test('PostgreSQL integration', async (t) => {
                 if (usedSeeds) await runSeed(database, todoCategories, 'remove');
                 await verifyBaseline();
               } catch {
+                cleanupFailed = true;
                 throw new Error('Integration cleanup failed; stop and inspect the test database.');
               }
             }
           });
           // Node subtest failures do not necessarily reject t.test(). Refuse to
           // start another case if cleanup left anything behind.
+          if (cleanupFailed) {
+            throw new DatabaseOperationError('Integration cleanup failed; further cases refused.');
+          }
           await verifyBaseline();
         }
 
