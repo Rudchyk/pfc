@@ -96,7 +96,11 @@ test('completion sends the intended mutation for the selected task', async () =>
   const checkbox = screen.getByRole('checkbox', { name: 'Статус задачі: ' + item.title });
   expect(checkbox).not.toBeChecked();
   await user.click(checkbox);
-  expect(action).toHaveBeenCalledExactlyOnceWith({ type: 'complete', id: item.id, completed: true });
+  expect(action).toHaveBeenCalledExactlyOnceWith({
+    type: 'complete',
+    id: item.id,
+    completed: true,
+  });
   expect(await screen.findByText('Задачу виконано.')).toBeInTheDocument();
 });
 
