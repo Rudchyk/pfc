@@ -73,6 +73,7 @@ pnpm prepare
 | `pnpm typecheck:web`    | Перевірка типів вебзастосунку.                                  |
 | `pnpm format:web`       | Форматування файлів вебзастосунку.                              |
 | `pnpm format:check:web` | Перевірка форматування вебзастосунку без внесення змін.         |
+| `pnpm env:check`        | Перевірка канонічної структури env-файлів                       |
 
 ### Standalone-збірка
 
@@ -119,3 +120,40 @@ pnpm start:web
 ```text
 Implement the web application foundation according to docs/plans/web-foundation.md
 ```
+
+## Змінні середовища
+
+Спільні змінні середовища розташовуються в корені
+монорепозиторію, специфічні — у директоріях відповідних
+застосунків.
+
+| Файл              | Призначення              |
+| ----------------- | ------------------------ |
+| `.env.example`    | Шаблон конфігурації      |
+| `.env.local`      | Локальна конфігурація    |
+| `.env.qa.example` | Шаблон QA-конфігурації   |
+| `.env.qa.local`   | Локальна QA-конфігурація |
+
+Для локальної розробки:
+
+```bash
+cp -n .env.example .env.local
+cp -n apps/web/.env.example apps/web/.env.local
+```
+
+Для QA — лише за потреби:
+
+```bash
+cp -n .env.qa.example .env.qa.local
+cp -n apps/web/.env.qa.example apps/web/.env.qa.local
+```
+
+QA-конфігурація створюється та завантажується лише за потреби.
+
+Next.js використовує нативний механізм завантаження змінних
+середовища. Для спільної локальної конфігурації використовується
+dotenv-cli.
+
+Turborepo працює в Loose Mode.
+
+Детальні правила: [Environment Configuration](docs/agents/environment.md).
