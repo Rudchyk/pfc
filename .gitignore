@@ -39,3 +39,6 @@ coverage/
 
 # Private keys and certificates
 *.pem
+
+# Database backups
+/packages/db/backups/
