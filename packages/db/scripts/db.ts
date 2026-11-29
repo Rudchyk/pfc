@@ -24,7 +24,10 @@ async function main(): Promise<void> {
   if (destructive && values.confirm !== target.name) {
     throw new DatabaseOperationError('Explicit --confirm matching --db is required.');
   }
-  if ((!destructive && values.confirm !== undefined) || (command !== 'restore' && values.file !== undefined)) {
+  if (
+    (!destructive && values.confirm !== undefined) ||
+    (command !== 'restore' && values.file !== undefined)
+  ) {
     throw new DatabaseOperationError('Unexpected operation option.');
   }
   if (command === 'restore' && !values.file?.trim()) {
@@ -39,9 +42,7 @@ async function main(): Promise<void> {
     // No IF EXISTS, FORCE, implicit drop or automatic recreation.
     await withVerifiedDatabase(maintenanceTarget(target), async (database) => {
       if (command === 'create') {
-        await database.query(
-          `CREATE DATABASE "${target.name}" ENCODING 'UTF8' TEMPLATE template0`,
-        );
+        await database.query(`CREATE DATABASE "${target.name}" ENCODING 'UTF8' TEMPLATE template0`);
       } else {
         await database.query('DROP DATABASE "' + target.name + '"');
       }
@@ -49,7 +50,8 @@ async function main(): Promise<void> {
     if (command === 'create') await withVerifiedDatabase(target, async () => {});
   } else {
     await withVerifiedDatabase(target, async (database) => {
-      if (command === 'status') console.log(JSON.stringify(await migrationStatus(database), null, 2));
+      if (command === 'status')
+        console.log(JSON.stringify(await migrationStatus(database), null, 2));
       if (command === 'migrate') {
         const applied = await migrate(database);
         console.log('Applied migrations: ' + applied.length);
@@ -68,7 +70,9 @@ try {
   // Driver/SQL/tool errors may contain credentials or data; do not print them.
   console.error(
     '[FAIL] ' +
-      (error instanceof DatabaseOperationError ? error.message : 'Database operation failed; check arguments, configuration and local PostgreSQL.'),
+      (error instanceof DatabaseOperationError
+        ? error.message
+        : 'Database operation failed; check arguments, configuration and local PostgreSQL.'),
   );
   process.exitCode = 1;
 }

@@ -39,7 +39,13 @@ export function resolveLocalTarget(
     const port = Number(url.port || '5432');
     const user = decodeURIComponent(url.username);
     const password = decodeURIComponent(url.password);
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || user.includes('\0') || password.includes('\0')) {
+    if (
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      user.includes('\0') ||
+      password.includes('\0')
+    ) {
       throw new Error();
     }
 
@@ -50,7 +56,10 @@ export function resolveLocalTarget(
     return { name, host: '127.0.0.1', port, user, password, url: url.href };
   } catch {
     throw new DatabaseOperationError(
-      key + ' must identify the local ' + base + ' database with explicit credentials and no URL options.',
+      key +
+        ' must identify the local ' +
+        base +
+        ' database with explicit credentials and no URL options.',
     );
   }
 }
@@ -63,7 +72,10 @@ export type DatabaseIdentity = {
   port: number;
 };
 
-export function assertIdentity(target: DatabaseTarget, identity: DatabaseIdentity | undefined): void {
+export function assertIdentity(
+  target: DatabaseTarget,
+  identity: DatabaseIdentity | undefined,
+): void {
   if (
     !identity ||
     identity.database !== target.name ||

@@ -13,9 +13,12 @@ export async function migrationStatus(database: Sequelize) {
     { type: QueryTypes.SELECT },
   );
   const executed = rows[0]?.ledger
-    ? await database.query<{ name: string }>('SELECT name FROM public.sequelize_meta ORDER BY name', {
-        type: QueryTypes.SELECT,
-      })
+    ? await database.query<{ name: string }>(
+        'SELECT name FROM public.sequelize_meta ORDER BY name',
+        {
+          type: QueryTypes.SELECT,
+        },
+      )
     : [];
 
   const names = migrations.map((migration) => migration.name);

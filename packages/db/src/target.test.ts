@@ -20,7 +20,16 @@ test('explicit local targets select the corresponding profile', () => {
 });
 
 test('missing, protected and malformed targets are rejected without a connection', () => {
-  for (const name of [undefined, '', 'postgres', 'template1', 'other', 'pfc;drop', 'pfc_dev_', 'pfc_test_' + 'a'.repeat(64)]) {
+  for (const name of [
+    undefined,
+    '',
+    'postgres',
+    'template1',
+    'other',
+    'pfc;drop',
+    'pfc_dev_',
+    'pfc_test_' + 'a'.repeat(64),
+  ]) {
     assert.throws(() => resolveLocalTarget(name, env));
   }
   assert.throws(() => resolveLocalTarget('pfc_test', { DATABASE_URL: env.DATABASE_URL }));

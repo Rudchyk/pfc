@@ -23,7 +23,9 @@ function inside(parent: string, child: string): boolean {
 
 function assertBackupLocation(root: string, path: string): void {
   if (inside(root, path) && !inside(resolve(root, 'packages/db/backups'), path)) {
-    throw new DatabaseOperationError('Backup storage inside the repository must be under packages/db/backups.');
+    throw new DatabaseOperationError(
+      'Backup storage inside the repository must be under packages/db/backups.',
+    );
   }
 }
 
@@ -36,12 +38,25 @@ function runTool(tool: 'pg_dump' | 'pg_restore', target: DatabaseTarget, args: s
 
   const result = spawnSync(
     tool,
-    ['-h', target.host, '-p', String(target.port), '-U', target.user, '-d', target.name, '-w', ...args],
+    [
+      '-h',
+      target.host,
+      '-p',
+      String(target.port),
+      '-U',
+      target.user,
+      '-d',
+      target.name,
+      '-w',
+      ...args,
+    ],
     { env, shell: false, stdio: 'ignore', windowsHide: true },
   );
 
   if (result.error || result.status !== 0) {
-    throw new DatabaseOperationError(tool + ' failed; verify the PostgreSQL client tools and target permissions.');
+    throw new DatabaseOperationError(
+      tool + ' failed; verify the PostgreSQL client tools and target permissions.',
+    );
   }
 }
 
@@ -90,7 +105,10 @@ export async function backup(target: DatabaseTarget, override?: string): Promise
 export async function verifyBackup(file: string): Promise<string> {
   const archive = resolve(repositoryRoot, file);
   const expected = (await readFile(archive + '.sha256', 'utf8')).trim();
-  if (!(await stat(archive)).isFile() || expected !== (await sha256(archive)) + '  ' + basename(archive)) {
+  if (
+    !(await stat(archive)).isFile() ||
+    expected !== (await sha256(archive)) + '  ' + basename(archive)
+  ) {
     throw new DatabaseOperationError('Backup checksum mismatch.');
   }
   return archive;
