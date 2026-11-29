@@ -137,8 +137,8 @@ Implement the web application foundation according to docs/plans/web-foundation.
 Для локальної розробки:
 
 ```bash
+cp -n .env.example .env.local
 cp -n apps/web/.env.example apps/web/.env.local
-cp -n apps/web/.env.qa.example apps/web/.env.qa.local
 ```
 
 Для QA — лише за потреби:
