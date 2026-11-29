@@ -2,7 +2,9 @@ import { QueryTypes, type Sequelize } from 'sequelize';
 import { SequelizeStorage, Umzug } from 'umzug';
 
 import { baseline } from '../migrations/0001-baseline.ts';
-import { DatabaseOperationError } from './target.ts';
+import { backup, verifyBackup } from './backup.ts';
+import type { DatabaseTarget } from './target.ts';
+import { runMigrationFlow } from './workflows.ts';
 
 const migrations = [baseline];
 
@@ -30,22 +32,30 @@ export async function migrationStatus(database: Sequelize) {
   };
 }
 
-export async function migrate(database: Sequelize) {
-  const status = await migrationStatus(database);
-  if (status.unknown.length) {
-    throw new DatabaseOperationError('Unknown migration ledger entries; migration refused.');
-  }
-
-  const runner = new Umzug({
-    migrations,
-    context: database.getQueryInterface(),
-    storage: new SequelizeStorage({
-      sequelize: database,
-      schema: 'public',
-      tableName: 'sequelize_meta',
-    }),
-    logger: undefined,
+export async function migrate(
+  database: Sequelize,
+  target: DatabaseTarget,
+  backupDirectory?: string,
+): Promise<number> {
+  return runMigrationFlow(target.name, {
+    status: () => migrationStatus(database),
+    backupAndVerify: async () => {
+      const archive = await backup(target, backupDirectory);
+      await verifyBackup(archive);
+      console.log('Verified pre-migration backup: ' + archive);
+    },
+    apply: async () => {
+      const runner = new Umzug({
+        migrations,
+        context: database.getQueryInterface(),
+        storage: new SequelizeStorage({
+          sequelize: database,
+          schema: 'public',
+          tableName: 'sequelize_meta',
+        }),
+        logger: undefined,
+      });
+      return (await runner.up()).length;
+    },
   });
-
-  return runner.up();
 }

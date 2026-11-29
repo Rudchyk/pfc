@@ -93,3 +93,17 @@ export function maintenanceTarget(target: DatabaseTarget): DatabaseTarget {
   url.pathname = '/postgres';
   return { ...target, name: 'postgres', url: url.href };
 }
+
+export function branchDatabaseName(branch: string | undefined): string {
+  const match = branch?.match(
+    /^(feat|fix|hotfix|chore|docs|refactor|test|ci|audit|perf)\/([1-9][0-9]*)-[a-z0-9]+(?:-[a-z0-9]+)*$/,
+  );
+  if (!match || match[0] !== branch || match[2].length > 55) {
+    throw new DatabaseOperationError('Explicit issue-linked --branch is required.');
+  }
+  return 'pfc_dev_' + match[2];
+}
+
+export function requiresMigrationBackup(name: string): boolean {
+  return name === 'pfc';
+}

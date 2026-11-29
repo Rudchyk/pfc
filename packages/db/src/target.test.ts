@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { assertIdentity, maintenanceTarget, resolveLocalTarget } from './target.ts';
+import { assertIdentity, branchDatabaseName, maintenanceTarget, resolveLocalTarget } from './target.ts';
 
 const env = {
   DATABASE_URL: 'postgresql://postgres:dummy@127.0.0.1:5432/pfc',
@@ -64,4 +64,19 @@ test('actual database identity must match the explicit target', () => {
     assert.throws(() => assertIdentity(target, { ...identity, ...mismatch }));
   }
   assert.throws(() => assertIdentity(target, undefined));
+});
+
+test('branch database names follow the issue-linked Git convention', () => {
+  assert.equal(branchDatabaseName('feat/11-todo-crud'), 'pfc_dev_11');
+  assert.equal(branchDatabaseName('fix/42-bug'), 'pfc_dev_42');
+  for (const branch of [
+    undefined, '', 'main', 'feat/no-issue', 'feat/0-demo', 'feat/01-demo',
+    'feature/11-demo', 'feat/11-Demo', 'feat/11-demo/extra',
+    'feat/11-demo\n', 'feat/' + '1'.repeat(56) + '-demo',
+  ]) {
+    assert.throws(() => branchDatabaseName(branch));
+  }
+  const target = resolveLocalTarget(branchDatabaseName('feat/11-todo-crud'), env);
+  assert.equal(target.user, 'postgres');
+  assert.equal(new URL(target.url).pathname, '/pfc_dev_11');
 });

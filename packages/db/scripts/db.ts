@@ -1,22 +1,40 @@
 import { parseArgs } from 'node:util';
 
 import { backup, restore } from '../src/backup.ts';
+import { cloneBranchDatabase } from '../src/clone.ts';
 import { migrate, migrationStatus } from '../src/migrations.ts';
-import { withVerifiedDatabase } from '../src/operations.ts';
+import { createLocalDatabase, withVerifiedDatabase } from '../src/operations.ts';
 import { DatabaseOperationError, maintenanceTarget, resolveLocalTarget } from '../src/target.ts';
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
-    options: { db: { type: 'string' }, confirm: { type: 'string' }, file: { type: 'string' } },
+    options: {
+      db: { type: 'string' },
+      confirm: { type: 'string' },
+      file: { type: 'string' },
+      branch: { type: 'string' },
+    },
     allowPositionals: true,
     strict: true,
   });
   const [command] = positionals;
   if (
     positionals.length !== 1 ||
-    !['create', 'drop', 'status', 'migrate', 'backup', 'restore'].includes(command)
+    !['create', 'drop', 'status', 'migrate', 'backup', 'restore', 'clone'].includes(command)
   ) {
-    throw new DatabaseOperationError('Expected create, drop, status, migrate, backup or restore.');
+    throw new DatabaseOperationError('Expected create, drop, status, migrate, backup, restore or clone.');
+  }
+
+  if (command === 'clone') {
+    if (values.db !== undefined || values.confirm !== undefined || values.file !== undefined) {
+      throw new DatabaseOperationError('Clone accepts only --branch.');
+    }
+    const result = await cloneBranchDatabase(values.branch, process.env);
+    console.log('[PASS] clone: ' + result.name);
+    return;
+  }
+  if (values.branch !== undefined) {
+    throw new DatabaseOperationError('Unexpected --branch option.');
   }
 
   const target = resolveLocalTarget(values.db, process.env);
@@ -34,27 +52,21 @@ async function main(): Promise<void> {
     throw new DatabaseOperationError('Explicit --file is required for restore.');
   }
 
-  if (command === 'create' || command === 'drop') {
-    if (command === 'drop') {
-      await withVerifiedDatabase(target, async () => {});
-    }
-    // The target name has been restricted to lowercase ASCII identifiers.
+  if (command === 'create') {
+    await createLocalDatabase(target);
+  } else if (command === 'drop') {
+    await withVerifiedDatabase(target, async () => {});
     // No IF EXISTS, FORCE, implicit drop or automatic recreation.
     await withVerifiedDatabase(maintenanceTarget(target), async (database) => {
-      if (command === 'create') {
-        await database.query(`CREATE DATABASE "${target.name}" ENCODING 'UTF8' TEMPLATE template0`);
-      } else {
-        await database.query('DROP DATABASE "' + target.name + '"');
-      }
+      await database.query('DROP DATABASE "' + target.name + '"');
     });
-    if (command === 'create') await withVerifiedDatabase(target, async () => {});
   } else {
     await withVerifiedDatabase(target, async (database) => {
       if (command === 'status')
         console.log(JSON.stringify(await migrationStatus(database), null, 2));
       if (command === 'migrate') {
-        const applied = await migrate(database);
-        console.log('Applied migrations: ' + applied.length);
+        const applied = await migrate(database, target, process.env.DATABASE_BACKUP_DIR);
+        console.log('Applied migrations: ' + applied);
       }
       if (command === 'backup') console.log(await backup(target, process.env.DATABASE_BACKUP_DIR));
       if (command === 'restore' && values.file) await restore(database, target, values.file);
