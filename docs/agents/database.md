@@ -1,0 +1,78 @@
+# Database Configuration and Operations
+
+## Ownership
+
+- Keep shared server-side database code, models, migrations and database tooling in the database workspace package.
+- Use PostgreSQL, pg, Sequelize and Umzug for the database foundation.
+- Do not load environment files in the database package. Receive explicit configuration from the caller.
+- Keep database modules out of client-side imports and bundles; register models on the caller's Sequelize instance.
+- Do not connect, synchronize application models, migrate or seed on import or application startup.
+- Use migrations for schema changes. The migration ledger may be initialized by Umzug storage.
+
+## Database Naming Convention
+
+- The agent MUST use a project-specific lowercase database prefix and the following local naming convention:
+
+  | Purpose                         | Name                      |
+  | ------------------------------- | ------------------------- |
+  | Persistent working database     | `<project>`               |
+  | Persistent integration database | `<project>_test`          |
+  | Temporary development database  | `<project>_dev_<suffix>`  |
+  | Temporary integration database  | `<project>_test_<suffix>` |
+
+- Database names MUST use lowercase ASCII letters, digits and underscores and MUST NOT exceed PostgreSQL's 63-byte identifier limit.
+- For issue-linked branch databases, the suffix MUST be the issue number extracted from the approved Git branch naming convention, for example `feat/11-todo-crud` maps to `<project>_dev_11` and optionally `<project>_test_11`.
+- The agent MUST NOT silently derive a target from an invalid branch, or fall back to a persistent database.
+
+## Authorization and Targets
+
+- Obtain separate owner authorization before accessing any actual database, including read-only queries.
+- Require an explicit database target for operational commands. Validate the intended environment, host, port, database and user before connecting; verify the actual identity before executing operations.
+- Fail closed on missing credentials, protected or unexpected targets. Never fall back from QA to the working database.
+- Local tooling must not access remote databases. Use separately approved deployment procedures for staging and production.
+- Keep persistent development and test databases distinct; allow explicitly named independent local databases.
+- Manual provisioning through PostgreSQL tools is valid. Never automatically provision, reset or drop a database per branch.
+- Use least privilege where practical; a local administrator is not a production credential.
+
+## Lifecycle
+
+- Use explicit migrations and a migration ledger. Status must not change the database.
+- Never execute destructive operations without explicit owner authorization and exact target confirmation.
+- Do not force-drop active connections or automatically recreate databases.
+- Use trusted PostgreSQL native backup and restore tools, not ORM row export.
+- Store local backups under the database package's ignored backups directory by default; allow an optional DATABASE_BACKUP_DIR override.
+- Keep backups outside version control, build artifacts and release directories. Verify archive checksums before restore.
+- Restore only into an explicitly selected empty database using a single transaction; never silently clean or overwrite an existing database.
+- Stop concurrent writers and database lifecycle operations before a migration or restore.
+- Separate server backup retention, offsite copies and disaster-recovery drills from local development tooling.
+
+## Mandatory Pre-Migration Backup
+
+- Before applying any pending migration to a persistent working database, the migration command MUST create a fresh native backup of that exact verified target and verify its SHA-256 checksum.
+- The agent MUST NOT apply migrations if backup creation or verification fails. No skip-backup option is permitted.
+- The migration command MUST check pending and unknown migrations before backup; a no-op MUST NOT create a backup. Verify the migration status after applying changes.
+- Isolated development and test databases do not require automatic pre-migration backup. Staging and production MUST enforce the equivalent protection in their approved deployment workflows.
+- The agent MUST stop concurrent writers and lifecycle operations before backup and migration.
+
+## Integration Test Cleanup
+
+- Integration tests MUST use an explicitly verified test database, never a working database or its real-user data.
+- Each test MUST clean up its own test data after execution, on success or failure, including partial setup failures. Use transaction rollback where applicable or explicit scoped cleanup in teardown/finally.
+- Cleanup MUST preserve schema, migration ledger, baseline seed data and unrelated data. Do not truncate or drop persistent databases as a routine cleanup mechanism.
+- Cleanup failure MUST fail the test run and be reported; the agent MUST NOT proceed with a contaminated test database until the issue is resolved.
+
+## Temporary Database Lifecycle
+
+- A temporary database MUST be created only when needed and with explicit owner authorization. A branch switch MUST NOT create, reset or delete a database automatically.
+- An explicitly invoked clone command MUST validate the issue-linked branch name, verify the working source and absent target, create and verify a native source backup, create the new development database and restore the archive into it.
+- The clone MUST NOT overwrite an existing database, migrate the source, or silently delete a partially created database on failure. Retain the backup and report incomplete operations for owner review.
+- Branch-specific runtime commands MUST use the explicitly selected temporary development database through process-local environment configuration, without rewriting committed or local environment files. Missing targets MUST fail closed.
+- The agent MUST NOT clone working data into integration test databases. Only authorized local data may be cloned; staging and production user data MUST NOT be copied by local branch tooling.
+- When branch work is complete, the agent MUST identify temporary databases, stop their consumers, determine whether data needs to be retained, request explicit owner approval for cleanup, and drop only the confirmed temporary targets. Verify the result and report any retained database. Persistent working and integration databases MUST NOT be dropped as branch cleanup.
+
+## Security and Verification
+
+- Never print database URLs, passwords, raw environment variables or sensitive SQL/error details.
+- Do not pass passwords in subprocess command-line arguments.
+- Verify target guards with synthetic inputs before authorized database smoke tests.
+- Record PASS, FAIL and NOT RUN accurately. A successful static check is not evidence of an actual connection, migration or restore.

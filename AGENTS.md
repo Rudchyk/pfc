@@ -21,3 +21,8 @@
 ## Environment Configuration
 
 - Before proposing or implementing any environment configuration changes, follow the [Environment Configuration](docs/agents/environment.md) rules.
+
+## Database
+
+- Before proposing or implementing database changes or accessing a database, follow
+  [Database Configuration and Operations](docs/agents/database.md).
