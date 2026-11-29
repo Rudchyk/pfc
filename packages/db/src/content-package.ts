@@ -57,21 +57,33 @@ export function parseContentInvocation(argv: string[]): ContentInvocation {
 }
 
 function exactObject(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) &&
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
     Object.keys(value).length === keys.length &&
-    keys.every((key) => Object.hasOwn(value, key));
+    keys.every((key) => Object.hasOwn(value, key))
+  );
 }
 
 function validCode(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 64 && value.trim() === value &&
-    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+  return (
+    typeof value === 'string' &&
+    value.length <= 64 &&
+    value.trim() === value &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
+  );
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function validateContentPackage(manifest: unknown, data: unknown): ContentPackage {
-  if (!exactObject(manifest, ['id', 'schemaVersion', 'type']) ||
-      !validCode(manifest.id) || manifest.schemaVersion !== 1 || manifest.type !== 'todos') {
+  if (
+    !exactObject(manifest, ['id', 'schemaVersion', 'type']) ||
+    !validCode(manifest.id) ||
+    manifest.schemaVersion !== 1 ||
+    manifest.type !== 'todos'
+  ) {
     throw new DatabaseOperationError('Invalid or unsupported content manifest.');
   }
   if (!Array.isArray(data) || data.length === 0) {
@@ -79,19 +91,33 @@ export function validateContentPackage(manifest: unknown, data: unknown): Conten
   }
   const ids = new Set<string>();
   const rows = data.map((value: unknown, index): ContentTodo => {
-    if (!exactObject(value, ['id', 'title', 'categoryCode', 'completed']) ||
-        typeof value.id !== 'string' || value.id.length !== 36 || !uuid.test(value.id) ||
-        typeof value.title !== 'string' || !value.title.trim() ||
-        value.title.trim().length > 255 || value.title.includes('\0') ||
-        !validCode(value.categoryCode) || typeof value.completed !== 'boolean') {
+    if (
+      !exactObject(value, ['id', 'title', 'categoryCode', 'completed']) ||
+      typeof value.id !== 'string' ||
+      value.id.length !== 36 ||
+      !uuid.test(value.id) ||
+      typeof value.title !== 'string' ||
+      !value.title.trim() ||
+      value.title.trim().length > 255 ||
+      value.title.includes('\0') ||
+      !validCode(value.categoryCode) ||
+      typeof value.completed !== 'boolean'
+    ) {
       throw new DatabaseOperationError('Invalid TODO content row ' + (index + 1) + '.');
     }
     const id = value.id.toLowerCase();
     if (ids.has(id)) {
-      throw new DatabaseOperationError('Duplicate TODO identity at content row ' + (index + 1) + '.');
+      throw new DatabaseOperationError(
+        'Duplicate TODO identity at content row ' + (index + 1) + '.',
+      );
     }
     ids.add(id);
-    return { id, title: value.title.trim(), categoryCode: value.categoryCode, completed: value.completed };
+    return {
+      id,
+      title: value.title.trim(),
+      categoryCode: value.categoryCode,
+      completed: value.completed,
+    };
   });
   return { manifest: { id: manifest.id, schemaVersion: 1, type: 'todos' }, rows };
 }
@@ -114,7 +140,9 @@ export async function loadContentPackage(packagePath: string): Promise<ContentPa
     manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as unknown;
     data = JSON.parse(await readFile(dataPath, 'utf8')) as unknown;
   } catch {
-    throw new DatabaseOperationError('Cannot read content package JSON files inside the content directory.');
+    throw new DatabaseOperationError(
+      'Cannot read content package JSON files inside the content directory.',
+    );
   }
   return validateContentPackage(manifest, data);
 }

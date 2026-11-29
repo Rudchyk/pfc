@@ -3,7 +3,11 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { todoCategories } from '../seeds/reference/todo-categories.ts';
-import { loadContentPackage, parseContentInvocation, validateContentPackage } from './content-package.ts';
+import {
+  loadContentPackage,
+  parseContentInvocation,
+  validateContentPackage,
+} from './content-package.ts';
 import { planContent } from './content-plan.ts';
 
 const manifest = { id: 'todo-example', schemaVersion: 1, type: 'todos' };
@@ -16,9 +20,14 @@ const row = {
 const categories = todoCategories.rows.map((category) => category.code);
 
 test('example content package contains exactly three distinct TODOs', async () => {
-  const content = await loadContentPackage(fileURLToPath(new URL('../../../content/todo-example', import.meta.url)));
+  const content = await loadContentPackage(
+    fileURLToPath(new URL('../../../content/todo-example', import.meta.url)),
+  );
   assert.equal(content.rows.length, 3);
-  assert.deepEqual(content.rows.map((item) => item.categoryCode), ['electronics', 'home-garden', 'other']);
+  assert.deepEqual(
+    content.rows.map((item) => item.categoryCode),
+    ['electronics', 'home-garden', 'other'],
+  );
   assert.equal(new Set(content.rows.map((item) => item.id)).size, 3);
 });
 
@@ -31,14 +40,26 @@ test('content validation rejects invalid manifests, rows and duplicate identitie
   assert.throws(() => validateContentPackage(manifest, [{ ...row, completed: 'false' }]));
   assert.throws(() => validateContentPackage(manifest, [{ ...row, categoryCode: undefined }]));
   assert.throws(() => validateContentPackage(manifest, [{ ...row, unexpected: true }]));
-  assert.throws(() => validateContentPackage(manifest, [row, { ...row, id: row.id.toUpperCase() }]));
-  assert.equal(validateContentPackage(manifest, [{ ...row, title: ' title ' }]).rows[0].title, 'title');
+  assert.throws(() =>
+    validateContentPackage(manifest, [row, { ...row, id: row.id.toUpperCase() }]),
+  );
+  assert.equal(
+    validateContentPackage(manifest, [{ ...row, title: ' title ' }]).rows[0].title,
+    'title',
+  );
 });
 
 test('content CLI separates DB-free validation, preview and confirmed writes', () => {
-  assert.equal(parseContentInvocation(['validate', '--package=content/todo-example']).command, 'validate');
+  assert.equal(
+    parseContentInvocation(['validate', '--package=content/todo-example']).command,
+    'validate',
+  );
   assert.equal(parseContentInvocation(['plan', '--package=x', '--db=pfc_dev_16']).command, 'plan');
-  assert.equal(parseContentInvocation(['apply', '--package=x', '--db=pfc_dev_16', '--confirm=pfc_dev_16']).command, 'apply');
+  assert.equal(
+    parseContentInvocation(['apply', '--package=x', '--db=pfc_dev_16', '--confirm=pfc_dev_16'])
+      .command,
+    'apply',
+  );
   for (const args of [
     ['validate'],
     ['validate', '--package=x', '--db=pfc'],
@@ -47,7 +68,8 @@ test('content CLI separates DB-free validation, preview and confirmed writes', (
     ['apply', '--package=x', '--db=pfc'],
     ['apply', '--package=x', '--db=pfc', '--confirm=pfc_test'],
     ['apply', '--package=x', '--db=pfc', '--db=pfc_test', '--confirm=pfc_test'],
-  ]) assert.throws(() => parseContentInvocation(args));
+  ])
+    assert.throws(() => parseContentInvocation(args));
 });
 
 test('content plan is insert-only and detects unchanged and edited identities', () => {
@@ -60,7 +82,11 @@ test('content plan is insert-only and detects unchanged and edited identities', 
   assert.equal(conflict.counts.conflict, 1);
   assert.equal(conflict.blocked, true);
   assert.equal(planContent(content, [{ ...row, categoryCode: null }], categories).blocked, true);
-  assert.equal(planContent(content, [{ ...row, id: 'f1ac5723-6bb6-48a3-a02a-39bdcba1cc04' }], categories).counts.insert, 1);
+  assert.equal(
+    planContent(content, [{ ...row, id: 'f1ac5723-6bb6-48a3-a02a-39bdcba1cc04' }], categories)
+      .counts.insert,
+    1,
+  );
 });
 
 test('content plan refuses unresolved categories and incomplete reference data', () => {
@@ -68,7 +94,11 @@ test('content plan refuses unresolved categories and incomplete reference data',
   const unknown = validateContentPackage(manifest, [{ ...row, categoryCode: 'unknown' }]);
   assert.equal(planContent(unknown, [], categories).counts.missingCategory, 1);
   assert.equal(planContent(unknown, [], categories).blocked, true);
-  const missing = planContent(content, [], categories.filter((code) => code !== 'other'));
+  const missing = planContent(
+    content,
+    [],
+    categories.filter((code) => code !== 'other'),
+  );
   assert.deepEqual(missing.missingReferenceCodes, ['other']);
   assert.equal(missing.blocked, true);
 });

@@ -16,13 +16,18 @@ try {
     );
     console.log(JSON.stringify(report, null, 2));
     if (report.blocked) {
-      throw new DatabaseOperationError('Content conflicts or missing categories; no changes applied.');
+      throw new DatabaseOperationError(
+        'Content conflicts or missing categories; no changes applied.',
+      );
     }
     console.log('[PASS] content ' + invocation.command + ': ' + target.name);
   }
 } catch (error) {
-  console.error('[FAIL] ' + (error instanceof DatabaseOperationError
-    ? error.message
-    : 'Content operation failed; check package, configuration, migrations and local PostgreSQL.'));
+  console.error(
+    '[FAIL] ' +
+      (error instanceof DatabaseOperationError
+        ? error.message
+        : 'Content operation failed; check package, configuration, migrations and local PostgreSQL.'),
+  );
   process.exitCode = 1;
 }
