@@ -3,6 +3,7 @@
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -14,6 +15,7 @@ import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
+import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
@@ -24,11 +26,24 @@ import { useGlobalLoading } from '@/providers/LoadingProvider';
 import { useNotifier } from '@/providers/NotificationProvider';
 
 import { mutateTodo } from './actions';
-import type { TodoItem, TodoMutation } from './types';
+import {
+  DEFAULT_TODO_CATEGORY_CODE,
+  type TodoCategory,
+  type TodoItem,
+  type TodoMutation,
+} from './types';
 
-type Editor = { id?: string; title: string };
+type Editor = { id?: string; title: string; categoryCode: string };
 
-export function TodoList({ todos }: { todos: TodoItem[] }) {
+export function TodoList({
+  todos,
+  categories,
+  categoriesAvailable,
+}: {
+  todos: TodoItem[];
+  categories: TodoCategory[];
+  categoriesAvailable: boolean;
+}) {
   const notify = useNotifier();
   const beginLoading = useGlobalLoading();
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -36,6 +51,7 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
   const completed = todos.filter((todo) => todo.completed).length;
+  const categoryNames = new Map(categories.map((category) => [category.code, category.name]));
 
   async function run(mutation: TodoMutation, message: string, onSuccess?: () => void) {
     if (active.current) return;
@@ -62,16 +78,22 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editor) return;
+    if (!editor || !categoriesAvailable) return;
     const title = editor.title.trim();
     if (!title || title.length > 255) {
       notify('Введіть назву задачі від 1 до 255 символів.', 'error');
       return;
     }
 
+    const categoryCode = editor.categoryCode;
+    if (!categoryNames.has(categoryCode)) {
+      notify('Оберіть категорію задачі.', 'error');
+      return;
+    }
+
     const mutation: TodoMutation = editor.id
-      ? { type: 'edit', id: editor.id, title }
-      : { type: 'create', title };
+      ? { type: 'edit', id: editor.id, title, categoryCode }
+      : { type: 'create', title, categoryCode };
 
     void run(mutation, editor.id ? 'Задачу оновлено.' : 'Задачу створено.', () => setEditor(null));
   }
@@ -95,13 +117,19 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
           <Button
             variant="contained"
             startIcon={<AddIcon />}
-            disabled={busy}
-            onClick={() => setEditor({ title: '' })}
+            disabled={busy || !categoriesAvailable}
+            onClick={() => setEditor({ title: '', categoryCode: DEFAULT_TODO_CATEGORY_CODE })}
           >
             Додати задачу
           </Button>
         </Stack>
         <Divider />
+        {!categoriesAvailable && (
+          <Alert severity="warning">
+            Довідник категорій неповний. Застосуйте сід todo-categories та оновіть сторінку.
+            Створення та редагування задач тимчасово недоступні.
+          </Alert>
+        )}
         {todos.length === 0 ? (
           <Typography color="text.secondary" sx={{ py: 3, textAlign: 'center' }}>
             Задач поки немає. Додайте першу.
@@ -126,21 +154,30 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
                     );
                   }}
                 />
-                <Typography
-                  sx={{
-                    flex: 1,
-                    minWidth: 0,
-                    overflowWrap: 'anywhere',
-                    textDecoration: todo.completed ? 'line-through' : 'none',
-                    color: todo.completed ? 'text.secondary' : 'text.primary',
-                  }}
-                >
-                  {todo.title}
-                </Typography>
+                <Box sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                  <Typography
+                    sx={{
+                      textDecoration: todo.completed ? 'line-through' : 'none',
+                      color: todo.completed ? 'text.secondary' : 'text.primary',
+                    }}
+                  >
+                    {todo.title}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {categoryNames.get(todo.categoryCode ?? DEFAULT_TODO_CATEGORY_CODE) ??
+                      (todo.categoryCode === null ? 'Інше' : 'Невідома категорія')}
+                  </Typography>
+                </Box>
                 <IconButton
                   aria-label={'Редагувати: ' + todo.title}
-                  disabled={busy}
-                  onClick={() => setEditor({ id: todo.id, title: todo.title })}
+                  disabled={busy || !categoriesAvailable}
+                  onClick={() =>
+                    setEditor({
+                      id: todo.id,
+                      title: todo.title,
+                      categoryCode: todo.categoryCode ?? DEFAULT_TODO_CATEGORY_CODE,
+                    })
+                  }
                 >
                   <EditOutlinedIcon />
                 </IconButton>
@@ -186,12 +223,40 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
                 setEditor((current) => (current ? { ...current, title } : null));
               }}
             />
+            <TextField
+              select
+              fullWidth
+              required
+              margin="dense"
+              label="Категорія"
+              value={editor?.categoryCode ?? ''}
+              disabled={busy || !categoriesAvailable}
+              onChange={(event) => {
+                const categoryCode = event.target.value;
+                setEditor((current) => (current ? { ...current, categoryCode } : null));
+              }}
+            >
+              {categories.map((category) => (
+                <MenuItem key={category.code} value={category.code}>
+                  {category.name}
+                </MenuItem>
+              ))}
+            </TextField>
           </DialogContent>
           <DialogActions>
             <Button disabled={busy} onClick={() => setEditor(null)}>
               Скасувати
             </Button>
-            <Button type="submit" variant="contained" disabled={busy || !editor?.title.trim()}>
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={
+                busy ||
+                !categoriesAvailable ||
+                !editor?.title.trim() ||
+                !categoryNames.has(editor?.categoryCode ?? '')
+              }
+            >
               Зберегти
             </Button>
           </DialogActions>

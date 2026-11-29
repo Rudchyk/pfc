@@ -3,11 +3,12 @@ import { SequelizeStorage, Umzug } from 'umzug';
 
 import { baseline } from '../migrations/0001-baseline.ts';
 import { createTodos } from '../migrations/0002-create-todos.ts';
+import { createTodoCategories } from '../migrations/0003-create-todo-categories.ts';
 import { backup, verifyBackup } from './backup.ts';
 import type { DatabaseTarget } from './target.ts';
 import { runMigrationFlow } from './workflows.ts';
 
-const migrations = [baseline, createTodos];
+const migrations = [baseline, createTodos, createTodoCategories];
 
 export async function migrationStatus(database: Sequelize) {
   // SequelizeStorage.executed() may initialize its table; status must stay read-only.

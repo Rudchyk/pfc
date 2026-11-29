@@ -9,14 +9,23 @@ export function parseTodoMutation(input: unknown): TodoMutation | null {
   const title = typeof value.title === 'string' ? value.title.trim() : '';
   const validTitle = title.length > 0 && title.length <= 255 && !title.includes('\0');
 
-  if (value.type === 'create') return validTitle ? { type: 'create', title } : null;
+  const categoryCode = value.categoryCode;
+  const validCategory =
+    typeof categoryCode === 'string' &&
+    categoryCode.length <= 64 &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(categoryCode) &&
+    categoryCode.trim() === categoryCode;
+
+  if (value.type === 'create') {
+    return validTitle && validCategory ? { type: 'create', title, categoryCode } : null;
+  }
 
   const id = value.id;
   if (typeof id !== 'string' || id.length !== 36 || !uuid.test(id)) return null;
 
   switch (value.type) {
     case 'edit':
-      return validTitle ? { type: 'edit', id, title } : null;
+      return validTitle && validCategory ? { type: 'edit', id, title, categoryCode } : null;
     case 'complete':
       return typeof value.completed === 'boolean'
         ? { type: 'complete', id, completed: value.completed }

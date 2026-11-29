@@ -14,5 +14,5 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "migrations/**/*.ts", "scripts/**/*.ts"]
+  "include": ["src/**/*.ts", "migrations/**/*.ts", "scripts/**/*.ts", "seeds/**/*.ts"]
 }
