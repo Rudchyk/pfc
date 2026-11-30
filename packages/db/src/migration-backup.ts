@@ -1,5 +1,6 @@
-import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 import { QueryTypes, type Sequelize } from 'sequelize';
@@ -134,7 +135,7 @@ export async function verifyMigrationBackup(
     throw new DatabaseOperationError('Explicit --file naming a verified migration backup is required.');
   }
   try {
-    const archive = resolve(file);
+    const archive = resolve(fileURLToPath(new URL('../../../', import.meta.url)), file);
     const expectedDirectory = await realpath(join(resolveBackupDirectory(directory), target.name));
     if (
       (await realpath(archive)) !== archive ||
@@ -145,6 +146,11 @@ export async function verifyMigrationBackup(
       !archive.endsWith('.dump')
     ) {
       throw new DatabaseOperationError('Migration backup must be in the exact target backup directory.');
+    }
+    for (const path of [archive, archive + '.sha256', archive + '.migration.json']) {
+      if (!(await lstat(path)).isFile()) {
+        throw new DatabaseOperationError('Migration backup requires regular archive and evidence files.');
+      }
     }
     const checksum = await archiveChecksum(archive);
     const evidence: unknown = JSON.parse(await readFile(archive + '.migration.json', 'utf8'));
