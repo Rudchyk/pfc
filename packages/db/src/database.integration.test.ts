@@ -113,10 +113,12 @@ test('PostgreSQL integration', async (t) => {
                 seedVersion: null,
               });
             };
+            let scenarioError: Error | undefined;
+            let cleanupError: Error | undefined;
             try {
               await body({ id, seed, manualCategory });
             } catch (error) {
-              throw safeError(error);
+              scenarioError = safeError(error);
             } finally {
               // Delete only allocated synthetic identities; never truncate or reset.
               // Owned seed rows are removed by the actual seed service.
@@ -137,9 +139,14 @@ test('PostgreSQL integration', async (t) => {
                 await verifyBaseline();
               } catch {
                 cleanupFailed = true;
-                throw new Error('Integration cleanup failed; stop and inspect the test database.');
+                cleanupError = new Error('Integration cleanup failed; stop and inspect the test database.');
               }
             }
+            if (scenarioError && cleanupError) {
+              throw new AggregateError([scenarioError, cleanupError], 'Scenario and cleanup failed.');
+            }
+            if (cleanupError) throw cleanupError;
+            if (scenarioError) throw scenarioError;
           });
           // Node subtest failures do not necessarily reject t.test(). Refuse to
           // start another case if cleanup left anything behind.
