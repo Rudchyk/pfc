@@ -173,7 +173,11 @@ test('PostgreSQL integration', async (t) => {
             assert.equal(
               (
                 await todos.update(
-                  { title: 'Edited TODO', categoryCode: 'other', description: 'Synthetic description' },
+                  {
+                    title: 'Edited TODO',
+                    categoryCode: 'other',
+                    description: 'Synthetic description',
+                  },
                   { where: { id: key } },
                 )
               )[0],
