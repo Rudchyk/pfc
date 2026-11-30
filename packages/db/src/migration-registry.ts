@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type { QueryInterface, Transaction } from 'sequelize';
+
 import { baseline } from '../migrations/0001-baseline.ts';
 import { createTodos } from '../migrations/0002-create-todos.ts';
 import { createTodoCategories } from '../migrations/0003-create-todo-categories.ts';
@@ -13,18 +15,35 @@ type RegistryEntry = {
   sha256: string;
 };
 
+export type MigrationMode = 'legacy' | 'transactional';
+
+export type RegisteredMigration = RegistryEntry &
+  (
+    | {
+        mode: 'legacy';
+        up: (params: { context: QueryInterface }) => Promise<void>;
+      }
+    | {
+        mode: 'transactional';
+        up: (params: { context: QueryInterface; transaction: Transaction }) => Promise<void>;
+      }
+  );
+
 // Append new entries only. Digests of released migrations are immutable.
-const registry = [
+const registry: readonly RegisteredMigration[] = [
   {
-    migration: baseline,
+    ...baseline,
+    mode: 'legacy',
     sha256: '4fe7c65a8a3eb3301090a7422fbe91b73524e0d155a9d67a7a2bc7b0659845f0',
   },
   {
-    migration: createTodos,
+    ...createTodos,
+    mode: 'legacy',
     sha256: 'cae7d9b32400c225bc96b5c3f0b9ef8177b6d67615d7b10e85d0fd40b27becb9',
   },
   {
-    migration: createTodoCategories,
+    ...createTodoCategories,
+    mode: 'legacy',
     sha256: '61e591b4876be95267c5dd47dabd10be1c945e6d1ad87cf4440e3a9cd8a75bd3',
   },
 ];
@@ -89,8 +108,8 @@ export function getVerifiedMigrations() {
     throw new DatabaseOperationError('Could not read migration source files.');
   }
   validateMigrationRegistry(
-    registry.map(({ migration, sha256 }) => ({ name: migration.name, sha256 })),
+    registry,
     files,
   );
-  return registry.map(({ migration }) => migration);
+  return registry;
 }
