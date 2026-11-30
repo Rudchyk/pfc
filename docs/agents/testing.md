@@ -18,3 +18,12 @@
 - Integration and end-to-end tests require separately approved execution and isolation rules. Follow [Database Configuration and Operations](database.md) before accessing any actual database.
 - Keep test dependencies local to their owning workspace, pin versions and commit the package-manager-generated lockfile. Do not fabricate lockfile entries.
 - Record the exact commands, tested revision, suite discovery and actual results. Report PASS, FAIL, NOT RUN and BLOCKED accurately; do not infer a successful suite from lint or typecheck.
+
+## PostgreSQL integration
+
+- Require separate owner DB authorization and an explicit local test-only target via `pnpm test:integration --db=pfc_test` (or an explicitly provisioned `pfc_test_<suffix>`). Never fall back to working credentials. Verify actual database identity before any test operation.
+- Use the persistent test database for the stable integration branch. If an epic requires isolated database verification, explicitly select its temporary integration database using the parent issue suffix (for example, `pnpm test:integration --db=pfc_test_100`). Apply the epic revision's migrations separately; never migrate the persistent test database to an unmerged epic schema. Sub-tasks with divergent migrations or parallel writes require separately approved isolated targets. Follow [Database Configuration and Operations](database.md).
+- Require current migrations and zero application rows before execution. Never automatically create, migrate, seed globally, reset or drop a database. Unexpected data is a blocker, not authorization to erase it.
+- Run sequentially with a test-run advisory lock; stop other writers and lifecycle operations. Use production persistence services and synthetic fixtures. Roll back or remove only allocated test identities and explicitly owned seeds in finally blocks, even when assertions or setup fail.
+- Verify the empty baseline and unchanged migration ledger after every case and after the suite. Cleanup failure fails the run and blocks further cases. A process kill or lost connection may leave committed fixtures; report the blocker and request owner-directed recovery, never blanket cleanup.
+- Keep database error output sanitized; never print credentials, raw SQL errors or unexpected data. Fault injection must be isolated and must not modify persistent schema or weaken production validation.

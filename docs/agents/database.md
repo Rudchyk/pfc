@@ -22,6 +22,7 @@
 
 - Database names MUST use lowercase ASCII letters, digits and underscores and MUST NOT exceed PostgreSQL's 63-byte identifier limit.
 - For issue-linked branch databases, the suffix MUST be the issue number extracted from the approved Git branch naming convention, for example `feat/11-todo-crud` maps to `<project>_dev_11` and optionally `<project>_test_11`.
+- For an epic, use the parent epic issue number for its paired temporary development and integration databases (`<project>_dev_<epic-id>` and `<project>_test_<epic-id>`). Provision them only when needed and separately authorized. Standalone tasks may use their own issue number. Sub-tasks may use the epic pair only with the owner's explicit target selection and a compatible schema; parallel or divergent sub-tasks requiring their own databases MUST use their own issue number and explicit authorization. Never implicitly select an epic database from a sub-task branch.
 - The agent MUST NOT silently derive a target from an invalid branch, or fall back to a persistent database.
 
 ## Authorization and Targets
@@ -58,7 +59,8 @@
 
 - Integration tests MUST use an explicitly verified test database, never a working database or its real-user data.
 - Each test MUST clean up its own test data after execution, on success or failure, including partial setup failures. Use transaction rollback where applicable or explicit scoped cleanup in teardown/finally.
-- Cleanup MUST preserve schema, migration ledger, baseline seed data and unrelated data. Do not truncate or drop persistent databases as a routine cleanup mechanism.
+- Every integration database (persistent or temporary) MUST be schema-only between runs: all known migrations applied, no manually preloaded reference/demo seeds, imported content or test fixtures. Cleanup MUST preserve schema, migration ledger and unrelated data. Do not truncate or drop persistent databases as a routine cleanup mechanism.
+- Verify the empty application-data baseline and unchanged migration ledger before/after cases. Fail closed on unexpected rows; never delete them to make a test pass. Stop concurrent writers and lifecycle operations before integration execution; an advisory lock prevents overlapping cooperating runners only.
 - Cleanup failure MUST fail the test run and be reported; the agent MUST NOT proceed with a contaminated test database until the issue is resolved.
 
 ## Temporary Database Lifecycle
@@ -68,6 +70,8 @@
 - The clone MUST NOT overwrite an existing database, migrate the source, or silently delete a partially created database on failure. Retain the backup and report incomplete operations for owner review.
 - Branch-specific runtime commands MUST use the explicitly selected temporary development database through process-local environment configuration, without rewriting committed or local environment files. Missing targets MUST fail closed.
 - The agent MUST NOT clone working data into integration test databases. Only authorized local data may be cloned; staging and production user data MUST NOT be copied by local branch tooling.
+- A temporary epic integration database MUST be created empty and migrated explicitly from the corresponding epic revision; never clone development or production data into it. Keep the persistent integration database aligned with the stable integration branch, not unmerged epic migrations. Reuse the QA connection profile with an explicit test target; do not create new environment files or scripts per epic.
+- Retain the epic pair while the epic needs it. Sub-task completion alone MUST NOT trigger deletion of the parent epic databases. After the final epic merge, verify the persistent databases against the merged migration set under separate authorization and obtain explicit approval to dispose of each temporary target.
 - When branch work is complete, the agent MUST identify temporary databases, stop their consumers, determine whether data needs to be retained, request explicit owner approval for cleanup, and drop only the confirmed temporary targets. Verify the result and report any retained database. Persistent working and integration databases MUST NOT be dropped as branch cleanup.
 
 ## Security and Verification

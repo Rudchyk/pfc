@@ -79,6 +79,7 @@ Epics MUST use the appropriate technical branch type rather than a separate `epi
 - Independent sub-task branches MAY be developed in parallel.
 - The epic branch MUST be synchronized with its target integration branch when necessary.
 - The final epic pull request MUST target `main` or `development` according to the repository workflow, or another explicitly approved integration base.
+- If an epic requires database isolation, associate its explicitly approved development and integration databases with the parent epic issue. Sub-task completion MUST NOT dispose of the epic databases. Follow [Database Configuration and Operations](database.md) for provisioning, test-only targets, schema compatibility and final cleanup.
 - The epic MUST satisfy its approved acceptance criteria and required integration verification before final merge.
 - All merge operations remain subject to explicit owner approval.
 
