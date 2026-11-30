@@ -7,7 +7,7 @@
 - Do not load environment files in the database package. Receive explicit configuration from the caller.
 - Keep database modules out of client-side imports and bundles; register models on the caller's Sequelize instance.
 - Do not connect, synchronize application models, migrate or seed on import or application startup.
-- Use migrations for schema changes. The migration ledger may be initialized by Umzug storage.
+- Use migrations for schema changes. The migration ledger is initialized only during an explicitly approved migration, using the migration runner's controlled storage.
 
 ## Database Naming Convention
 
@@ -49,11 +49,12 @@
 
 ## Mandatory Pre-Migration Backup
 
-- Before applying any pending migration to a persistent working database, the migration command MUST create a fresh native backup of that exact verified target and verify its SHA-256 checksum.
-- The agent MUST NOT apply migrations if backup creation or verification fails. No skip-backup option is permitted.
-- The migration command MUST check pending and unknown migrations before backup; a no-op MUST NOT create a backup. Verify the migration status after applying changes.
-- Isolated development and test databases do not require automatic pre-migration backup. Staging and production MUST enforce the equivalent protection in their approved deployment workflows.
-- The agent MUST stop concurrent writers and lifecycle operations before backup and migration.
+- Obtain owner approval for read-only preflight, then separate approval for the native migration backup, then separate approval for applying the reviewed migration plan. A CLI confirmation is a target guard, not proof of owner approval.
+- Stop all concurrent writers and lifecycle operations before backup and keep them stopped until migration verification completes. The shared advisory lock coordinates participating runners, not arbitrary writers or the interval between commands.
+- For a persistent working database with pending migrations, create a native migration backup using the explicitly selected target and migration backup mode. Verify the archive SHA-256 and retain its migration evidence manifest. Do not create a backup implicitly during migration.
+- Require explicit migration target confirmation and the named archive before any pending migration on the working database. Recheck the verified target, ledger, registry and archive evidence under the migration lock. Refuse stale, missing, mismatched or unverifiable evidence; no skip-backup option.
+- Migration backup evidence expires 30 minutes from the start of backup. A server restart, changed database identity, ledger or migration source digests invalidates it. A checksum and manifest are not a signature or proof that application data remained unchanged; the operator MUST ensure quiescence and trusted local storage. Ordinary backups and clone archives do not authorize migration.
+- A no-op migration MUST NOT create a backup. Verify the migration status after applying changes. Isolated development and test databases require explicit migration confirmation, but no mandatory backup. Staging and production MUST enforce equivalent protection in separately approved deployment workflows.
 
 ## Integration Test Cleanup
 
