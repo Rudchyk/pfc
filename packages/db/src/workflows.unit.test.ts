@@ -13,8 +13,9 @@ function migrationOperations(events: string[], failBackup = false) {
       events.push('status');
       return completed ? applied : pending;
     },
-    backupAndVerify: async () => {
-      events.push('backup');
+    verifyNamedBackup: async (status: typeof pending) => {
+      assert.deepEqual(status, pending);
+      events.push('verify');
       if (failBackup) throw new Error('backup failed');
     },
     apply: async () => {
@@ -25,20 +26,20 @@ function migrationOperations(events: string[], failBackup = false) {
   };
 }
 
-test('working database migration requires a verified backup before apply', async () => {
+test('working database migration verifies named backup and rechecks plan before apply', async () => {
   const events: string[] = [];
   const operations = migrationOperations(events);
   assert.equal(await runMigrationFlow('pfc', operations), 1);
-  assert.deepEqual(events, ['status', 'backup', 'apply', 'status']);
+  assert.deepEqual(events, ['status', 'verify', 'status', 'apply', 'status']);
   events.length = 0;
   assert.equal(await runMigrationFlow('pfc', operations), 0);
   assert.deepEqual(events, ['status']);
 });
 
-test('backup failure blocks every migration write', async () => {
+test('named backup verification failure blocks every migration write', async () => {
   const events: string[] = [];
   await assert.rejects(runMigrationFlow('pfc', migrationOperations(events, true)), /backup failed/);
-  assert.deepEqual(events, ['status', 'backup']);
+  assert.deepEqual(events, ['status', 'verify']);
 });
 
 test('test and temporary database migrations do not require a backup', async () => {
@@ -64,6 +65,20 @@ test('unknown ledger and failed post-migration verification are rejected', async
     runMigrationFlow('pfc', { ...operations, status: async () => pending }),
     /Migration verification failed/,
   );
+});
+
+test('changed plan after backup verification blocks application', async () => {
+  const events: string[] = [];
+  const operations = migrationOperations(events);
+  let checks = 0;
+  await assert.rejects(
+    runMigrationFlow('pfc', {
+      ...operations,
+      status: async () => (++checks === 1 ? pending : applied),
+    }),
+    /Migration plan changed/,
+  );
+  assert.deepEqual(events, ['verify']);
 });
 
 function cloneOperations(events: string[], failure?: string) {
