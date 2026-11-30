@@ -2,10 +2,7 @@ import { parseArgs } from 'node:util';
 
 import { DatabaseOperationError, resolveLocalTarget, type DatabaseTarget } from './target.ts';
 
-export function resolveIntegrationTarget(
-  argv: string[],
-  env: NodeJS.ProcessEnv,
-): DatabaseTarget {
+export function resolveIntegrationTarget(argv: string[], env: NodeJS.ProcessEnv): DatabaseTarget {
   const { values, tokens } = parseArgs({
     args: argv,
     options: { db: { type: 'string' } },
@@ -31,7 +28,9 @@ export function assertIntegrationBaseline(
   counts: { todos: string; categories: string } | undefined,
 ): void {
   if (!status.executed.length || status.pending.length || status.unknown.length) {
-    throw new DatabaseOperationError('Integration database must have all known migrations applied.');
+    throw new DatabaseOperationError(
+      'Integration database must have all known migrations applied.',
+    );
   }
   if (counts?.todos !== '0' || counts.categories !== '0') {
     throw new DatabaseOperationError(

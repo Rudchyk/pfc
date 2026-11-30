@@ -29,7 +29,9 @@ function safeError(error: unknown): Error {
   if (error instanceof DatabaseOperationError || error instanceof assert.AssertionError) {
     return error;
   }
-  return new Error('Integration operation failed; inspect local PostgreSQL and the named scenario.');
+  return new Error(
+    'Integration operation failed; inspect local PostgreSQL and the named scenario.',
+  );
 }
 
 async function expectPgFailure(operation: () => Promise<unknown>, code: string) {
@@ -69,7 +71,9 @@ test('PostgreSQL integration', async (t) => {
           { type: QueryTypes.SELECT, transaction: lock },
         );
         if (rows[0]?.acquired !== true) {
-          throw new DatabaseOperationError('Another integration runner holds the test database lock.');
+          throw new DatabaseOperationError(
+            'Another integration runner holds the test database lock.',
+          );
         }
 
         const original = await baseline(database);
@@ -77,7 +81,11 @@ test('PostgreSQL integration', async (t) => {
         const categories = registerTodoCategoryModel(database);
 
         async function verifyBaseline() {
-          assert.deepEqual(await baseline(database), original, 'Migration ledger must be unchanged');
+          assert.deepEqual(
+            await baseline(database),
+            original,
+            'Migration ledger must be unchanged',
+          );
         }
 
         async function scenario(
@@ -139,11 +147,16 @@ test('PostgreSQL integration', async (t) => {
                 await verifyBaseline();
               } catch {
                 cleanupFailed = true;
-                cleanupError = new Error('Integration cleanup failed; stop and inspect the test database.');
+                cleanupError = new Error(
+                  'Integration cleanup failed; stop and inspect the test database.',
+                );
               }
             }
             if (scenarioError && cleanupError) {
-              throw new AggregateError([scenarioError, cleanupError], 'Scenario and cleanup failed.');
+              throw new AggregateError(
+                [scenarioError, cleanupError],
+                'Scenario and cleanup failed.',
+              );
             }
             if (cleanupError) throw cleanupError;
             if (scenarioError) throw scenarioError;
@@ -156,51 +169,71 @@ test('PostgreSQL integration', async (t) => {
           await verifyBaseline();
         }
 
-        await scenario('TODO model creates, reads, edits, completes and deletes', async ({ id, seed }) => {
-          await seed();
-          const key = id();
-          await todos.create({ id: key, title: 'Integration TODO', categoryCode: 'electronics' });
-          const row = await todos.findByPk(key);
-          assert.ok(row);
-          assert.equal(row.get('completed'), false);
-          assert.equal(row.get('categoryCode'), 'electronics');
-          assert.ok(row.get('createdAt') instanceof Date);
-          assert.equal((await todos.update({ title: 'Edited TODO', categoryCode: 'other' }, { where: { id: key } }))[0], 1);
-          assert.equal((await todos.update({ completed: true }, { where: { id: key } }))[0], 1);
-          const updated = await todos.findByPk(key);
-          assert.equal(updated?.get('title'), 'Edited TODO');
-          assert.equal(updated?.get('categoryCode'), 'other');
-          assert.equal(updated?.get('completed'), true);
-          assert.equal(await todos.destroy({ where: { id: key } }), 1);
-          assert.equal(await todos.findByPk(key), null);
-        });
+        await scenario(
+          'TODO model creates, reads, edits, completes and deletes',
+          async ({ id, seed }) => {
+            await seed();
+            const key = id();
+            await todos.create({ id: key, title: 'Integration TODO', categoryCode: 'electronics' });
+            const row = await todos.findByPk(key);
+            assert.ok(row);
+            assert.equal(row.get('completed'), false);
+            assert.equal(row.get('categoryCode'), 'electronics');
+            assert.ok(row.get('createdAt') instanceof Date);
+            assert.equal(
+              (
+                await todos.update(
+                  { title: 'Edited TODO', categoryCode: 'other' },
+                  { where: { id: key } },
+                )
+              )[0],
+              1,
+            );
+            assert.equal((await todos.update({ completed: true }, { where: { id: key } }))[0], 1);
+            const updated = await todos.findByPk(key);
+            assert.equal(updated?.get('title'), 'Edited TODO');
+            assert.equal(updated?.get('categoryCode'), 'other');
+            assert.equal(updated?.get('completed'), true);
+            assert.equal(await todos.destroy({ where: { id: key } }), 1);
+            assert.equal(await todos.findByPk(key), null);
+          },
+        );
 
-        await scenario('PostgreSQL enforces uniqueness, foreign keys, nullability and length', async ({ id, seed }) => {
-          await seed();
-          const key = id();
-          await todos.create({ id: key, title: 'Constraint fixture', categoryCode: 'other' });
-          await expectPgFailure(
-            () => todos.create({ id: key, title: 'Duplicate', categoryCode: 'other' }),
-            '23505',
-          );
-          await expectPgFailure(
-            () => todos.create({ id: id(), title: 'Unknown category', categoryCode: 'integration-missing' }),
-            '23503',
-          );
-          await expectPgFailure(
-            () => database.query(
-              'INSERT INTO public.todos (id, title, completed, created_at, updated_at) VALUES (:id, NULL, false, NOW(), NOW())',
-              { replacements: { id: id() } },
-            ),
-            '23502',
-          );
-          await expectPgFailure(
-            () => todos.create({ id: id(), title: 'x'.repeat(256), categoryCode: 'other' }),
-            '22001',
-          );
-          await expectPgFailure(() => categories.destroy({ where: { code: 'other' } }), '23503');
-          assert.equal(await todos.count(), 1);
-        });
+        await scenario(
+          'PostgreSQL enforces uniqueness, foreign keys, nullability and length',
+          async ({ id, seed }) => {
+            await seed();
+            const key = id();
+            await todos.create({ id: key, title: 'Constraint fixture', categoryCode: 'other' });
+            await expectPgFailure(
+              () => todos.create({ id: key, title: 'Duplicate', categoryCode: 'other' }),
+              '23505',
+            );
+            await expectPgFailure(
+              () =>
+                todos.create({
+                  id: id(),
+                  title: 'Unknown category',
+                  categoryCode: 'integration-missing',
+                }),
+              '23503',
+            );
+            await expectPgFailure(
+              () =>
+                database.query(
+                  'INSERT INTO public.todos (id, title, completed, created_at, updated_at) VALUES (:id, NULL, false, NOW(), NOW())',
+                  { replacements: { id: id() } },
+                ),
+              '23502',
+            );
+            await expectPgFailure(
+              () => todos.create({ id: id(), title: 'x'.repeat(256), categoryCode: 'other' }),
+              '22001',
+            );
+            await expectPgFailure(() => categories.destroy({ where: { code: 'other' } }), '23503');
+            assert.equal(await todos.count(), 1);
+          },
+        );
 
         await scenario('explicit transaction rollback leaves no inserted TODO', async ({ id }) => {
           const key = id();
@@ -220,98 +253,132 @@ test('PostgreSQL integration', async (t) => {
           assert.equal(await todos.findByPk(key), null);
         });
 
-        await scenario('reference seed plan, apply, repeat and remove are consistent', async ({ seed }) => {
-          const before = await runSeed(database, todoCategories, 'plan');
-          assert.ok(before.items.every((item) => item.apply === 'insert' && item.remove === 'absent'));
-          await seed();
-          assert.equal(await categories.count(), todoCategories.rows.length);
-          assert.equal(changed(await runSeed(database, todoCategories, 'apply')), 0);
-          const applied = await runSeed(database, todoCategories, 'plan');
-          assert.ok(applied.items.every((item) => item.apply === 'unchanged'));
-          assert.equal(changed(await runSeed(database, todoCategories, 'remove')), todoCategories.rows.length);
-          assert.equal(changed(await runSeed(database, todoCategories, 'remove')), 0);
-          assert.equal(await categories.count(), 0);
-        });
+        await scenario(
+          'reference seed plan, apply, repeat and remove are consistent',
+          async ({ seed }) => {
+            const before = await runSeed(database, todoCategories, 'plan');
+            assert.ok(
+              before.items.every((item) => item.apply === 'insert' && item.remove === 'absent'),
+            );
+            await seed();
+            assert.equal(await categories.count(), todoCategories.rows.length);
+            assert.equal(changed(await runSeed(database, todoCategories, 'apply')), 0);
+            const applied = await runSeed(database, todoCategories, 'plan');
+            assert.ok(applied.items.every((item) => item.apply === 'unchanged'));
+            assert.equal(
+              changed(await runSeed(database, todoCategories, 'remove')),
+              todoCategories.rows.length,
+            );
+            assert.equal(changed(await runSeed(database, todoCategories, 'remove')), 0);
+            assert.equal(await categories.count(), 0);
+          },
+        );
 
-        await scenario('manual seed conflicts and referenced categories are protected', async ({ id, seed, manualCategory }) => {
-          await manualCategory();
-          const plan = await runSeed(database, todoCategories, 'plan');
-          assert.equal(plan.items.find((item) => item.code === 'electronics')?.apply, 'conflict');
-          await expectSeedRefusal(() => runSeed(database, todoCategories, 'apply'));
-          assert.equal(await categories.count(), 1);
-          assert.equal((await categories.findByPk('electronics'))?.get('name'), 'Integration manual category');
-          await categories.destroy({ where: { code: 'electronics', name: 'Integration manual category', seedSet: null } });
-          await seed();
-          const key = id();
-          await todos.create({ id: key, title: 'Referenced fixture', categoryCode: 'other' });
-          await expectSeedRefusal(() => runSeed(database, todoCategories, 'remove'));
-          assert.equal(await categories.count(), todoCategories.rows.length);
-          assert.ok(await todos.findByPk(key));
-        });
+        await scenario(
+          'manual seed conflicts and referenced categories are protected',
+          async ({ id, seed, manualCategory }) => {
+            await manualCategory();
+            const plan = await runSeed(database, todoCategories, 'plan');
+            assert.equal(plan.items.find((item) => item.code === 'electronics')?.apply, 'conflict');
+            await expectSeedRefusal(() => runSeed(database, todoCategories, 'apply'));
+            assert.equal(await categories.count(), 1);
+            assert.equal(
+              (await categories.findByPk('electronics'))?.get('name'),
+              'Integration manual category',
+            );
+            await categories.destroy({
+              where: { code: 'electronics', name: 'Integration manual category', seedSet: null },
+            });
+            await seed();
+            const key = id();
+            await todos.create({ id: key, title: 'Referenced fixture', categoryCode: 'other' });
+            await expectSeedRefusal(() => runSeed(database, todoCategories, 'remove'));
+            assert.equal(await categories.count(), todoCategories.rows.length);
+            assert.ok(await todos.findByPk(key));
+          },
+        );
 
         const manifest = { id: 'integration-fixture', schemaVersion: 1, type: 'todos' };
         const contentRow = (id: string, title: string): ContentTodo => ({
-          id, title, categoryCode: 'other', completed: false,
+          id,
+          title,
+          categoryCode: 'other',
+          completed: false,
         });
 
-        await scenario('content import refuses missing reference categories without writes', async ({ id }) => {
-          const content = validateContentPackage(manifest, [contentRow(id(), 'Missing reference fixture')]);
-          const result = await runContentImport(database, content, 'apply');
-          assert.equal(result.blocked, true);
-          assert.equal(result.changed, 0);
-          assert.ok(result.missingReferenceCodes.length > 0);
-          assert.equal(await todos.count(), 0);
-        });
+        await scenario(
+          'content import refuses missing reference categories without writes',
+          async ({ id }) => {
+            const content = validateContentPackage(manifest, [
+              contentRow(id(), 'Missing reference fixture'),
+            ]);
+            const result = await runContentImport(database, content, 'apply');
+            assert.equal(result.blocked, true);
+            assert.equal(result.changed, 0);
+            assert.ok(result.missingReferenceCodes.length > 0);
+            assert.equal(await todos.count(), 0);
+          },
+        );
 
-        await scenario('content import inserts, repeats and blocks mixed conflicts while preserving manual rows', async ({ id, seed }) => {
-          await seed();
-          const first = contentRow(id(), 'First import fixture');
-          const second = contentRow(id(), 'Second import fixture');
-          const manual = id();
-          await todos.create({ id: manual, title: 'Unrelated manual fixture', categoryCode: 'other' });
-          const content = validateContentPackage(manifest, [first, second]);
-          const plan = await runContentImport(database, content, 'plan');
-          assert.equal(plan.counts.insert, 2);
-          assert.equal(plan.changed, 0);
-          assert.equal(await todos.count(), 1);
-          const applied = await runContentImport(database, content, 'apply');
-          assert.equal(applied.changed, 2);
-          assert.ok('verifiedUnchanged' in applied && applied.verifiedUnchanged === 2);
-          const repeated = await runContentImport(database, content, 'apply');
-          assert.equal(repeated.changed, 0);
-          assert.equal(repeated.counts.unchanged, 2);
+        await scenario(
+          'content import inserts, repeats and blocks mixed conflicts while preserving manual rows',
+          async ({ id, seed }) => {
+            await seed();
+            const first = contentRow(id(), 'First import fixture');
+            const second = contentRow(id(), 'Second import fixture');
+            const manual = id();
+            await todos.create({
+              id: manual,
+              title: 'Unrelated manual fixture',
+              categoryCode: 'other',
+            });
+            const content = validateContentPackage(manifest, [first, second]);
+            const plan = await runContentImport(database, content, 'plan');
+            assert.equal(plan.counts.insert, 2);
+            assert.equal(plan.changed, 0);
+            assert.equal(await todos.count(), 1);
+            const applied = await runContentImport(database, content, 'apply');
+            assert.equal(applied.changed, 2);
+            assert.ok('verifiedUnchanged' in applied && applied.verifiedUnchanged === 2);
+            const repeated = await runContentImport(database, content, 'apply');
+            assert.equal(repeated.changed, 0);
+            assert.equal(repeated.counts.unchanged, 2);
 
-          await todos.update({ title: 'Manually edited import' }, { where: { id: first.id } });
-          const extra = contentRow(id(), 'Blocked insert fixture');
-          const mixed = validateContentPackage(manifest, [extra, first, second]);
-          const blocked = await runContentImport(database, mixed, 'apply');
-          assert.equal(blocked.blocked, true);
-          assert.equal(blocked.counts.conflict, 1);
-          assert.equal(blocked.counts.insert, 1);
-          assert.equal(blocked.changed, 0);
-          assert.equal(await todos.findByPk(extra.id), null);
-          assert.equal((await todos.findByPk(first.id))?.get('title'), 'Manually edited import');
-          assert.equal((await todos.findByPk(manual))?.get('title'), 'Unrelated manual fixture');
-          assert.equal(await todos.count(), 3);
-        });
+            await todos.update({ title: 'Manually edited import' }, { where: { id: first.id } });
+            const extra = contentRow(id(), 'Blocked insert fixture');
+            const mixed = validateContentPackage(manifest, [extra, first, second]);
+            const blocked = await runContentImport(database, mixed, 'apply');
+            assert.equal(blocked.blocked, true);
+            assert.equal(blocked.counts.conflict, 1);
+            assert.equal(blocked.counts.insert, 1);
+            assert.equal(blocked.changed, 0);
+            assert.equal(await todos.findByPk(extra.id), null);
+            assert.equal((await todos.findByPk(first.id))?.get('title'), 'Manually edited import');
+            assert.equal((await todos.findByPk(manual))?.get('title'), 'Unrelated manual fixture');
+            assert.equal(await todos.count(), 3);
+          },
+        );
 
-        await scenario('content import rolls back a successful first insert when a later SQL insert fails', async ({ id, seed }) => {
-          await seed();
-          const first = contentRow(id(), 'Rollback first fixture');
-          const second = contentRow(id(), 'Rollback second fixture');
-          const content = validateContentPackage(manifest, [first, second]);
-          // Fault injection below the public validator: force the second INSERT
-          // to violate the existing PostgreSQL VARCHAR(255) constraint.
-          // No trigger, DDL, production service modification or query mock.
-          content.rows[1].title = 'x'.repeat(256);
-          const plan = await runContentImport(database, content, 'plan');
-          assert.equal(plan.blocked, false);
-          assert.equal(plan.counts.insert, 2);
-          await expectPgFailure(() => runContentImport(database, content, 'apply'), '22001');
-          assert.equal(await todos.findByPk(first.id), null);
-          assert.equal(await todos.findByPk(second.id), null);
-          assert.equal(await todos.count(), 0);
-        });
+        await scenario(
+          'content import rolls back a successful first insert when a later SQL insert fails',
+          async ({ id, seed }) => {
+            await seed();
+            const first = contentRow(id(), 'Rollback first fixture');
+            const second = contentRow(id(), 'Rollback second fixture');
+            const content = validateContentPackage(manifest, [first, second]);
+            // Fault injection below the public validator: force the second INSERT
+            // to violate the existing PostgreSQL VARCHAR(255) constraint.
+            // No trigger, DDL, production service modification or query mock.
+            content.rows[1].title = 'x'.repeat(256);
+            const plan = await runContentImport(database, content, 'plan');
+            assert.equal(plan.blocked, false);
+            assert.equal(plan.counts.insert, 2);
+            await expectPgFailure(() => runContentImport(database, content, 'apply'), '22001');
+            assert.equal(await todos.findByPk(first.id), null);
+            assert.equal(await todos.findByPk(second.id), null);
+            assert.equal(await todos.count(), 0);
+          },
+        );
 
         await verifyBaseline();
         console.log('[PASS] integration baseline restored: ' + target.name);
