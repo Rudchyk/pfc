@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { DatabaseOperationError, requiresMigrationBackup } from './target.ts';
 
 type MigrationStatus = {
@@ -10,7 +12,7 @@ export async function runMigrationFlow(
   name: string,
   operations: {
     status: () => Promise<MigrationStatus>;
-    backupAndVerify: () => Promise<void>;
+    verifyNamedBackup: (status: MigrationStatus) => Promise<void>;
     apply: () => Promise<number>;
   },
 ): Promise<number> {
@@ -20,7 +22,12 @@ export async function runMigrationFlow(
   }
   if (!before.pending.length) return 0;
 
-  if (requiresMigrationBackup(name)) await operations.backupAndVerify();
+  if (requiresMigrationBackup(name)) {
+    await operations.verifyNamedBackup(before);
+    if (!isDeepStrictEqual(await operations.status(), before)) {
+      throw new DatabaseOperationError('Migration plan changed after backup verification.');
+    }
+  }
 
   const applied = await operations.apply();
   const after = await operations.status();
