@@ -32,7 +32,10 @@ test('a contiguous registry with matching files is accepted', () => {
 });
 
 test('migration digests normalize CRLF but not other source changes', () => {
-  assert.equal(migrationDigest('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.equal(
+    migrationDigest('abc'),
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+  );
   assert.equal(migrationDigest('first\r\n'), first.sha256);
   assert.notEqual(migrationDigest('first \n'), first.sha256);
   assert.notEqual(migrationDigest('first'), first.sha256);
@@ -67,7 +70,10 @@ test('duplicate names and numeric identifiers are rejected', () => {
 });
 
 test('out-of-order or skipped migration identifiers are rejected', () => {
-  for (const entries of [[second, first], [first, entry('0003-skip', 'third\n')]]) {
+  for (const entries of [
+    [second, first],
+    [first, entry('0003-skip', 'third\n')],
+  ]) {
     assert.throws(
       () => validateMigrationRegistry(entries, files),
       /Migration sequence must be contiguous/,
