@@ -2,21 +2,32 @@ import { parseArgs } from 'node:util';
 
 import { backup, restore } from '../src/backup.ts';
 import { cloneBranchDatabase } from '../src/clone.ts';
+import { withDatabaseOperationLock } from '../src/database-operation-lock.ts';
+import { validateDatabaseOperationOptions } from '../src/database-operation-options.ts';
+import { createMigrationBackup } from '../src/migration-backup.ts';
 import { migrate, migrationStatus } from '../src/migrations.ts';
 import { createLocalDatabase, withVerifiedDatabase } from '../src/operations.ts';
 import { DatabaseOperationError, maintenanceTarget, resolveLocalTarget } from '../src/target.ts';
 
 async function main(): Promise<void> {
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
     options: {
       db: { type: 'string' },
       confirm: { type: 'string' },
       file: { type: 'string' },
       branch: { type: 'string' },
+      'for-migration': { type: 'boolean' },
     },
     allowPositionals: true,
     strict: true,
+    tokens: true,
   });
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (token.kind !== 'option') continue;
+    if (seen.has(token.name)) throw new DatabaseOperationError('Repeated operation option.');
+    seen.add(token.name);
+  }
   const [command] = positionals;
   if (
     positionals.length !== 1 ||
@@ -28,7 +39,12 @@ async function main(): Promise<void> {
   }
 
   if (command === 'clone') {
-    if (values.db !== undefined || values.confirm !== undefined || values.file !== undefined) {
+    if (
+      values.db !== undefined ||
+      values.confirm !== undefined ||
+      values.file !== undefined ||
+      values['for-migration'] !== undefined
+    ) {
       throw new DatabaseOperationError('Clone accepts only --branch.');
     }
     const result = await cloneBranchDatabase(values.branch, process.env);
@@ -40,19 +56,7 @@ async function main(): Promise<void> {
   }
 
   const target = resolveLocalTarget(values.db, process.env);
-  const destructive = command === 'drop' || command === 'restore';
-  if (destructive && values.confirm !== target.name) {
-    throw new DatabaseOperationError('Explicit --confirm matching --db is required.');
-  }
-  if (
-    (!destructive && values.confirm !== undefined) ||
-    (command !== 'restore' && values.file !== undefined)
-  ) {
-    throw new DatabaseOperationError('Unexpected operation option.');
-  }
-  if (command === 'restore' && !values.file?.trim()) {
-    throw new DatabaseOperationError('Explicit --file is required for restore.');
-  }
+  validateDatabaseOperationOptions(command, target.name, values);
 
   if (command === 'create') {
     await createLocalDatabase(target);
@@ -67,10 +71,16 @@ async function main(): Promise<void> {
       if (command === 'status')
         console.log(JSON.stringify(await migrationStatus(database), null, 2));
       if (command === 'migrate') {
-        const applied = await migrate(database, target, process.env.DATABASE_BACKUP_DIR);
+        const applied = await migrate(database, target, values.file, process.env.DATABASE_BACKUP_DIR);
         console.log('Applied migrations: ' + applied);
       }
-      if (command === 'backup') console.log(await backup(target, process.env.DATABASE_BACKUP_DIR));
+      if (command === 'backup') {
+        const directory = process.env.DATABASE_BACKUP_DIR;
+        const archive = values['for-migration']
+          ? await createMigrationBackup(database, target, () => migrationStatus(database), directory)
+          : await withDatabaseOperationLock(database, () => backup(target, directory));
+        console.log(archive);
+      }
       if (command === 'restore' && values.file) await restore(database, target, values.file);
     });
   }
