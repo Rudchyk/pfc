@@ -1,16 +1,13 @@
 import { QueryTypes, type Sequelize } from 'sequelize';
 import { SequelizeStorage, Umzug } from 'umzug';
 
-import { baseline } from '../migrations/0001-baseline.ts';
-import { createTodos } from '../migrations/0002-create-todos.ts';
-import { createTodoCategories } from '../migrations/0003-create-todo-categories.ts';
 import { backup, verifyBackup } from './backup.ts';
+import { getVerifiedMigrations } from './migration-registry.ts';
 import type { DatabaseTarget } from './target.ts';
 import { runMigrationFlow } from './workflows.ts';
 
-const migrations = [baseline, createTodos, createTodoCategories];
-
 export async function migrationStatus(database: Sequelize) {
+  const migrations = getVerifiedMigrations();
   // SequelizeStorage.executed() may initialize its table; status must stay read-only.
   const rows = await database.query<{ ledger: string | null }>(
     "SELECT to_regclass('public.sequelize_meta') AS ledger",
@@ -48,7 +45,7 @@ export async function migrate(
     },
     apply: async () => {
       const runner = new Umzug({
-        migrations,
+        migrations: getVerifiedMigrations(),
         context: database.getQueryInterface(),
         storage: new SequelizeStorage({
           sequelize: database,
