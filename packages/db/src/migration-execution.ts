@@ -5,6 +5,25 @@ import { DatabaseOperationError } from './target.ts';
 
 export const legacyMarkerPrefix = '__pfc_migration_in_progress__:';
 
+// Only for the three historical migrations. Detect recognizable partial DDL
+// left by the previous runner before starting another legacy attempt.
+export function assertLegacySchemaCheckpoint(
+  name: string,
+  state: { todos: string | null; categories: string | null; category_code: boolean } | undefined,
+): void {
+  const expectedTodos = name === '0003-create-todo-categories';
+  if (
+    !state ||
+    state.todos !== (expectedTodos ? 'r' : null) ||
+    state.categories !== null ||
+    state.category_code !== false
+  ) {
+    throw new DatabaseOperationError(
+      'Legacy schema does not match the pending migration; recovery inspection required.',
+    );
+  }
+}
+
 export async function executeMigrationStep<T>(
   name: string,
   mode: MigrationMode,
