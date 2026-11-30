@@ -107,3 +107,8 @@ test('changed migration sources and malformed checksums are rejected', () => {
     /Migration checksum mismatch/,
   );
 });
+
+test('migration 0004 is registered in transactional mode', () => {
+  const migration = getVerifiedMigrations().find(({ name }) => name === '0004-add-todo-description');
+  assert.equal(migration?.mode, 'transactional');
+});
