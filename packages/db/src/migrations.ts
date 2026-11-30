@@ -1,6 +1,7 @@
 import { QueryTypes, type Sequelize, type Transaction } from 'sequelize';
 
 import { backup, verifyBackup } from './backup.ts';
+import { withDatabaseOperationLock } from './database-operation-lock.ts';
 import {
   assertLegacySchemaCheckpoint,
   executeMigrationStep,
@@ -105,23 +106,25 @@ export async function migrate(
   target: DatabaseTarget,
   backupDirectory?: string,
 ): Promise<number> {
-  return runMigrationFlow(target.name, {
-    status: () => migrationStatus(database),
-    backupAndVerify: async () => {
-      const archive = await backup(target, backupDirectory);
-      await verifyBackup(archive);
-      console.log('Verified pre-migration backup: ' + archive);
-    },
-    apply: async () => {
-      const status = await migrationStatus(database);
-      const pending = new Set(status.pending);
-      let applied = 0;
-      for (const migration of getVerifiedMigrations()) {
-        if (!pending.has(migration.name)) continue;
-        await applyMigration(database, migration);
-        applied++;
-      }
-      return applied;
-    },
-  });
+  return withDatabaseOperationLock(database, () =>
+    runMigrationFlow(target.name, {
+      status: () => migrationStatus(database),
+      backupAndVerify: async () => {
+        const archive = await backup(target, backupDirectory);
+        await verifyBackup(archive);
+        console.log('Verified pre-migration backup: ' + archive);
+      },
+      apply: async () => {
+        const status = await migrationStatus(database);
+        const pending = new Set(status.pending);
+        let applied = 0;
+        for (const migration of getVerifiedMigrations()) {
+          if (!pending.has(migration.name)) continue;
+          await applyMigration(database, migration);
+          applied++;
+        }
+        return applied;
+      },
+    }),
+  );
 }
