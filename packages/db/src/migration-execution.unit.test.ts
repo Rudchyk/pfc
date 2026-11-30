@@ -35,7 +35,7 @@ function fixture(failure?: string) {
           throw error;
         }
       },
-      prepare: async (_transaction: Tx) => {
+      prepare: async () => {
         step('prepare');
       },
       mark: async (transaction: Tx) => {
@@ -87,7 +87,16 @@ test('failed preflight never invokes migration code', async () => {
 test('legacy migration commits marker before DDL and finalizes it after success', async () => {
   const f = fixture();
   await executeMigrationStep(name, 'legacy', f.operations);
-  assert.deepEqual(f.events, ['begin', 'prepare', 'mark', 'commit', 'apply', 'begin', 'finish', 'commit']);
+  assert.deepEqual(f.events, [
+    'begin',
+    'prepare',
+    'mark',
+    'commit',
+    'apply',
+    'begin',
+    'finish',
+    'commit',
+  ]);
   assert.deepEqual([...f.persisted], ['schema', name]);
 });
 

@@ -31,7 +31,9 @@ export function validateMigrationLedger(
       throw new DatabaseOperationError('Invalid migration ledger entry.');
     }
     if (name.startsWith(legacyMarkerPrefix)) {
-      throw new DatabaseOperationError('Incomplete legacy migration; recovery inspection required.');
+      throw new DatabaseOperationError(
+        'Incomplete legacy migration; recovery inspection required.',
+      );
     }
     if (!known.has(name)) {
       throw new DatabaseOperationError('Unknown migration ledger entries; migration refused.');
