@@ -107,9 +107,11 @@ export function getVerifiedMigrations() {
     if (error instanceof DatabaseOperationError) throw error;
     throw new DatabaseOperationError('Could not read migration source files.');
   }
-  validateMigrationRegistry(
-    registry,
-    files,
-  );
+  validateMigrationRegistry(registry, files);
+  for (const [index, migration] of registry.entries()) {
+    if (migration.mode !== (index < 3 ? 'legacy' : 'transactional')) {
+      throw new DatabaseOperationError('Unexpected migration execution mode: ' + migration.name);
+    }
+  }
   return registry;
 }
