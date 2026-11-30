@@ -1,3 +1,4 @@
+import { legacyMarkerPrefix } from './migration-execution.ts';
 import { DatabaseOperationError } from './target.ts';
 
 export type MigrationStatus = {
@@ -28,6 +29,9 @@ export function validateMigrationLedger(
   for (const name of applied) {
     if (typeof name !== 'string' || !name.length) {
       throw new DatabaseOperationError('Invalid migration ledger entry.');
+    }
+    if (name.startsWith(legacyMarkerPrefix)) {
+      throw new DatabaseOperationError('Incomplete legacy migration; recovery inspection required.');
     }
     if (!known.has(name)) {
       throw new DatabaseOperationError('Unknown migration ledger entries; migration refused.');
