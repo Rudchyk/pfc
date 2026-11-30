@@ -167,12 +167,13 @@ test('PostgreSQL integration', async (t) => {
             const row = await todos.findByPk(key);
             assert.ok(row);
             assert.equal(row.get('completed'), false);
+            assert.equal(row.get('description'), null);
             assert.equal(row.get('categoryCode'), 'electronics');
             assert.ok(row.get('createdAt') instanceof Date);
             assert.equal(
               (
                 await todos.update(
-                  { title: 'Edited TODO', categoryCode: 'other' },
+                  { title: 'Edited TODO', categoryCode: 'other', description: 'Synthetic description' },
                   { where: { id: key } },
                 )
               )[0],
@@ -181,6 +182,7 @@ test('PostgreSQL integration', async (t) => {
             assert.equal((await todos.update({ completed: true }, { where: { id: key } }))[0], 1);
             const updated = await todos.findByPk(key);
             assert.equal(updated?.get('title'), 'Edited TODO');
+            assert.equal(updated?.get('description'), 'Synthetic description');
             assert.equal(updated?.get('categoryCode'), 'other');
             assert.equal(updated?.get('completed'), true);
             assert.equal(await todos.destroy({ where: { id: key } }), 1);
