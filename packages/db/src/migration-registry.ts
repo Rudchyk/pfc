@@ -8,6 +8,7 @@ import type { QueryInterface, Transaction } from 'sequelize';
 import { baseline } from '../migrations/0001-baseline.ts';
 import { createTodos } from '../migrations/0002-create-todos.ts';
 import { createTodoCategories } from '../migrations/0003-create-todo-categories.ts';
+import { addTodoDescription } from '../migrations/0004-add-todo-description.ts';
 import { DatabaseOperationError } from './target.ts';
 
 type RegistryEntry = {
@@ -45,6 +46,11 @@ const registry: readonly RegisteredMigration[] = [
     ...createTodoCategories,
     mode: 'legacy',
     sha256: '61e591b4876be95267c5dd47dabd10be1c945e6d1ad87cf4440e3a9cd8a75bd3',
+  },
+  {
+    ...addTodoDescription,
+    mode: 'transactional',
+    sha256: 'ed8659946fb63c6abbe92bac8a1fd2e434ae9236c1dc12e89b13959f20d573ce',
   },
 ];
 
