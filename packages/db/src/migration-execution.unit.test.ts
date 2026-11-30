@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { executeMigrationStep, legacyMarkerPrefix } from './migration-execution.ts';
+import {
+  assertLegacySchemaCheckpoint,
+  executeMigrationStep,
+  legacyMarkerPrefix,
+} from './migration-execution.ts';
 import { validateMigrationLedger } from './migration-ledger.ts';
 
 const name = '0001-baseline';
@@ -112,4 +116,33 @@ test('recovery marker blocks status and further execution without revealing stor
     () => validateMigrationLedger([name], [legacyMarkerPrefix + name]),
     /Incomplete legacy migration; recovery inspection required/,
   );
+});
+
+test('historical schema checkpoints allow empty baseline and a clean TODO upgrade', () => {
+  const empty = { todos: null, categories: null, category_code: false };
+  assert.doesNotThrow(() => assertLegacySchemaCheckpoint(name, empty));
+  assert.doesNotThrow(() => assertLegacySchemaCheckpoint('0002-create-todos', empty));
+  assert.doesNotThrow(() =>
+    assertLegacySchemaCheckpoint('0003-create-todo-categories', { ...empty, todos: 'r' }),
+  );
+});
+
+test('historical partial schema or missing expected tables block execution', () => {
+  const empty = { todos: null, categories: null, category_code: false };
+  assert.throws(() => assertLegacySchemaCheckpoint(name, undefined), /recovery inspection/);
+  assert.throws(
+    () => assertLegacySchemaCheckpoint('0002-create-todos', { ...empty, todos: 'r' }),
+    /recovery inspection/,
+  );
+  for (const state of [
+    empty,
+    { ...empty, todos: 'v' },
+    { ...empty, todos: 'r', categories: 'r' },
+    { ...empty, todos: 'r', category_code: true },
+  ]) {
+    assert.throws(
+      () => assertLegacySchemaCheckpoint('0003-create-todo-categories', state),
+      /recovery inspection/,
+    );
+  }
 });
