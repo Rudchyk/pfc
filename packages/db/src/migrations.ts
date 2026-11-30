@@ -1,7 +1,11 @@
 import { QueryTypes, type Sequelize, type Transaction } from 'sequelize';
 
 import { backup, verifyBackup } from './backup.ts';
-import { executeMigrationStep, legacyMarkerPrefix } from './migration-execution.ts';
+import {
+  assertLegacySchemaCheckpoint,
+  executeMigrationStep,
+  legacyMarkerPrefix,
+} from './migration-execution.ts';
 import { ledgerExists, validateMigrationLedger } from './migration-ledger.ts';
 import { getVerifiedMigrations, type RegisteredMigration } from './migration-registry.ts';
 import { DatabaseOperationError, type DatabaseTarget } from './target.ts';
@@ -49,6 +53,25 @@ async function applyMigration(database: Sequelize, migration: RegisteredMigratio
       const status = await migrationStatus(database, transaction);
       if (status.pending[0] !== name) {
         throw new DatabaseOperationError('Migration preflight changed; execution refused.');
+      }
+      if (migration.mode === 'legacy') {
+        const rows = await database.query<{
+          todos: string | null;
+          categories: string | null;
+          category_code: boolean;
+        }>(
+          `SELECT
+            (SELECT relkind::text FROM pg_catalog.pg_class
+             WHERE oid = to_regclass('public.todos')) AS todos,
+            (SELECT relkind::text FROM pg_catalog.pg_class
+             WHERE oid = to_regclass('public.todo_categories')) AS categories,
+            EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+              WHERE attrelid = to_regclass('public.todos')
+                AND attname = 'category_code' AND attnum > 0 AND NOT attisdropped)
+              AS category_code`,
+          { type: QueryTypes.SELECT, transaction },
+        );
+        assertLegacySchemaCheckpoint(name, rows[0]);
       }
       await database.query(
         'CREATE TABLE IF NOT EXISTS public.sequelize_meta (name varchar(255) PRIMARY KEY)',
