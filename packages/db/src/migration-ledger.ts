@@ -9,7 +9,9 @@ export type MigrationStatus = {
 export function ledgerExists(kind: unknown): boolean {
   if (kind === null) return false;
   if (kind !== 'r') {
-    throw new DatabaseOperationError('Invalid migration ledger relation; expected a regular table.');
+    throw new DatabaseOperationError(
+      'Invalid migration ledger relation; expected a regular table.',
+    );
   }
   return true;
 }
