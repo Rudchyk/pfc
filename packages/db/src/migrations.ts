@@ -2,6 +2,7 @@ import { QueryTypes, type Sequelize } from 'sequelize';
 import { SequelizeStorage, Umzug } from 'umzug';
 
 import { backup, verifyBackup } from './backup.ts';
+import { ledgerExists, validateMigrationLedger } from './migration-ledger.ts';
 import { getVerifiedMigrations } from './migration-registry.ts';
 import type { DatabaseTarget } from './target.ts';
 import { runMigrationFlow } from './workflows.ts';
@@ -9,26 +10,24 @@ import { runMigrationFlow } from './workflows.ts';
 export async function migrationStatus(database: Sequelize) {
   const migrations = getVerifiedMigrations();
   // SequelizeStorage.executed() may initialize its table; status must stay read-only.
-  const rows = await database.query<{ ledger: string | null }>(
-    "SELECT to_regclass('public.sequelize_meta') AS ledger",
+  const rows = await database.query<{ kind: string | null }>(
+    `SELECT (
+      SELECT c.relkind::text FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = 'sequelize_meta'
+    ) AS kind`,
     { type: QueryTypes.SELECT },
   );
-  const executed = rows[0]?.ledger
-    ? await database.query<{ name: string }>(
-        'SELECT name FROM public.sequelize_meta ORDER BY name',
-        {
-          type: QueryTypes.SELECT,
-        },
-      )
+  const executed = ledgerExists(rows[0]?.kind)
+    ? await database.query<{ name: unknown }>('SELECT name FROM public.sequelize_meta', {
+        type: QueryTypes.SELECT,
+      })
     : [];
 
-  const names = migrations.map((migration) => migration.name);
-  const applied = executed.map((migration) => migration.name);
-  return {
-    executed: applied,
-    pending: names.filter((name) => !applied.includes(name)),
-    unknown: applied.filter((name) => !names.includes(name)),
-  };
+  return validateMigrationLedger(
+    migrations.map((migration) => migration.name),
+    executed.map((migration) => migration.name),
+  );
 }
 
 export async function migrate(
@@ -44,6 +43,7 @@ export async function migrate(
       console.log('Verified pre-migration backup: ' + archive);
     },
     apply: async () => {
+      await migrationStatus(database);
       const runner = new Umzug({
         migrations: getVerifiedMigrations(),
         context: database.getQueryInterface(),
