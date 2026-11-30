@@ -71,13 +71,23 @@ async function main(): Promise<void> {
       if (command === 'status')
         console.log(JSON.stringify(await migrationStatus(database), null, 2));
       if (command === 'migrate') {
-        const applied = await migrate(database, target, values.file, process.env.DATABASE_BACKUP_DIR);
+        const applied = await migrate(
+          database,
+          target,
+          values.file,
+          process.env.DATABASE_BACKUP_DIR,
+        );
         console.log('Applied migrations: ' + applied);
       }
       if (command === 'backup') {
         const directory = process.env.DATABASE_BACKUP_DIR;
         const archive = values['for-migration']
-          ? await createMigrationBackup(database, target, () => migrationStatus(database), directory)
+          ? await createMigrationBackup(
+              database,
+              target,
+              () => migrationStatus(database),
+              directory,
+            )
           : await withDatabaseOperationLock(database, () => backup(target, directory));
         console.log(archive);
       }

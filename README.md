@@ -198,7 +198,7 @@ Turborepo працює в Loose Mode.
 | `pnpm db:check`                                                                | DB-free перевірка захисту цільової БД |
 | `pnpm db:create --db=pfc_dev_example`                                          | Явне створення БД                     |
 | `pnpm db:status --db=pfc_test`                                                 | Статус міграцій без змін              |
-| `pnpm db:migrate --db=pfc_test --confirm=pfc_test`                                                | Застосування міграцій                 |
+| `pnpm db:migrate --db=pfc_test --confirm=pfc_test`                             | Застосування міграцій                 |
 | `pnpm db:backup --db=pfc`                                                      | Custom-format дамп і SHA-256          |
 | `pnpm db:restore --db=pfc_test_restore --confirm=pfc_test_restore --file=PATH` | Відновлення в порожню БД              |
 | `pnpm db:drop --db=pfc_dev_example --confirm=pfc_dev_example`                  | Видалення явно підтвердженої БД       |

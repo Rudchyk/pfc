@@ -9,7 +9,12 @@ import { backup, resolveBackupDirectory, verifyBackup } from './backup.ts';
 import { withDatabaseOperationLock } from './database-operation-lock.ts';
 import type { MigrationStatus } from './migration-ledger.ts';
 import { getVerifiedMigrations } from './migration-registry.ts';
-import { assertIdentity, DatabaseOperationError, type DatabaseIdentity, type DatabaseTarget } from './target.ts';
+import {
+  assertIdentity,
+  DatabaseOperationError,
+  type DatabaseIdentity,
+  type DatabaseTarget,
+} from './target.ts';
 
 export const migrationBackupMaxAgeMs = 30 * 60 * 1000;
 
@@ -42,7 +47,9 @@ export function validateMigrationBackupEvidence(
     candidate.checksum !== expected.checksum ||
     !isDeepStrictEqual(candidate.snapshot, expected.snapshot)
   ) {
-    throw new DatabaseOperationError('Migration backup evidence does not match the archive or target.');
+    throw new DatabaseOperationError(
+      'Migration backup evidence does not match the archive or target.',
+    );
   }
   const started = candidate.startedAt;
   if (
@@ -84,7 +91,7 @@ async function snapshot(
 async function archiveChecksum(archive: string): Promise<string> {
   await verifyBackup(archive);
   const checksum = (await readFile(archive + '.sha256', 'utf8')).trim();
-  if (!/^[a-f0-9]{64}  /.test(checksum)) {
+  if (!/^[a-f0-9]{64} {2}/.test(checksum)) {
     throw new DatabaseOperationError('Invalid migration backup checksum.');
   }
   return checksum;
@@ -106,7 +113,9 @@ export async function createMigrationBackup(
     const checksum = await archiveChecksum(archive);
     const after = await snapshot(database, target, await readStatus());
     if (!isDeepStrictEqual(before, after)) {
-      throw new DatabaseOperationError('Migration backup target or plan changed; archive retained.');
+      throw new DatabaseOperationError(
+        'Migration backup target or plan changed; archive retained.',
+      );
     }
     const evidence: Evidence = {
       version: 1,
@@ -132,7 +141,9 @@ export async function verifyMigrationBackup(
   directory?: string,
 ): Promise<void> {
   if (!file?.trim()) {
-    throw new DatabaseOperationError('Explicit --file naming a verified migration backup is required.');
+    throw new DatabaseOperationError(
+      'Explicit --file naming a verified migration backup is required.',
+    );
   }
   try {
     const archive = resolve(fileURLToPath(new URL('../../../', import.meta.url)), file);
@@ -145,11 +156,15 @@ export async function verifyMigrationBackup(
       !basename(archive).startsWith(target.name + '_') ||
       !archive.endsWith('.dump')
     ) {
-      throw new DatabaseOperationError('Migration backup must be in the exact target backup directory.');
+      throw new DatabaseOperationError(
+        'Migration backup must be in the exact target backup directory.',
+      );
     }
     for (const path of [archive, archive + '.sha256', archive + '.migration.json']) {
       if (!(await lstat(path)).isFile()) {
-        throw new DatabaseOperationError('Migration backup requires regular archive and evidence files.');
+        throw new DatabaseOperationError(
+          'Migration backup requires regular archive and evidence files.',
+        );
       }
     }
     const checksum = await archiveChecksum(archive);

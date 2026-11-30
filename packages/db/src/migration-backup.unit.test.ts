@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  migrationBackupMaxAgeMs,
-  validateMigrationBackupEvidence,
-} from './migration-backup.ts';
+import { migrationBackupMaxAgeMs, validateMigrationBackupEvidence } from './migration-backup.ts';
 
 const now = 1_800_000_000_000;
 const expected = {
@@ -42,7 +39,10 @@ test('missing, malformed, future or stale migration backup evidence is refused',
     { ...evidence, startedAt: now - migrationBackupMaxAgeMs - 1 },
     { ...evidence, startedAt: String(now) },
   ]) {
-    assert.throws(() => validateMigrationBackupEvidence(invalid, expected, now), /Migration backup|migration backup/);
+    assert.throws(
+      () => validateMigrationBackupEvidence(invalid, expected, now),
+      /Migration backup|migration backup/,
+    );
   }
 });
 

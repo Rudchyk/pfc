@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { MigrationStatus } from './migration-ledger.ts';
 import { runCloneFlow, runMigrationFlow } from './workflows.ts';
 
-const pending = { executed: [], pending: ['0001-baseline'], unknown: [] };
-const applied = { executed: ['0001-baseline'], pending: [], unknown: [] };
+const pending: MigrationStatus = { executed: [], pending: ['0001-baseline'], unknown: [] };
+const applied: MigrationStatus = { executed: ['0001-baseline'], pending: [], unknown: [] };
 
 function migrationOperations(events: string[], failBackup = false) {
   let completed = false;
@@ -13,7 +14,7 @@ function migrationOperations(events: string[], failBackup = false) {
       events.push('status');
       return completed ? applied : pending;
     },
-    verifyNamedBackup: async (status: typeof pending) => {
+    verifyNamedBackup: async (status: MigrationStatus) => {
       assert.deepEqual(status, pending);
       events.push('verify');
       if (failBackup) throw new Error('backup failed');

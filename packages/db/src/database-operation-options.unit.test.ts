@@ -40,7 +40,8 @@ test('named archive is allowed only for restore and working migrations', () => {
     validateDatabaseOperationOptions('migrate', 'pfc', { confirm: 'pfc', file: 'archive.dump' }),
   );
   assert.throws(
-    () => validateDatabaseOperationOptions('migrate', 'pfc_test', { confirm: 'pfc_test', file: 'x' }),
+    () =>
+      validateDatabaseOperationOptions('migrate', 'pfc_test', { confirm: 'pfc_test', file: 'x' }),
     /Unexpected --file/,
   );
   assert.throws(
