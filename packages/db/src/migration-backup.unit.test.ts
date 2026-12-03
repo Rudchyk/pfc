@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { migrationBackupMaxAgeMs, validateMigrationBackupEvidence } from './migration-backup.ts';
+import type { Sequelize } from 'sequelize';
+
+import {
+  migrationBackupMaxAgeMs,
+  validateMigrationBackupEvidence,
+  verifyMigrationBackup,
+} from './migration-backup.ts';
+import { resolveLocalTarget } from './target.ts';
 
 const now = 1_800_000_000_000;
 const expected = {
@@ -81,4 +88,24 @@ test('different database identity, ledger or migration digest is refused', () =>
       /does not match/,
     );
   }
+});
+
+test('migration verifier rejects forbidden storage before archive reads or database queries', async () => {
+  const target = resolveLocalTarget('pfc', {
+    DATABASE_URL: 'postgresql://tester:synthetic@127.0.0.1:5432/pfc',
+  });
+  const database = {
+    query: async () => assert.fail('Unexpected database query'),
+  } as unknown as Sequelize;
+
+  await assert.rejects(
+    verifyMigrationBackup(
+      database,
+      target,
+      expected.snapshot.status,
+      'docs/pfc/pfc_example.dump',
+      'docs',
+    ),
+    /Backup storage inside the repository/,
+  );
 });
