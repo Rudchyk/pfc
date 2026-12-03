@@ -7,6 +7,7 @@ import { QueryTypes, type Sequelize } from 'sequelize';
 import { todoCategories } from '../seeds/reference/todo-categories.ts';
 import { runContentImport } from './content-import.ts';
 import { validateContentPackage, type ContentTodo } from './content-package.ts';
+import { withDatabaseOperationLock } from './database-operation-lock.ts';
 import { assertIntegrationBaseline, resolveIntegrationTarget } from './integration-target.ts';
 import { migrationStatus } from './migrations.ts';
 import { registerTodoCategoryModel } from './models/todo-category.ts';
@@ -63,19 +64,7 @@ test('PostgreSQL integration', async (t) => {
   try {
     const target = resolveIntegrationTarget(process.argv.slice(2), process.env);
     await withVerifiedDatabase(target, async (database) => {
-      // A separate pooled connection holds the transaction-scoped advisory lock.
-      // This serializes cooperating integration runners, not arbitrary external writers.
-      await database.transaction(async (lock) => {
-        const rows = await database.query<{ acquired: boolean }>(
-          'SELECT pg_try_advisory_xact_lock(741319, 13) AS acquired',
-          { type: QueryTypes.SELECT, transaction: lock },
-        );
-        if (rows[0]?.acquired !== true) {
-          throw new DatabaseOperationError(
-            'Another integration runner holds the test database lock.',
-          );
-        }
-
+      await withDatabaseOperationLock(database, async () => {
         const original = await baseline(database);
         const todos = registerTodoModel(database);
         const categories = registerTodoCategoryModel(database);
@@ -178,12 +167,17 @@ test('PostgreSQL integration', async (t) => {
             const row = await todos.findByPk(key);
             assert.ok(row);
             assert.equal(row.get('completed'), false);
+            assert.equal(row.get('description'), null);
             assert.equal(row.get('categoryCode'), 'electronics');
             assert.ok(row.get('createdAt') instanceof Date);
             assert.equal(
               (
                 await todos.update(
-                  { title: 'Edited TODO', categoryCode: 'other' },
+                  {
+                    title: 'Edited TODO',
+                    categoryCode: 'other',
+                    description: 'Synthetic description',
+                  },
                   { where: { id: key } },
                 )
               )[0],
@@ -192,6 +186,7 @@ test('PostgreSQL integration', async (t) => {
             assert.equal((await todos.update({ completed: true }, { where: { id: key } }))[0], 1);
             const updated = await todos.findByPk(key);
             assert.equal(updated?.get('title'), 'Edited TODO');
+            assert.equal(updated?.get('description'), 'Synthetic description');
             assert.equal(updated?.get('categoryCode'), 'other');
             assert.equal(updated?.get('completed'), true);
             assert.equal(await todos.destroy({ where: { id: key } }), 1);

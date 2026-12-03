@@ -1,33 +1,15 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 
 import { QueryTypes, type Sequelize } from 'sequelize';
 
+import { repositoryRoot, resolveTargetBackupDirectory } from './backup-directory.ts';
 import { DatabaseOperationError, type DatabaseTarget } from './target.ts';
 
-const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const defaultDir = resolve(repositoryRoot, 'packages/db/backups');
-
-export function resolveBackupDirectory(override?: string): string {
-  return resolve(repositoryRoot, override?.trim() || defaultDir);
-}
-
-function inside(parent: string, child: string): boolean {
-  const path = relative(parent, child);
-  return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep));
-}
-
-function assertBackupLocation(root: string, path: string): void {
-  if (inside(root, path) && !inside(resolve(root, 'packages/db/backups'), path)) {
-    throw new DatabaseOperationError(
-      'Backup storage inside the repository must be under packages/db/backups.',
-    );
-  }
-}
+export { resolveBackupDirectory } from './backup-directory.ts';
 
 function runTool(tool: 'pg_dump' | 'pg_restore', target: DatabaseTarget, args: string[]): void {
   // Do not inherit libpq routing or session overrides and do not put passwords in argv.
@@ -67,20 +49,7 @@ async function sha256(file: string): Promise<string> {
 }
 
 export async function backup(target: DatabaseTarget, override?: string): Promise<string> {
-  const root = await realpath(repositoryRoot);
-  const directory = resolveBackupDirectory(override);
-  assertBackupLocation(repositoryRoot, directory);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const resolved = await realpath(directory);
-  assertBackupLocation(root, resolved);
-
-  const subdirectory = join(resolved, target.name);
-  await mkdir(subdirectory, { recursive: true, mode: 0o700 });
-  const destination = await realpath(subdirectory);
-  if (!inside(resolved, destination)) {
-    throw new DatabaseOperationError('Backup directory redirects outside the configured storage.');
-  }
-  assertBackupLocation(root, destination);
+  const destination = await resolveTargetBackupDirectory(target.name, override, { create: true });
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const file = join(destination, target.name + '_' + timestamp + '_' + randomUUID() + '.dump');
