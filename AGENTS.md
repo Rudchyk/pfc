@@ -1,3 +1,8 @@
+## Canon and Reference Implementation
+
+- The rules in `docs/agents/` MUST be reusable across projects. Use project-neutral conventions and explicit placeholders for project-specific identifiers. Resolve placeholders from the actual project's approved configuration before executing commands.
+- Keep concrete reference implementation names, commands and implementation-specific values in the operator README or implementation documentation. Do not mistake a reference example for a universal requirement.
+
 ## Issues
 
 - Before creating, updating, or closing issues, follow
