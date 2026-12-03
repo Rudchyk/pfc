@@ -1,11 +1,11 @@
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { QueryTypes, type Sequelize } from 'sequelize';
 
-import { backup, resolveBackupDirectory, verifyBackup } from './backup.ts';
+import { repositoryRoot, resolveTargetBackupDirectory } from './backup-directory.ts';
+import { backup, verifyBackup } from './backup.ts';
 import { withDatabaseOperationLock } from './database-operation-lock.ts';
 import type { MigrationStatus } from './migration-ledger.ts';
 import { getVerifiedMigrations } from './migration-registry.ts';
@@ -146,8 +146,8 @@ export async function verifyMigrationBackup(
     );
   }
   try {
-    const archive = resolve(fileURLToPath(new URL('../../../', import.meta.url)), file);
-    const expectedDirectory = await realpath(join(resolveBackupDirectory(directory), target.name));
+    const archive = resolve(repositoryRoot, file);
+    const expectedDirectory = await resolveTargetBackupDirectory(target.name, directory);
     if (
       (await realpath(archive)) !== archive ||
       (await realpath(archive + '.sha256')) !== archive + '.sha256' ||
