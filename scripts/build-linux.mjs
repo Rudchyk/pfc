@@ -13,7 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { artifactName, checksum, csvField, resolveWebReleaseStorage } from './release-storage.mjs';
+import { releaseApp } from './release-apps.mjs';
+import { checksum, csvField, resolveAppReleaseStorage } from './release-storage.mjs';
 
 function execute(command, args, options) {
   const result = spawnSync(command, args, { ...options, shell: false, encoding: 'utf8' });
@@ -23,10 +24,24 @@ function execute(command, args, options) {
   return result.stdout ?? '';
 }
 
+export function parseBuildOptions(args) {
+  if (args.length === 0) return { app: releaseApp().name };
+  const match = /^--app=(.+)$/.exec(args[0]);
+  if (args.length !== 1 || !match) throw new Error('Usage: pnpm build:linux [--app=<name>]');
+  return { app: releaseApp(match[1]).name };
+}
+
 export async function buildLinux(
   root,
-  { run = execute, now = () => new Date(), releasesDir = process.env.RELEASES_DIR } = {},
+  {
+    app: appName = 'web',
+    run = execute,
+    now = () => new Date(),
+    releasesDir = process.env.RELEASES_DIR,
+  } = {},
 ) {
+  const app = releaseApp(appName);
+  const artifactName = app.artifactName;
   const capture = { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] };
   if (run('git', ['status', '--porcelain', '--untracked-files=all'], capture).trim()) {
     throw new Error('Commit or otherwise resolve checkout changes before building a release.');
@@ -37,15 +52,15 @@ export async function buildLinux(
     throw new Error('Release storage must not contain tracked files.');
   }
 
-  const web = resolveWebReleaseStorage(root, releasesDir, { create: true });
+  const storage = resolveAppReleaseStorage(root, releasesDir, app.name, { create: true });
   const name = `${now().toISOString().replaceAll(':', '-').replace('.', '-')}_${revision.slice(0, 12)}`;
-  const destination = join(web, name);
+  const destination = join(storage, name);
   if (existsSync(destination)) throw new Error('Release directory already exists.');
 
   const temporary = mkdtempSync(join(tmpdir(), 'linux-build-'));
   let staging;
   try {
-    staging = mkdtempSync(join(web, '.pending-'));
+    staging = mkdtempSync(join(storage, '.pending-'));
     const context = join(temporary, 'source.tar');
     run('git', ['archive', '--format=tar', `--output=${context}`, revision], {
       cwd: root,
@@ -60,6 +75,12 @@ export async function buildLinux(
           'build',
           '--platform',
           'linux/amd64',
+          '--build-arg',
+          'APP_PACKAGE=' + app.workspace,
+          '--build-arg',
+          'APP_OUTPUT=' + app.buildOutput,
+          '--build-arg',
+          'APP_ARTIFACT=' + artifactName,
           '--output',
           'type=local,' + csvField('dest=' + staging),
           '-',
@@ -91,8 +112,8 @@ export async function buildLinux(
 
 if (import.meta.main) {
   try {
-    if (process.argv.length !== 2) throw new Error('Usage: pnpm build:linux');
-    const destination = await buildLinux(fileURLToPath(new URL('../', import.meta.url)));
+    const options = parseBuildOptions(process.argv.slice(2));
+    const destination = await buildLinux(fileURLToPath(new URL('../', import.meta.url)), options);
     console.log(`[PASS] Linux release: ${destination}`);
   } catch (error) {
     console.error('[FAIL] ' + error.message);

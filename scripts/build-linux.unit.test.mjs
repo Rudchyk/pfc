@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
-import { buildLinux } from './build-linux.mjs';
+import { buildLinux, parseBuildOptions } from './build-linux.mjs';
 
 const revision = 'a'.repeat(40);
 const now = () => new Date('2026-12-04T12:34:56.789Z');
@@ -39,6 +39,14 @@ function fixture(t, { dirty = false, tracked = false, failure = false, empty = f
     assert.equal(command, 'docker');
     assert.deepEqual(args.slice(0, 4), ['buildx', 'build', '--platform', 'linux/amd64']);
     assert.equal(args.at(-1), '-');
+    assert.deepEqual(args.slice(4, 10), [
+      '--build-arg',
+      'APP_PACKAGE=@pfc/web',
+      '--build-arg',
+      'APP_OUTPUT=apps/web/.next/standalone',
+      '--build-arg',
+      'APP_ARTIFACT=web-standalone.tar.gz',
+    ]);
     assert.equal(typeof options.stdio[0], 'number');
     const output = args[args.indexOf('--output') + 1];
     assert.ok(output.startsWith('type=local,'));
@@ -53,9 +61,31 @@ function fixture(t, { dirty = false, tracked = false, failure = false, empty = f
   return { root, calls, run, payload };
 }
 
+test('application selection defaults to web and rejects unregistered or malformed apps', async (t) => {
+  assert.deepEqual(parseBuildOptions([]), { app: 'web' });
+  assert.deepEqual(parseBuildOptions(['--app=web']), { app: 'web' });
+  for (const args of [
+    ['--app=api'],
+    ['--app=../web'],
+    ['--app='],
+    ['--app=__proto__'],
+    ['--app=web', '--app=web'],
+    ['--unknown=web'],
+  ]) {
+    assert.throws(() => parseBuildOptions(args));
+  }
+  const { root, calls, run } = fixture(t);
+  await assert.rejects(
+    buildLinux(root, { app: 'api', run, now, releasesDir: '' }),
+    /Unsupported Linux release application/,
+  );
+  assert.deepEqual(calls, []);
+  assert.deepEqual(readdirSync(root), []);
+});
+
 test('exports committed source and publishes revision and checksum with the archive', async (t) => {
   const { root, calls, run, payload } = fixture(t);
-  const result = await buildLinux(root, { run, now, releasesDir: '' });
+  const result = await buildLinux(root, { app: 'web', run, now, releasesDir: '' });
   assert.equal(result, join(root, 'releases/web', '2026-12-04T12-34-56-789Z_aaaaaaaaaaaa'));
   assert.equal(readFileSync(join(result, artifactName), 'utf8'), payload);
   assert.equal(readFileSync(join(result, 'revision.txt'), 'utf8'), revision + '\n');

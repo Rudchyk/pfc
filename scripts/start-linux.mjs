@@ -3,28 +3,29 @@ import { accessSync, constants, lstatSync, readFileSync, readdirSync } from 'nod
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { releaseApp } from './release-apps.mjs';
 import {
-  artifactName,
   checksum,
   csvField,
   requireDirectory,
-  resolveWebReleaseStorage,
+  resolveAppReleaseStorage,
 } from './release-storage.mjs';
 
 const releasePattern = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)_([a-f0-9]{12})$/;
-const runtimeKeys = ['TEST_ROOT_RUNTIME_VAR', 'TEST_WEB_RUNTIME_VAR', 'NEXT_TEST_WEB_VAR'];
 const runtimeImage = 'node:24.20.0-bookworm-slim';
 
 export function parseStartOptions(args) {
-  const options = { port: 3017 };
+  const options = { app: 'web' };
   const seen = new Set();
   for (const argument of args) {
-    const match = /^--(release|port|env)=(.+)$/.exec(argument);
+    const match = /^--(app|release|port|env)=(.+)$/.exec(argument);
     if (!match || seen.has(match[1])) throw new Error('Invalid or repeated start option.');
     const [, key, value] = match;
     seen.add(key);
     options[key] = value;
   }
+  const app = releaseApp(options.app);
+  options.port ??= app.defaultPort;
   if (options.release !== undefined && !releasePattern.test(options.release)) {
     throw new Error(
       'Specify --release=<timestamp>_<commit> using the exact release directory name.',
@@ -41,10 +42,10 @@ export function parseStartOptions(args) {
   return options;
 }
 
-export function latestRelease(root, releasesDir) {
-  const web = resolveWebReleaseStorage(root, releasesDir);
+export function latestRelease(root, releasesDir, appName) {
+  const storage = resolveAppReleaseStorage(root, releasesDir, appName);
   // The builder publishes canonical UTC names atomically; staging and unrelated names are ignored.
-  const names = readdirSync(web)
+  const names = readdirSync(storage)
     .filter((name) => releasePattern.test(name))
     .sort()
     .reverse();
@@ -56,10 +57,12 @@ export function latestRelease(root, releasesDir) {
   return names[0];
 }
 
-export async function verifyRelease(root, name, releasesDir) {
+export async function verifyRelease(root, name, releasesDir, appName) {
+  const app = releaseApp(appName);
+  const artifactName = app.artifactName;
   const match = releasePattern.exec(name);
   if (!match) throw new Error('Invalid release directory name.');
-  const directory = join(resolveWebReleaseStorage(root, releasesDir), name);
+  const directory = join(resolveAppReleaseStorage(root, releasesDir, app.name), name);
   requireDirectory(directory);
   const archive = join(directory, artifactName);
   const sidecar = archive + '.sha256';
@@ -72,21 +75,18 @@ export async function verifyRelease(root, name, releasesDir) {
   if (!/^[a-f0-9]{40}$/.test(revision) || !revision.startsWith(match[2])) {
     throw new Error('Release revision does not match directory name.');
   }
-  const digest = /^([a-f0-9]{64}) {2}web-standalone\.tar\.gz\n?$/.exec(
-    readFileSync(sidecar, 'utf8'),
-  );
-  if (!digest || digest[1] !== (await checksum(archive)))
+  const sidecarContents = readFileSync(sidecar, 'utf8');
+  const digest = await checksum(archive);
+  const expected = digest + '  ' + artifactName;
+  if (sidecarContents !== expected && sidecarContents !== expected + '\n')
     throw new Error('Release checksum mismatch.');
   return { directory, revision };
 }
 
-export function runtimeEnvironment(root, envPath) {
-  if (envPath === undefined)
-    return {
-      TEST_ROOT_RUNTIME_VAR: 'smoke-root',
-      TEST_WEB_RUNTIME_VAR: 'smoke-web',
-      NEXT_TEST_WEB_VAR: 'smoke-next',
-    };
+export function runtimeEnvironment(root, envPath, appName) {
+  const app = releaseApp(appName);
+  const runtimeKeys = Object.keys(app.smokeEnv);
+  if (envPath === undefined) return { ...app.smokeEnv };
   const file = resolve(root, envPath);
   try {
     if (!lstatSync(file).isFile()) throw new Error();
@@ -132,9 +132,10 @@ export async function startLinux(
   { releasesDir = process.env.RELEASES_DIR, run = runDocker } = {},
 ) {
   const options = parseStartOptions(args);
-  const name = options.release ?? latestRelease(root, releasesDir);
-  const release = await verifyRelease(root, name, releasesDir);
-  const runtime = runtimeEnvironment(root, options.env);
+  const app = releaseApp(options.app);
+  const name = options.release ?? latestRelease(root, releasesDir, app.name);
+  const release = await verifyRelease(root, name, releasesDir, app.name);
+  const runtime = runtimeEnvironment(root, options.env, app.name);
   const env = { ...process.env, ...runtime };
   delete env.DATABASE_URL;
   delete env.TEST_DATABASE_URL;
@@ -147,7 +148,7 @@ export async function startLinux(
     '--platform',
     'linux/amd64',
     '--publish',
-    '127.0.0.1:' + options.port + ':3000',
+    '127.0.0.1:' + options.port + ':' + app.internalPort,
     '--mount',
     'type=bind,' + csvField('source=' + release.directory) + ',target=/release,readonly',
     '--env',
@@ -155,16 +156,25 @@ export async function startLinux(
     '--env',
     'HOSTNAME=0.0.0.0',
     '--env',
-    'PORT=3000',
+    'PORT=' + app.internalPort,
     '--env',
     'NEXT_TELEMETRY_DISABLED=1',
     ...Object.keys(runtime).flatMap((key) => ['--env', key]),
     runtimeImage,
     'sh',
     '-ec',
-    'cd /release; sha256sum -c web-standalone.tar.gz.sha256; mkdir /tmp/release; tar -xzf web-standalone.tar.gz -C /tmp/release; cd /tmp/release; test -f apps/web/server.js; test -d apps/web/public; test -d apps/web/.next/static; exec node apps/web/server.js',
+    [
+      'cd /release',
+      'sha256sum -c ' + app.artifactName + '.sha256',
+      'mkdir /tmp/release',
+      'tar -xzf ' + app.artifactName + ' -C /tmp/release',
+      'cd /tmp/release',
+      'test -f ' + app.entrypoint,
+      ...app.requiredDirectories.map((directory) => 'test -d ' + directory),
+      'exec node ' + app.entrypoint,
+    ].join('; '),
   ];
-  console.log('[PASS] Release verified: ' + release.revision + ' (' + name + ')');
+  console.log('[PASS] Release verified: ' + release.revision + ' (' + app.name + '/' + name + ')');
   console.log(
     'Starting http://127.0.0.1:' +
       options.port +

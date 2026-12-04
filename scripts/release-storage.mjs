@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export const artifactName = 'web-standalone.tar.gz';
+import { releaseApp } from './release-apps.mjs';
 
 export function requireDirectory(path, create = false) {
   if (create && !existsSync(path)) mkdirSync(path);
@@ -29,7 +29,8 @@ function projectedRealPath(path) {
   return resolve(projectedRealPath(parent), relative(parent, path));
 }
 
-export function resolveWebReleaseStorage(root, override, { create = false } = {}) {
+export function resolveAppReleaseStorage(root, override, appName, { create = false } = {}) {
+  const app = releaseApp(appName);
   const directory = resolve(root, override?.trim() || 'releases');
   assertReleaseLocation(root, directory);
   const canonicalRoot = realpathSync(root);
@@ -38,10 +39,10 @@ export function resolveWebReleaseStorage(root, override, { create = false } = {}
   requireDirectory(directory);
   const resolved = realpathSync(directory);
   assertReleaseLocation(canonicalRoot, resolved);
-  const web = join(resolved, 'web');
-  assertReleaseLocation(canonicalRoot, projectedRealPath(web));
-  requireDirectory(web, create);
-  return web;
+  const storage = join(resolved, app.name);
+  assertReleaseLocation(canonicalRoot, projectedRealPath(storage));
+  requireDirectory(storage, create);
+  return storage;
 }
 
 export function csvField(field) {

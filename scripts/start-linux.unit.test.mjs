@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { artifactName } from './release-storage.mjs';
 import {
   latestRelease,
   parseStartOptions,
@@ -13,6 +12,7 @@ import {
   verifyRelease,
 } from './start-linux.mjs';
 
+const artifactName = 'web-standalone.tar.gz';
 const revision = 'a'.repeat(40);
 const name = '2026-12-04T12-34-56-789Z_aaaaaaaaaaaa';
 const payload = 'synthetic archive';
@@ -31,11 +31,12 @@ function fixture(t, storage = 'releases') {
 }
 
 test('defaults to latest and validates optional explicit release, port and env path', () => {
-  assert.deepEqual(parseStartOptions([]), { port: 3017 });
-  assert.deepEqual(parseStartOptions(args), { release: name, port: 3017 });
+  assert.deepEqual(parseStartOptions([]), { app: 'web', port: 3017 });
+  assert.deepEqual(parseStartOptions(args), { app: 'web', release: name, port: 3017 });
   assert.deepEqual(
     parseStartOptions([...args, '--port=9999', '--env=runtime-env/web.env.staging']),
     {
+      app: 'web',
       release: name,
       port: 9999,
       env: 'runtime-env/web.env.staging',
@@ -43,6 +44,11 @@ test('defaults to latest and validates optional explicit release, port and env p
   );
   for (const invalid of [
     ['--release=../escape'],
+    ['--app=api'],
+    ['--app=../web'],
+    ['--app=__proto__'],
+    ['--app='],
+    ['--app=web', '--app=web'],
     [...args, '--release=' + name],
     [...args, '--port=80'],
     [...args, '--port=65536'],
@@ -108,9 +114,12 @@ test('latest selection uses canonical UTC names and ignores unpublished or unrel
   mkdirSync(join(web, older));
   mkdirSync(join(web, '.pending-z'));
   mkdirSync(join(web, 'unrelated'));
+  mkdirSync(join(root, 'releases/api', '2026-12-06T12-34-56-789Z_aaaaaaaaaaaa'), {
+    recursive: true,
+  });
   assert.equal(latestRelease(root, ''), name);
   let mounted;
-  await startLinux(root, [], {
+  await startLinux(root, ['--app=web'], {
     releasesDir: '',
     run: (dockerArgs) => {
       mounted = dockerArgs[dockerArgs.indexOf('--mount') + 1];
@@ -230,4 +239,17 @@ test('explicit env file forwards only approved keys to Docker without values in 
     },
   });
   assert.equal(called, true);
+});
+
+test('unsupported applications cannot start another application release or invoke Docker', async (t) => {
+  const { root } = fixture(t);
+  for (const app of ['api', 'admin', 'worker', '../web', '__proto__']) {
+    await assert.rejects(
+      startLinux(root, ['--app=' + app], {
+        releasesDir: '',
+        run: () => assert.fail('must not start Docker'),
+      }),
+      /Unsupported Linux release application/,
+    );
+  }
 });
