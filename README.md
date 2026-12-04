@@ -43,6 +43,16 @@ Husky та lint-staged автоматично перевіряють підго�
 pnpm prepare
 ```
 
+## Готовність до збірки
+
+```bash
+pnpm check
+```
+
+Канонічна загальна перевірка перед build, відкриттям PR та merge. Послідовно виконує `env:check`, `format:check`, `lint`, `typecheck` та `test` (unit, DB-free регресії пакета БД і component). Не дублює `db:check`: ці тести вже входять до `test:unit`. Будь-яка помилка зупиняє перевірку з ненульовим кодом завершення.
+
+Перевіряється весь проєкт, а не лише staged-файли або окремий застосунок. Команда не виправляє вихідні файли, не потребує локальних секретів, не підключається до БД, не запускає інтеграційні тести, міграції, backup або build. `env:check` перевіряє структуру env-файлів, а не значення змінних чи доступність сервісів. `lint-staged` залишається швидкою перевіркою перед комітом.
+
 ## Інструкції для AI-агентів
 
 Універсальні правила розробки та взаємодії з репозиторієм визначені у файлі [AGENTS.md](AGENTS.md).
@@ -99,11 +109,40 @@ pnpm dev:web:branch --branch=feat/11-todo-crud --port=1111
 ### Standalone-збірка
 
 ```bash
+pnpm check
 pnpm build:web
 pnpm start:web
 ```
 
+Виконуйте наступну команду лише після успішної попередньої.
+
 Готовий артефакт: `apps/web/.next/standalone/`. Збірка копіює `public/` та `.next/static/` до каталогу `apps/web` всередині артефакту. Для розгортання переноситься весь standalone-каталог, а сервер запускається командою `node apps/web/server.js` з його кореня. Збірка повинна відповідати ОС та архітектурі цільового середовища. Порт задається через `PORT`, адреса прив'язки — через `HOSTNAME`.
+
+### Linux-збірка через Docker (тільки builder)
+
+Docker потрібен лише для створення артефакту на робочому комп'ютері; на сервері Docker не потрібен. Використовується Debian Bookworm (glibc), Node з `.nvmrc` і pnpm з `packageManager`, залежності встановлюються з frozen lockfile. Виберіть платформу за ОС, архітектурою та сумісністю системних бібліотек цільового Linux (нижче приклад для x86-64). Потрібен Docker з Buildx.
+
+З чистого checkout погодженої ревізії (усі потрібні зміни закомічені, `git status --short` порожній), у Bash / Git Bash:
+
+```bash
+pnpm check && git archive --format=tar HEAD | docker buildx build --platform linux/amd64 --output type=local,dest=dist/web-linux-amd64 -
+```
+
+Запускайте build лише після PASS. Використовуйте новий порожній каталог результату; не використовуйте старий файл після невдалого build. Git archive передає лише відстежувані файли HEAD, без `.git`, локальних env, backup та CMS-даних; `.dockerignore` додатково виключає приватні й згенеровані файли. У builder обов'язково повторюється повний `pnpm check`, а потім виконується лише `pnpm build:web`. Після встановлення залежностей перевірка та компіляція не мають доступу до мережі. Секрети не передаються під час збірки.
+
+Результат: `dist/web-linux-amd64/web-standalone.tar.gz`. Архів зберігає Linux symlinks і права доступу. Не розпаковуйте артефакт на Windows для подальшого перенесення файлів. Перевіряйте та розпаковуйте його в новий каталог на сумісному Linux:
+
+```bash
+tar -tzf dist/web-linux-amd64/web-standalone.tar.gz
+mkdir dist/web-smoke
+tar -xzf dist/web-linux-amd64/web-standalone.tar.gz -C dist/web-smoke
+cd dist/web-smoke
+NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3000 TEST_ROOT_RUNTIME_VAR=smoke-root TEST_WEB_RUNTIME_VAR=smoke-web node apps/web/server.js
+```
+
+Запускайте під непривілейованим користувачем з Node 24.20.0; не потрібно виконувати `pnpm install` на сервері. Runtime-конфігурацію передавайте через середовище процесу, не додаючи секрети до архіву. Для локального smoke перевірте `/`, `/demo`, `/demo/envs` (передані значення), `/mark.svg`, CSS/JS з `/_next/static/`, `/demo/404` та демонстрації помилок і завантаження відповідно до їхнього призначення. У production модуль TODO вимкнений; головна має відображати відповідне повідомлення без доступу до БД. Не змінюйте `NODE_ENV` для обходу цього обмеження.
+
+Це не деплой і не CI/CD. Загальний план: [Linux Build Implementation Plan](docs/plans/linux-build.md).
 
 ### Базовий UI
 

@@ -39,6 +39,11 @@
 - Full-repository lint, typecheck, test, build, database, network, or deployment operations MUST NOT be introduced into the staged-file hook.
 - Git hooks are local safeguards, not proof of CI success. API-created commits may not execute local hooks.
 
+## Repository-wide quality gate
+
+- Use the canonical root `pnpm check` before build, pull request and merge verification. Staged-file hooks do not replace it.
+- Follow [Build and Runtime](build.md) for complete scope and failure behavior.
+
 ## Verification and Safety
 
 - The agent MUST inspect actual scripts and scope before running checks or fixes.

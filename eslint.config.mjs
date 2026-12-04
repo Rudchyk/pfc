@@ -21,6 +21,8 @@ export default defineConfig([
     '**/next-env.d.ts',
     '**/.vercel/**',
     '**/.turbo/**',
+    'packages/db/backups/**',
+    'packages/db/content/**',
   ]),
   {
     files: ['**/*.{js,jsx,mjs,cjs}'],

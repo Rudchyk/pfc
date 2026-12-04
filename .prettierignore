@@ -19,3 +19,11 @@ next-env.d.ts
 
 # Turborepo
 .turbo/
+
+# Local database material, except the committed synthetic example
+/packages/db/backups/
+/packages/db/content/*
+!/packages/db/content/todo-example/
+/packages/db/content/todo-example/*
+!/packages/db/content/todo-example/manifest.json
+!/packages/db/content/todo-example/data.json
