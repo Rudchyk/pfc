@@ -20,17 +20,35 @@ export function resolveLocalTarget(
   name: string | undefined,
   env: NodeJS.ProcessEnv,
 ): DatabaseTarget {
+  return resolveTarget(name, env, false);
+}
+
+export function resolveLocalCreationTarget(
+  name: string | undefined,
+  env: NodeJS.ProcessEnv,
+): DatabaseTarget {
+  return resolveTarget(name, env, true);
+}
+
+function resolveTarget(
+  name: string | undefined,
+  env: NodeJS.ProcessEnv,
+  creation: boolean,
+): DatabaseTarget {
   if (!name || !isAllowedLocalDatabaseName(name)) {
     throw new DatabaseOperationError('Explicit allowed --db is required.');
   }
 
   // Only the selected configuration is visible. Branch targets retain their
-  // approved base profile; persistent targets must match the URL exactly.
-  const base = name.startsWith('pfc_dev_')
-    ? 'pfc'
-    : name.startsWith('pfc_test_')
-      ? 'pfc_test'
-      : name;
+  // approved base profile. Only CREATE may use the working profile for staging;
+  // it connects to the maintenance database, never to the working database.
+  const stagingCreation = creation && (name === 'pfc_staging' || name === 'pfc_staging_test');
+  const base =
+    stagingCreation || name.startsWith('pfc_dev_')
+      ? 'pfc'
+      : name.startsWith('pfc_test_')
+        ? 'pfc_test'
+        : name;
 
   let url: URL;
   try {
@@ -69,7 +87,7 @@ export function resolveLocalTarget(
     throw new DatabaseOperationError(
       'DATABASE_URL must identify the local ' +
         name +
-        ' database or its approved branch base with explicit credentials and no URL options.',
+        ' database or its approved base profile for this operation, with explicit credentials and no URL options.',
     );
   }
 }

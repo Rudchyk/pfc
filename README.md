@@ -207,7 +207,7 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 | Staging E2E | `runtime-env/web.env.e2e`        | `pfc_staging_test` |
 | Production  | Приватний файл служби на сервері | `pfc_prod`         |
 
-DB CLI за замовчуванням обирає лише `.env.local` для development або лише `.env.qa.local` для явно названої integration БД. Для staging та staging-test обов'язковий явний `--env`. Адміністративні env-файли зберігайте поза репозиторієм або в ігнорованому `runtime-env/`:
+DB CLI за замовчуванням обирає лише `.env.local` для development або лише `.env.qa.local` для явно названої integration БД. Для створення порожніх staging та staging-test БД за замовчуванням достатньо локальної конфігурації `.env.local`: команда підключається до службової БД `postgres`, створює тільки явно названу БД і перевіряє її ідентичність. За потреби можна вказати `--env`. Для всіх інших staging-операцій обов'язковий явний `--env` з точним цільовим URL. Адміністративні env-файли зберігайте поза репозиторієм або в ігнорованому `runtime-env/`:
 
 `runtime-env/db.env.staging`:
 
@@ -224,13 +224,13 @@ DATABASE_URL=postgresql://<qa-role>:<encoded-password>@127.0.0.1:5432/pfc_stagin
 Профілі точні, лише localhost, без fallback до development. Ролі мають мати права на конкретні погоджені операції. Після окремого погодження реальних операцій виконайте послідовно, зупиняючись при першій помилці:
 
 ```bash
-pnpm db:create --db=pfc_staging --env=runtime-env/db.env.staging
+pnpm db:create --db=pfc_staging
 pnpm db:status --db=pfc_staging --env=runtime-env/db.env.staging
 pnpm db:backup --db=pfc_staging --for-migration --confirm=pfc_staging --env=runtime-env/db.env.staging
 pnpm db:migrate --db=pfc_staging --confirm=pfc_staging --env=runtime-env/db.env.staging
 pnpm db:status --db=pfc_staging --env=runtime-env/db.env.staging
 
-pnpm db:create --db=pfc_staging_test --env=runtime-env/db.env.e2e
+pnpm db:create --db=pfc_staging_test
 pnpm db:migrate --db=pfc_staging_test --confirm=pfc_staging_test --env=runtime-env/db.env.e2e
 pnpm db:status --db=pfc_staging_test --env=runtime-env/db.env.e2e
 
@@ -351,7 +351,7 @@ PFC — еталонна реалізація універсального ка�
 
 Спільний серверний пакет — `packages/db`. Для локальної розробки створіть бази `pfc` та `pfc_test` у pgAdmin або PostgreSQL CLI. Можна використовувати наявного локального користувача PostgreSQL. На staging і production застосовуються окремі обмежені ролі та процедури.
 
-У кореневому `.env.local` задайте `DATABASE_URL` для `pfc`, у `.env.qa.local` — також `DATABASE_URL`, але для `pfc_test`. Якщо оновлюєте попередню версію, перейменуйте `TEST_DATABASE_URL` у `.env.qa.local` без зміни URL; окремі staging-змінні з root-файлів приберіть. Використовуйте локальний TCP endpoint (`127.0.0.1` або `localhost`) і URL-кодування пароля. DB CLI завантажує лише один вибраний файл через dotenv-cli, без успадкування URL або backup storage з іншого профілю. `--env=<path>` дозволяє явно вибрати незалежний файл; для staging він обов’язковий. Вибраний файл також може містити необов’язковий `DATABASE_BACKUP_DIR`; інакше діє стандартний каталог. Звичайні dev/build/start не завантажують QA-файл.
+У кореневому `.env.local` задайте `DATABASE_URL` для `pfc`, у `.env.qa.local` — також `DATABASE_URL`, але для `pfc_test`. Якщо оновлюєте попередню версію, перейменуйте `TEST_DATABASE_URL` у `.env.qa.local` без зміни URL; окремі staging-змінні з root-файлів приберіть. Використовуйте локальний TCP endpoint (`127.0.0.1` або `localhost`) і URL-кодування пароля. DB CLI завантажує лише один вибраний файл через dotenv-cli, без успадкування URL або backup storage з іншого профілю. `--env=<path>` дозволяє явно вибрати незалежний файл; для staging він обов’язковий, крім окремо погодженого `db:create` порожньої локальної БД. Вибраний файл також може містити необов’язковий `DATABASE_BACKUP_DIR`; інакше діє стандартний каталог. Звичайні dev/build/start не завантажують QA-файл.
 
 Додаткові локальні цілі: `pfc_dev_*`, `pfc_test_*`, а також явні `pfc_staging` і `pfc_staging_test` з окремими профілями, описаними вище. Вони використовують той самий локальний сервер і користувача свого профілю. Немає автоматичного створення баз або fallback до робочої БД.
 

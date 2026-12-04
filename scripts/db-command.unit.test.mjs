@@ -29,6 +29,10 @@ test('one config file is selected for working, QA and explicit staging targets',
   const root = fixture(t);
   for (const [args, name] of [
     [['db', 'status', '--db=pfc'], '.env.local'],
+    [['db', 'create', '--db=pfc_staging'], '.env.local'],
+    [['db', 'create', '--db=pfc_staging_test'], '.env.local'],
+    [['db', 'create', '--db=pfc_staging', '--env=custom stage.env'], 'custom stage.env'],
+    [['db', 'create', '--db=pfc_test'], '.env.qa.local'],
     [['db', 'status', '--db', 'pfc_test_17'], '.env.qa.local'],
     [['integration', '--db=pfc_test'], '.env.qa.local'],
     [['db', 'clone', '--branch=feat/17-linux-build'], '.env.local'],
@@ -49,6 +53,13 @@ test('invalid, missing and repeated file selection fails before spawning', (t) =
   const root = fixture(t);
   for (const args of [
     ['db', 'status', '--db=pfc_staging'],
+    ['db', 'migrate', '--db=pfc_staging'],
+    ['db', 'drop', '--db=pfc_staging'],
+    ['db', 'backup', '--db=pfc_staging'],
+    ['db', 'restore', '--db=pfc_staging'],
+    ['seed', 'create', '--db=pfc_staging'],
+    ['db', 'status', '--db=pfc_staging_test'],
+    ['db', 'create', '--db=pfc_staging', '--env=missing'],
     ['integration', '--db=pfc_staging_test'],
     ['db', 'status', '--db=pfc', '--env=missing'],
     ['db', 'status', '--db=pfc', '--env=packages'],
@@ -69,6 +80,18 @@ test('dotenv loads only the chosen file, without inherited URL or backup storage
     DATABASE_BACKUP_DIR: 'inherited-storage',
   };
   for (const [args, expected] of [
+    [
+      ['db', 'create', '--db=pfc_staging'],
+      { url: 'synthetic-dev', backup: 'dev-storage', args: ['create', '--db=pfc_staging'] },
+    ],
+    [
+      ['db', 'create', '--db=pfc_staging_test'],
+      { url: 'synthetic-dev', backup: 'dev-storage', args: ['create', '--db=pfc_staging_test'] },
+    ],
+    [
+      ['db', 'create', '--db=pfc_staging', '--env=custom stage.env'],
+      { url: 'synthetic-stage', args: ['create', '--db=pfc_staging'] },
+    ],
     [
       ['db', 'status', '--db=pfc'],
       { url: 'synthetic-dev', backup: 'dev-storage', args: ['status', '--db=pfc'] },

@@ -40,7 +40,7 @@ export async function assertDatabaseAbsent(target: DatabaseTarget): Promise<void
 }
 
 export async function createLocalDatabase(target: DatabaseTarget): Promise<void> {
-  // Only call with a target returned by resolveLocalTarget.
+  // Only call with a validated local target from the operation-specific resolver.
   await withVerifiedDatabase(maintenanceTarget(target), async (database) => {
     await database.query(`CREATE DATABASE "${target.name}" ENCODING 'UTF8' TEMPLATE template0`);
   });

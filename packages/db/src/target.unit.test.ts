@@ -9,6 +9,7 @@ import {
   branchDatabaseName,
   maintenanceTarget,
   resolveLocalTarget,
+  resolveLocalCreationTarget,
 } from './target.ts';
 
 const env = {
@@ -133,4 +134,38 @@ test('staging uses separate exact local credentials and never falls back to deve
   assert.throws(() => assertRestoreEnvironment('pfc_staging', 'pfc_dev_17'));
   assert.throws(() => assertRestoreEnvironment('pfc', 'pfc_staging'));
   assert.doesNotThrow(() => assertRestoreEnvironment('pfc_staging', 'pfc_staging'));
+});
+
+test('staging creation alone can use local working credentials for the maintenance connection', () => {
+  for (const name of ['pfc_staging', 'pfc_staging_test']) {
+    const target = resolveLocalCreationTarget(name, env);
+    assert.equal(target.name, name);
+    assert.equal(target.user, 'postgres');
+    assert.equal(new URL(target.url).pathname, '/' + name);
+    assert.equal(new URL(maintenanceTarget(target).url).pathname, '/postgres');
+    assert.equal(
+      resolveLocalCreationTarget(name, {
+        DATABASE_URL: 'postgresql://staging:dummy@localhost:5433/' + name,
+      }).port,
+      5433,
+    );
+    assert.throws(() => resolveLocalTarget(name, env));
+    for (const DATABASE_URL of [
+      'postgresql://postgres:dummy@example.org/pfc',
+      'postgresql://postgres:dummy@localhost/pfc_prod',
+      'postgresql://postgres:dummy@host.docker.internal/pfc',
+      'postgresql://postgres:dummy@localhost/pfc_test',
+      'postgresql://postgres:dummy@localhost/pfc?host=remote',
+      '',
+    ])
+      assert.throws(() => resolveLocalCreationTarget(name, { DATABASE_URL }));
+  }
+  for (const name of ['pfc_prod', 'postgres', 'other', 'pfc;drop', undefined])
+    assert.throws(() => resolveLocalCreationTarget(name, env));
+  assert.throws(() =>
+    resolveLocalCreationTarget('pfc_staging', {
+      DATABASE_URL: 'postgresql://qa:dummy@localhost/pfc_staging_test',
+    }),
+  );
+  assert.throws(() => resolveLocalCreationTarget('pfc_test', env));
 });
