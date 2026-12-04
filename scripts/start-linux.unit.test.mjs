@@ -152,17 +152,23 @@ test('explicit runtime env file supports relative and absolute paths, without in
   const path = join(root, 'runtime-env', 'web.env.staging');
   writeFileSync(
     path,
-    'TEST_ROOT_RUNTIME_VAR=staging-root\nTEST_WEB_RUNTIME_VAR=staging-web\nDATABASE_URL=synthetic-forbidden\nTEST_DATABASE_URL=synthetic-forbidden\nNODE_ENV=development\n',
+    'TEST_ROOT_RUNTIME_VAR=staging-root\nTEST_WEB_RUNTIME_VAR=staging-web\nDATABASE_URL=\nTEST_DATABASE_URL=synthetic-forbidden\nNODE_ENV=development\n',
   );
   writeFileSync(join(root, '.env.local'), 'NEXT_TEST_WEB_VAR=local-next\n');
   writeFileSync(join(root, 'runtime-env', 'arbitrary-name'), 'NEXT_TEST_WEB_VAR=custom-next\n');
-  const expected = { TEST_ROOT_RUNTIME_VAR: 'staging-root', TEST_WEB_RUNTIME_VAR: 'staging-web' };
+  const expected = {
+    APP_ENV: 'smoke',
+    TEST_ROOT_RUNTIME_VAR: 'staging-root',
+    TEST_WEB_RUNTIME_VAR: 'staging-web',
+  };
   assert.deepEqual(runtimeEnvironment(root, 'runtime-env/web.env.staging'), expected);
   assert.deepEqual(runtimeEnvironment(root, path), expected);
   assert.deepEqual(runtimeEnvironment(root, 'runtime-env/arbitrary-name'), {
+    APP_ENV: 'smoke',
     NEXT_TEST_WEB_VAR: 'custom-next',
   });
   assert.deepEqual(runtimeEnvironment(root), {
+    APP_ENV: 'smoke',
     TEST_ROOT_RUNTIME_VAR: 'smoke-root',
     TEST_WEB_RUNTIME_VAR: 'smoke-web',
     NEXT_TEST_WEB_VAR: 'smoke-next',
@@ -221,7 +227,7 @@ test('explicit env file forwards only approved keys to Docker without values in 
   const path = join(root, 'web.env.staging');
   writeFileSync(
     path,
-    'TEST_WEB_RUNTIME_VAR=staging-value\nDATABASE_URL=synthetic-secret\nNODE_ENV=development\nPORT=1234\n',
+    'TEST_WEB_RUNTIME_VAR=staging-value\nTEST_DATABASE_URL=synthetic-secret\nNODE_ENV=development\nPORT=1234\n',
   );
   let called = false;
   await startLinux(root, ['--port=9999', '--env=' + path], {
@@ -250,6 +256,52 @@ test('unsupported applications cannot start another application release or invok
         run: () => assert.fail('must not start Docker'),
       }),
       /Unsupported Linux release application/,
+    );
+  }
+});
+
+test('explicit staging runtime forwards only its own validated target and never production or working DB', async (t) => {
+  const { root } = fixture(t);
+  const file = join(root, 'web.env.staging');
+  const url = (name) => 'postgresql://stage:synthetic@host.docker.internal:5432/' + name;
+  for (const [mode, name] of [
+    ['staging', 'pfc_staging'],
+    ['staging-test', 'pfc_staging_test'],
+  ]) {
+    writeFileSync(
+      file,
+      'APP_ENV=' + mode + '\nDATABASE_URL=' + url(name) + '\nTEST_DATABASE_URL=not-used\n',
+    );
+    let calls = 0;
+    await startLinux(root, ['--env=' + file], {
+      releasesDir: '',
+      run: (args, options) => {
+        calls++;
+        assert.equal(options.env.APP_ENV, mode);
+        assert.equal(options.env.DATABASE_URL, url(name));
+        assert.equal(options.env.TEST_DATABASE_URL, undefined);
+        assert.ok(args.includes('DATABASE_URL'));
+        assert.ok(args.includes('NODE_ENV=production'));
+        assert.ok(!args.some((arg) => arg.includes('synthetic')));
+      },
+    });
+    assert.equal(calls, 1);
+  }
+  for (const [mode, name] of [
+    ['staging', 'pfc'],
+    ['staging', 'pfc_staging_test'],
+    ['staging-test', 'pfc_staging'],
+    ['production', 'pfc_prod'],
+    ['development', 'pfc'],
+    ['smoke', 'pfc_staging'],
+    ['staging', 'pfc_prod'],
+  ]) {
+    writeFileSync(file, 'APP_ENV=' + mode + '\nDATABASE_URL=' + url(name) + '\n');
+    await assert.rejects(
+      startLinux(root, ['--env=' + file], {
+        releasesDir: '',
+        run: () => assert.fail('must not start Docker'),
+      }),
     );
   }
 });

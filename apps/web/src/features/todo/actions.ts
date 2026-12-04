@@ -25,7 +25,7 @@ export async function mutateTodo(input: unknown): Promise<TodoResult> {
       }
     }
 
-    const todos = getTodoModel();
+    const todos = await getTodoModel();
     let affected = 1;
 
     switch (mutation.type) {

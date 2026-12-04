@@ -3,6 +3,9 @@ import { test } from 'node:test';
 
 import {
   assertIdentity,
+  assertRestoreEnvironment,
+  assertStagingContentTarget,
+  requiresMigrationBackup,
   branchDatabaseName,
   maintenanceTarget,
   resolveLocalTarget,
@@ -92,4 +95,34 @@ test('branch database names follow the issue-linked Git convention', () => {
   const target = resolveLocalTarget(branchDatabaseName('feat/11-todo-crud'), env);
   assert.equal(target.user, 'postgres');
   assert.equal(new URL(target.url).pathname, '/pfc_dev_11');
+});
+
+test('staging uses separate exact local credentials and never falls back to development', () => {
+  const staging = {
+    ...env,
+    STAGING_DATABASE_URL: 'postgresql://stage:dummy@localhost/pfc_staging',
+    STAGING_TEST_DATABASE_URL: 'postgresql://qa:dummy@127.0.0.1/pfc_staging_test',
+  };
+  assert.equal(resolveLocalTarget('pfc_staging', staging).user, 'stage');
+  assert.equal(resolveLocalTarget('pfc_staging_test', staging).user, 'qa');
+  for (const name of ['pfc_staging', 'pfc_staging_test', 'pfc_prod'])
+    assert.throws(() => resolveLocalTarget(name, env));
+  assert.throws(() => resolveLocalTarget('pfc_prod', staging));
+  assert.throws(() =>
+    resolveLocalTarget('pfc_staging', { ...staging, STAGING_DATABASE_URL: env.DATABASE_URL }),
+  );
+  assert.throws(() =>
+    resolveLocalTarget('pfc_staging_test', {
+      ...staging,
+      STAGING_TEST_DATABASE_URL: staging.STAGING_DATABASE_URL,
+    }),
+  );
+  assert.equal(requiresMigrationBackup('pfc_staging'), true);
+  assert.equal(requiresMigrationBackup('pfc_staging_test'), false);
+  assert.throws(() => assertStagingContentTarget('pfc_staging_test'));
+  assert.doesNotThrow(() => assertStagingContentTarget('pfc_staging'));
+  assert.throws(() => assertRestoreEnvironment('pfc_staging', 'pfc_staging_test'));
+  assert.throws(() => assertRestoreEnvironment('pfc_staging', 'pfc_dev_17'));
+  assert.throws(() => assertRestoreEnvironment('pfc', 'pfc_staging'));
+  assert.doesNotThrow(() => assertRestoreEnvironment('pfc_staging', 'pfc_staging'));
 });

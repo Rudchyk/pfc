@@ -5,6 +5,7 @@
 - Use Node's built-in test runner for pure logic and DB-free guards. Keep unit files beside the relevant source with the `.unit.test.ts` or `.unit.test.mjs` suffix.
 - Use Vitest, jsdom and React Testing Library for React Client Components. Use `.component.test.tsx` and explicit include patterns.
 - Reserve `.integration.test.ts` for real PostgreSQL integration tests and Playwright `.spec.ts` for browser end-to-end tests. Keep these outside unit/component discovery.
+- Release-level E2E must use an explicitly selected isolated staging-test runtime and its separate schema-only test database; do not use the staging manual-acceptance or production DB. Provision and clean fixtures only under test authorization, and stop other writers before integration runs.
 - Unit and component tests MUST NOT require database connections, secrets, real network requests, a running application or a production build. Do not load environment files. Mock external boundaries; do not invoke Server Actions or persistence from component tests.
 - Keep synthetic fixtures deterministic and independent of application seeds, real CMS content and user data. Use the smallest data set that demonstrates the behavior.
 

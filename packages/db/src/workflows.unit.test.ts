@@ -127,3 +127,15 @@ test('clone create or restore failure stops without automatic cleanup', async ()
     );
   }
 });
+
+test('persistent staging uses the existing verified backup migration gate', async () => {
+  const events: string[] = [];
+  assert.equal(await runMigrationFlow('pfc_staging', migrationOperations(events)), 1);
+  assert.deepEqual(events, ['status', 'verify', 'status', 'apply', 'status']);
+  const failed: string[] = [];
+  await assert.rejects(
+    runMigrationFlow('pfc_staging', migrationOperations(failed, true)),
+    /backup failed/,
+  );
+  assert.deepEqual(failed, ['status', 'verify']);
+});

@@ -13,12 +13,15 @@
 
 - The agent MUST use the actual project's approved stable lowercase database prefix, represented below by `<project>`. Substitute the actual prefix in executable commands; never copy a reference implementation's database names into another project. Use the following local naming convention:
 
-  | Purpose                         | Name                      |
-  | ------------------------------- | ------------------------- |
-  | Persistent working database     | `<project>`               |
-  | Persistent integration database | `<project>_test`          |
-  | Temporary development database  | `<project>_dev_<suffix>`  |
-  | Temporary integration database  | `<project>_test_<suffix>` |
+  | Purpose                                | Name                      |
+  | -------------------------------------- | ------------------------- |
+  | Persistent working database            | `<project>`               |
+  | Persistent integration database        | `<project>_test`          |
+  | Temporary development database         | `<project>_dev_<suffix>`  |
+  | Temporary integration database         | `<project>_test_<suffix>` |
+  | Persistent local staging database      | `<project>_staging`       |
+  | Persistent local staging test database | `<project>_staging_test`  |
+  | Protected server production database   | `<project>_prod`          |
 
 - Database names MUST use lowercase ASCII letters, digits and underscores and MUST NOT exceed PostgreSQL's 63-byte identifier limit.
 - For issue-linked branch databases, the suffix MUST be the issue number extracted from the approved Git branch naming convention, for example `feat/11-todo-crud` maps to `<project>_dev_11` and optionally `<project>_test_11`.
@@ -30,7 +33,7 @@
 - Obtain separate owner authorization before accessing any actual database, including read-only queries.
 - Require an explicit database target for operational commands. Validate the intended environment, host, port, database and user before connecting; verify the actual identity before executing operations.
 - Fail closed on missing credentials, protected or unexpected targets. Never fall back from QA to the working database.
-- Local tooling must not access remote databases. Use separately approved deployment procedures for staging and production.
+- Local tooling must not access remote databases or production targets. Local staging and staging-test require separate explicit connection profiles, each matching its exact target, without fallback to development/QA credentials. Use separately approved deployment procedures for server staging and production. A runtime application credential is distinct from administration; enforce least privilege and verify runtime identity before application work.
 - Keep persistent development and test databases distinct; allow explicitly named independent local databases.
 - Manual provisioning through PostgreSQL tools is valid. Never automatically provision, reset or drop a database per branch.
 - Use least privilege where practical; a local administrator is not a production credential.
@@ -76,17 +79,18 @@
 
 - Obtain owner approval for read-only preflight, then separate approval for the native migration backup, then separate approval for applying the reviewed migration plan. A CLI confirmation is a target guard, not proof of owner approval.
 - Stop all concurrent writers and lifecycle operations before backup and keep them stopped until migration verification completes. The shared advisory lock coordinates participating runners, not arbitrary writers or the interval between commands.
-- For a persistent working database with pending migrations, create a native migration backup using the explicitly selected target and migration backup mode. Verify the archive SHA-256 and retain its migration evidence manifest. Do not create a backup implicitly during migration.
-- Require explicit migration target confirmation before any pending migration on the working database. Automatically select the newest canonical backup candidate by UTC filename timestamp in the exact target backup directory, including incomplete triplets; refuse missing, tied or invalid newest candidates without falling back to older backups. Do not accept an archive path or name for migration. Report the verified archive basename. Recheck the verified target, ledger, registry and archive evidence under the migration lock. Refuse stale, missing, mismatched or unverifiable evidence; no skip-backup option.
+- For a persistent working or local staging database with pending migrations, create a native migration backup using the explicitly selected target and migration backup mode. Verify the archive SHA-256 and retain its migration evidence manifest. Do not create a backup implicitly during migration.
+- Require explicit migration target confirmation before any pending migration on the persistent working or local staging database. Automatically select the newest canonical backup candidate by UTC filename timestamp in the exact target backup directory, including incomplete triplets; refuse missing, tied or invalid newest candidates without falling back to older backups. Do not accept an archive path or name for migration. Report the verified archive basename. Recheck the verified target, ledger, registry and archive evidence under the migration lock. Refuse stale, missing, mismatched or unverifiable evidence; no skip-backup option.
 - Verify the selected regular, non-symlink archive and both adjacent sidecars (`.sha256` and `.migration.json`) in the canonical exact-target backup directory. The evidence binds the archive basename, checksum, version, start timestamp, verified database identity (including database OID and PostgreSQL server start), exact applied/pending plan and registry digests. Recheck the plan after archive verification and before applying.
 - Migration backup evidence expires 30 minutes from the start of backup (exactly 30 minutes is accepted; future timestamps or greater age are refused). A server restart, changed database identity, ledger or migration source digests invalidates it. A checksum and manifest are not a signature or proof that application data remained unchanged; the operator MUST ensure quiescence and trusted local storage. Ordinary backups and clone archives do not authorize migration.
-- A confirmed no-op migration MUST NOT create or require a backup; migration-backup mode refuses an empty pending plan. The mandatory verified-backup gate in the local CLI applies to the persistent working database (`<project>`), not the persistent QA database (`<project>_test`) or explicitly isolated development/test targets. All migrations still require matching confirmation and owner approval. Verify migration status after applying changes. Staging and production MUST enforce equivalent protection in separately approved deployment workflows.
+- A confirmed no-op migration MUST NOT create or require a backup; migration-backup mode refuses an empty pending plan. The mandatory verified-backup gate in the local CLI applies to the persistent working and local staging databases (`<project>`, `<project>_staging`), not the persistent QA databases (`<project>_test`, `<project>_staging_test`) or explicitly isolated development/test targets. All migrations still require matching confirmation and owner approval. Verify migration status after applying changes. Server staging and production MUST enforce equivalent protection in separately approved deployment workflows.
 - An expired archive may be retained as historical or recovery evidence but does not authorize a new migration. Archive catalog inspection using `pg_restore --list` and a matching checksum do not establish successful restoration; a restore drill requires separate approval.
 
 ## Integration Test Cleanup
 
 - Integration tests MUST use an explicitly verified test database, never a working database or its real-user data.
 - Each test MUST clean up its own test data after execution, on success or failure, including partial setup failures. Use transaction rollback where applicable or explicit scoped cleanup in teardown/finally.
+- Staging-test is provisioned empty and migrated independently, not cloned from staging. Refuse cross-environment staging restores, and external seed/content mutations of the staging-test baseline. Integration fixtures are scoped to the authorized test run.
 - Every integration database (persistent or temporary) MUST be schema-only between runs: all known migrations applied, no manually preloaded reference/demo seeds, imported content or test fixtures. Cleanup MUST preserve schema, migration ledger and unrelated data. Do not truncate or drop persistent databases as a routine cleanup mechanism.
 - Verify the empty application-data baseline and unchanged migration ledger before/after cases. Fail closed on unexpected rows; never delete them to make a test pass. Stop concurrent writers and lifecycle operations before integration execution; an advisory lock prevents overlapping cooperating runners only.
 - Cleanup failure MUST fail the test run and be reported; the agent MUST NOT proceed with a contaminated test database until the issue is resolved.

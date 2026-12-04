@@ -1,7 +1,8 @@
 import 'server-only';
 
 import {
-  createDatabase,
+  applicationEnvironment,
+  createVerifiedRuntimeDatabase,
   registerTodoCategoryModel,
   registerTodoModel,
   todoCategories,
@@ -9,8 +10,8 @@ import {
 
 import type { TodoCategory, TodoItem } from './types';
 
-function registerModels() {
-  const database = createDatabase(process.env.DATABASE_URL);
+async function registerModels() {
+  const database = await createVerifiedRuntimeDatabase(process.env);
   return {
     todos: registerTodoModel(database),
     categories: registerTodoCategoryModel(database),
@@ -22,23 +23,27 @@ const runtime = globalThis as typeof globalThis & {
 };
 
 export function todoEnabled(): boolean {
-  return process.env.NODE_ENV === 'development';
+  return applicationEnvironment(process.env) !== 'smoke';
 }
 
 function getModels() {
   if (!todoEnabled()) throw new Error('TODO access is disabled');
 
   // One lazy database instance shared by both models, including during HMR.
-  runtime.pfcTodoModels ??= registerModels();
+  runtime.pfcTodoModels ??= registerModels().catch((error: unknown) => {
+    runtime.pfcTodoModels = undefined;
+    throw error;
+  });
   return runtime.pfcTodoModels;
 }
 
-export function getTodoModel() {
-  return getModels().todos;
+export async function getTodoModel() {
+  return (await getModels()).todos;
 }
 
 export async function listCategories(): Promise<TodoCategory[]> {
-  const rows = await getModels().categories.findAll({
+  const { categories } = await getModels();
+  const rows = await categories.findAll({
     attributes: ['code', 'name'],
     order: [
       ['sortOrder', 'ASC'],
@@ -57,7 +62,8 @@ export function categoriesReady(categories: readonly TodoCategory[]): boolean {
 }
 
 export async function listTodos(): Promise<TodoItem[]> {
-  const rows = await getTodoModel().findAll({
+  const todos = await getTodoModel();
+  const rows = await todos.findAll({
     attributes: ['id', 'title', 'completed', 'categoryCode'],
     order: [
       ['createdAt', 'ASC'],

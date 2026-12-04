@@ -85,7 +85,7 @@ export async function verifyRelease(root, name, releasesDir, appName) {
 
 export function runtimeEnvironment(root, envPath, appName) {
   const app = releaseApp(appName);
-  const runtimeKeys = Object.keys(app.smokeEnv);
+  const runtimeKeys = app.runtimeKeys;
   if (envPath === undefined) return { ...app.smokeEnv };
   const file = resolve(root, envPath);
   try {
@@ -114,11 +114,17 @@ export function runtimeEnvironment(root, envPath, appName) {
   );
   if (result.error || result.status !== 0)
     throw new Error('Cannot load selected runtime configuration.');
+  let runtime;
   try {
-    return JSON.parse(result.stdout);
+    runtime = JSON.parse(result.stdout);
   } catch {
     throw new Error('Cannot read selected runtime configuration.');
   }
+  runtime.APP_ENV ??= app.smokeEnv.APP_ENV;
+  // A file explicitly selects a runtime mode and an exact database; never inherit local credentials.
+  app.validateRuntime(runtime);
+  if (!runtime.DATABASE_URL?.trim()) delete runtime.DATABASE_URL;
+  return runtime;
 }
 
 function runDocker(args, options) {
@@ -136,9 +142,11 @@ export async function startLinux(
   const name = options.release ?? latestRelease(root, releasesDir, app.name);
   const release = await verifyRelease(root, name, releasesDir, app.name);
   const runtime = runtimeEnvironment(root, options.env, app.name);
-  const env = { ...process.env, ...runtime };
+  const env = { ...process.env };
   delete env.DATABASE_URL;
   delete env.TEST_DATABASE_URL;
+  for (const key of app.runtimeKeys) delete env[key];
+  Object.assign(env, runtime);
   const dockerArgs = [
     'run',
     '--rm',

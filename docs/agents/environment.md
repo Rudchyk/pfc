@@ -38,7 +38,8 @@ environment files.
 
 ## Build and Runtime
 
-- Keep build commands independent of deployment environments.
+- Keep build commands independent of deployment environments. Use an explicit application environment/role (for example, `APP_ENV`) separate from framework mode (`NODE_ENV`); one artifact can run staging, isolated staging-test and production with explicit matching runtime configuration. Default release startup to DB-free smoke; fail closed on invalid roles or target mismatch, never infer production from a framework flag.
+- Local artifact runners may accept only expressly approved isolated staging/test runtime targets, not production or working development credentials. Runtime credentials and exact target identity must be validated independently of development/administration profiles. Production provisioning and access require separate approved server procedures.
 - Do not introduce OS-specific build commands without necessity.
 - Inject runtime configuration through the execution environment. For an approved standalone release runner, select a private runtime env file explicitly by absolute or repository-relative path; keep it outside source control (prefer outside the repository or an explicitly ignored private runtime directory). Use a portable plain key/value contract appropriate to the deployment service and do not require code changes to add environment names. Keep these operator files separate from the canonical development and integration-test configuration files.
 - Do not embed runtime secrets into build artifacts.

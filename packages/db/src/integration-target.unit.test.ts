@@ -75,3 +75,14 @@ test('integration baseline requires current schema and no application data', () 
     assert.throws(() => assertIntegrationBaseline(migrated, counts));
   }
 });
+
+test('staging integration requires an explicit isolated staging-test profile', () => {
+  const target = resolveIntegrationTarget(['--db=pfc_staging_test'], {
+    ...env,
+    STAGING_TEST_DATABASE_URL: 'postgres://stagingqa:synthetic@localhost/pfc_staging_test',
+  });
+  assert.equal(target.user, 'stagingqa');
+  assert.equal(target.name, 'pfc_staging_test');
+  for (const name of ['pfc_staging', 'pfc_staging_test', 'pfc_prod'])
+    assert.throws(() => resolveIntegrationTarget(['--db=' + name], env));
+});

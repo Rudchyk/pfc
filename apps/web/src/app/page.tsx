@@ -29,7 +29,7 @@ export default async function Home() {
       </Typography>
       <Typography color="text.secondary">Базовий вебзастосунок Next.js та Material UI.</Typography>
       {!enabled ? (
-        <Alert severity="info">Модуль TODO доступний у локальному режимі розробки.</Alert>
+        <Alert severity="info">Модуль TODO вимкнено у smoke-режимі.</Alert>
       ) : data === null ? (
         <Alert severity="error">
           Не вдалося завантажити задачі. Перевірте налаштування БД і міграції, а потім оновіть

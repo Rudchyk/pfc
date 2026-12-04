@@ -1,5 +1,9 @@
 import { parseBackupArchiveName } from './backup-archive.ts';
-import { DatabaseOperationError, requiresMigrationBackup } from './target.ts';
+import {
+  assertRestoreEnvironment,
+  DatabaseOperationError,
+  requiresMigrationBackup,
+} from './target.ts';
 
 export function validateDatabaseOperationOptions(
   command: string,
@@ -19,13 +23,15 @@ export function validateDatabaseOperationOptions(
     throw new DatabaseOperationError('Unexpected --confirm option.');
   }
   if (migrationBackup && !requiresMigrationBackup(target)) {
-    throw new DatabaseOperationError('Migration backup mode is reserved for the working database.');
+    throw new DatabaseOperationError(
+      'Migration backup mode is reserved for the working database or staging database.',
+    );
   }
   if (values.file !== undefined && command !== 'restore') {
     throw new DatabaseOperationError('Unexpected --file option.');
   }
   if (command === 'restore') {
     if (!values.file) throw new DatabaseOperationError('Explicit --file is required for restore.');
-    parseBackupArchiveName(values.file);
+    assertRestoreEnvironment(parseBackupArchiveName(values.file).source, target);
   }
 }

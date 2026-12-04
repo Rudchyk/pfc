@@ -10,7 +10,9 @@ export type DatabaseTarget = {
 };
 
 export function isAllowedLocalDatabaseName(name: string): boolean {
-  const match = /^(pfc|pfc_test|pfc_(dev|test)_[a-z0-9_]+)$/.exec(name);
+  const match = /^(pfc|pfc_test|pfc_staging|pfc_staging_test|pfc_(dev|test)_[a-z0-9_]+)$/.exec(
+    name,
+  );
   return name.length <= 63 && match?.[0] === name;
 }
 
@@ -22,9 +24,16 @@ export function resolveLocalTarget(
     throw new DatabaseOperationError('Explicit allowed --db is required.');
   }
 
-  const test = name === 'pfc_test' || name.startsWith('pfc_test_');
-  const key = test ? 'TEST_DATABASE_URL' : 'DATABASE_URL';
-  const base = test ? 'pfc_test' : 'pfc';
+  const test = isLocalTestDatabaseName(name);
+  const staging = name === 'pfc_staging' || name === 'pfc_staging_test';
+  const key = staging
+    ? test
+      ? 'STAGING_TEST_DATABASE_URL'
+      : 'STAGING_DATABASE_URL'
+    : test
+      ? 'TEST_DATABASE_URL'
+      : 'DATABASE_URL';
+  const base = staging ? name : test ? 'pfc_test' : 'pfc';
 
   let url: URL;
   try {
@@ -109,6 +118,29 @@ export function branchDatabaseName(branch: string | undefined): string {
   return 'pfc_dev_' + match[2];
 }
 
+export function isLocalTestDatabaseName(name: string): boolean {
+  return (
+    isAllowedLocalDatabaseName(name) &&
+    (name === 'pfc_test' || name.startsWith('pfc_test_') || name === 'pfc_staging_test')
+  );
+}
+
 export function requiresMigrationBackup(name: string): boolean {
-  return name === 'pfc';
+  return name === 'pfc' || name === 'pfc_staging';
+}
+
+export function assertStagingContentTarget(name: string): void {
+  if (name === 'pfc_staging_test')
+    throw new DatabaseOperationError(
+      'Staging test database must remain schema-only outside test runs.',
+    );
+}
+
+export function assertRestoreEnvironment(source: string, target: string): void {
+  const staging = (name: string) => name === 'pfc_staging' || name === 'pfc_staging_test';
+  if ((staging(source) || staging(target)) && source !== target) {
+    throw new DatabaseOperationError(
+      'Cross-environment staging restore is refused. Create and migrate test databases independently.',
+    );
+  }
 }
