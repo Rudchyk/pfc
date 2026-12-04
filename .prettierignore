@@ -27,3 +27,6 @@ next-env.d.ts
 /packages/db/content/todo-example/*
 !/packages/db/content/todo-example/manifest.json
 !/packages/db/content/todo-example/data.json
+
+# Generated release artifacts
+/releases/

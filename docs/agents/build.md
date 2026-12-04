@@ -8,13 +8,21 @@
 - Require a successful full gate on the actual source revision before build, pull request and merge verification. Local staged-file hooks are not sufficient.
 - Retain scoped checks for development and separate explicit integration/E2E commands; actual service access requires separate authorization.
 
+## Development and release gates
+
+- Before final task acceptance/commit and PR/merge, verify the full quality gate and a successful native build; run relevant integration tests separately on explicitly approved isolated resources. Do not turn full checks into a staged-file hook.
+- A native build or native production start is a diagnostic check, not evidence of target-compatible release readiness. Do not require an additional native compilation just to produce a release from an already accepted revision.
+- Provide a concise canonical release command (for example, `pnpm build:linux`) when a recurring target-compatible build workflow is approved. Require a clean checkout and identify the exact committed revision; do not implicitly build uncommitted changes.
+- Final release acceptance requires smoke testing of the exported artifact and applicable E2E/Lighthouse checks against that artifact running in production mode with explicit approved runtime configuration. Development-mode or native runs are useful diagnostics but do not replace release acceptance. Use stable measurement conditions and isolate test resources.
+- Build once and deploy the same verified artifact, without recompilation on the destination host.
+
 ## Build boundaries
 
 - Agree on the target operating system, CPU architecture, libc/system libraries, runtime and artifact format before claiming compatibility. Use a pinned supported runtime and package manager with a frozen lockfile.
 - Build the approved committed source revision, without untracked local configuration, backups, private data or generated host artifacts. Copy only required inputs. Never pass runtime secrets via build args, environment files or image layers.
 - Run the complete quality gate within the isolated builder before scoped compilation; prevent network access after dependencies are available where supported. Build must not access databases or apply migrations.
 - A builder container does not imply a containerized runtime. Select the simplest artifact and runtime contract appropriate to the approved deployment environment.
-- Export the complete application artifact, including required native dependencies, assets and relative links, using a format that preserves target filesystem semantics. Do not track generated output in Git.
+- Export the complete application artifact, including required native dependencies, assets and relative links, using a format that preserves target filesystem semantics. Store release artifacts in Git-ignored `releases/` under an application-specific directory, with a unique revision-linked identity and SHA-256 checksum. Publish only successfully completed artifacts, do not overwrite earlier releases, and do not automatically prune without an approved retention policy. Do not track generated output in Git.
 - Verify the actual exported artifact independently of the source checkout and installed workspace dependencies; inspect contents, start it with explicit non-secret runtime configuration, and check representative routes and assets. Keep intentional failure demos confined to their own routes. Do not bypass production access controls for smoke tests.
 - Record the tested revision, versions, platform, exact commands and actual results. Native build results are not proof that a Docker builder works or that a different target is compatible. Report unexecuted checks as NOT RUN or BLOCKED.
 - Deployment, CI/CD, production configuration changes and database runtime access require their own authorization.

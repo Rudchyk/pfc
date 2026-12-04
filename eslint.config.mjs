@@ -10,6 +10,7 @@ export default defineConfig([
   globalIgnores([
     '**/node_modules/**',
     '**/dist/**',
+    'releases/**',
     '**/build/**',
     '**/coverage/**',
     '**/vendor/**',
