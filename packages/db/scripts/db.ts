@@ -1,5 +1,7 @@
+import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { resolveRestoreArchive } from '../src/backup-archive.ts';
 import { backup, restore } from '../src/backup.ts';
 import { cloneBranchDatabase } from '../src/clone.ts';
 import { withDatabaseOperationLock } from '../src/database-operation-lock.ts';
@@ -58,6 +60,11 @@ async function main(): Promise<void> {
   const target = resolveLocalTarget(values.db, process.env);
   validateDatabaseOperationOptions(command, target.name, values);
 
+  const restoreArchive =
+    command === 'restore' && values.file
+      ? await resolveRestoreArchive(values.file, process.env.DATABASE_BACKUP_DIR)
+      : undefined;
+
   if (command === 'create') {
     await createLocalDatabase(target);
   } else if (command === 'drop') {
@@ -71,12 +78,7 @@ async function main(): Promise<void> {
       if (command === 'status')
         console.log(JSON.stringify(await migrationStatus(database), null, 2));
       if (command === 'migrate') {
-        const applied = await migrate(
-          database,
-          target,
-          values.file,
-          process.env.DATABASE_BACKUP_DIR,
-        );
+        const applied = await migrate(database, target, process.env.DATABASE_BACKUP_DIR);
         console.log('Applied migrations: ' + applied);
       }
       if (command === 'backup') {
@@ -89,9 +91,9 @@ async function main(): Promise<void> {
               directory,
             )
           : await withDatabaseOperationLock(database, () => backup(target, directory));
-        console.log(archive);
+        console.log(basename(archive));
       }
-      if (command === 'restore' && values.file) await restore(database, target, values.file);
+      if (restoreArchive) await restore(database, target, restoreArchive);
     });
   }
 

@@ -46,6 +46,11 @@ export async function resolveTargetBackupDirectory(
   if (!inside(resolved, destination)) {
     throw new DatabaseOperationError('Backup directory redirects outside the configured storage.');
   }
+  if (destination !== subdirectory) {
+    throw new DatabaseOperationError(
+      'Backup target directory must not redirect to another directory.',
+    );
+  }
   assertBackupLocation(canonicalRoot, destination);
   if (!(await stat(destination)).isDirectory()) {
     throw new DatabaseOperationError('Backup target must be a directory.');

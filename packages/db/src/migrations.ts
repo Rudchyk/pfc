@@ -104,14 +104,12 @@ async function applyMigration(database: Sequelize, migration: RegisteredMigratio
 export async function migrate(
   database: Sequelize,
   target: DatabaseTarget,
-  backupFile?: string,
   backupDirectory?: string,
 ): Promise<number> {
   return withDatabaseOperationLock(database, () =>
     runMigrationFlow(target.name, {
       status: () => migrationStatus(database),
-      verifyNamedBackup: (status) =>
-        verifyMigrationBackup(database, target, status, backupFile, backupDirectory),
+      verifyBackup: (status) => verifyMigrationBackup(database, target, status, backupDirectory),
       apply: async () => {
         const status = await migrationStatus(database);
         const pending = new Set(status.pending);
