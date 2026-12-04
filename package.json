@@ -16,6 +16,7 @@
     "build:web": "turbo run build --filter=@pfc/web",
     "build:linux": "pnpm check && dotenv --no-expand -e .env.local -- node scripts/build-linux.mjs",
     "start:web": "pnpm --filter @pfc/web start",
+    "start:linux": "dotenv --no-expand -e .env.local -- node scripts/start-linux.mjs",
     "lint:web": "turbo run lint --filter=@pfc/web",
     "typecheck": "turbo run typecheck",
     "typecheck:web": "turbo run typecheck --filter=@pfc/web",

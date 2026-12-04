@@ -1,23 +1,19 @@
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   closeSync,
-  createReadStream,
   existsSync,
   lstatSync,
-  mkdirSync,
   mkdtempSync,
   openSync,
   renameSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const artifactName = 'web-standalone.tar.gz';
+import { artifactName, checksum, csvField, resolveWebReleaseStorage } from './release-storage.mjs';
 
 function execute(command, args, options) {
   const result = spawnSync(command, args, { ...options, shell: false, encoding: 'utf8' });
@@ -25,55 +21,6 @@ function execute(command, args, options) {
     throw new Error(`${command} ${args[0]} failed; no release published.`);
   }
   return result.stdout ?? '';
-}
-
-function ensureDirectory(path) {
-  if (!existsSync(path)) mkdirSync(path);
-  if (!lstatSync(path).isDirectory()) {
-    throw new Error('Release storage must be a regular directory, not a link or file.');
-  }
-}
-
-function inside(parent, child) {
-  const path = relative(parent, child);
-  return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep));
-}
-
-function assertReleaseLocation(root, path) {
-  if (inside(root, path) && !inside(join(root, 'releases'), path)) {
-    throw new Error('Release storage inside the repository must be under releases/.');
-  }
-}
-
-function projectedRealPath(path) {
-  // Resolve existing ancestors before creating anything, including symlinked parents.
-  if (existsSync(path)) return realpathSync(path);
-  const parent = dirname(path);
-  return resolve(projectedRealPath(parent), relative(parent, path));
-}
-
-function resolveStorage(root, override) {
-  const directory = resolve(root, override?.trim() || 'releases');
-  assertReleaseLocation(root, directory);
-  const canonicalRoot = realpathSync(root);
-  assertReleaseLocation(canonicalRoot, projectedRealPath(directory));
-  if (!existsSync(directory)) mkdirSync(directory, { recursive: true });
-  ensureDirectory(directory);
-  const resolved = realpathSync(directory);
-  assertReleaseLocation(canonicalRoot, resolved);
-  return resolved;
-}
-
-function dockerOutput(path) {
-  // Buildx --output is a comma-separated list; quote its destination field when needed.
-  const field = 'dest=' + path;
-  return 'type=local,' + (/[,"]/.test(field) ? '"' + field.replaceAll('"', '""') + '"' : field);
-}
-
-async function checksum(path) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
 }
 
 export async function buildLinux(
@@ -90,10 +37,7 @@ export async function buildLinux(
     throw new Error('Release storage must not contain tracked files.');
   }
 
-  const releases = resolveStorage(root, releasesDir);
-  const web = join(releases, 'web');
-  assertReleaseLocation(realpathSync(root), projectedRealPath(web));
-  ensureDirectory(web);
+  const web = resolveWebReleaseStorage(root, releasesDir, { create: true });
   const name = `${now().toISOString().replaceAll(':', '-').replace('.', '-')}_${revision.slice(0, 12)}`;
   const destination = join(web, name);
   if (existsSync(destination)) throw new Error('Release directory already exists.');
@@ -111,7 +55,15 @@ export async function buildLinux(
     try {
       run(
         'docker',
-        ['buildx', 'build', '--platform', 'linux/amd64', '--output', dockerOutput(staging), '-'],
+        [
+          'buildx',
+          'build',
+          '--platform',
+          'linux/amd64',
+          '--output',
+          'type=local,' + csvField('dest=' + staging),
+          '-',
+        ],
         { cwd: root, stdio: [input, 'inherit', 'inherit'] },
       );
     } finally {
