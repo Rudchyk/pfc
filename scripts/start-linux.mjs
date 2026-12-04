@@ -121,8 +121,7 @@ export function runtimeEnvironment(root, envPath, appName) {
     throw new Error('Cannot read selected runtime configuration.');
   }
   // An explicit file must have a valid database URL; it cannot opt into smoke.
-  app.validateRuntime(runtime);
-  return runtime;
+  return app.prepareRuntime(runtime);
 }
 
 function runDocker(args, options) {

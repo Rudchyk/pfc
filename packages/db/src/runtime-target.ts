@@ -22,7 +22,7 @@ export function resolveRuntimeDatabase(env: NodeJS.ProcessEnv, localDocker = fal
         ? development
         : staging || name === 'pfc_prod' || development;
     const hosts = localDocker
-      ? ['host.docker.internal']
+      ? ['127.0.0.1', 'localhost', 'host.docker.internal']
       : staging
         ? ['127.0.0.1', 'localhost', 'host.docker.internal']
         : ['127.0.0.1', 'localhost'];
@@ -44,7 +44,8 @@ export function resolveRuntimeDatabase(env: NodeJS.ProcessEnv, localDocker = fal
       port > 65535
     )
       throw new Error();
-    if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
+    if (localDocker) url.hostname = 'host.docker.internal';
+    else if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
     return { name, host: url.hostname, port, user, url: url.href };
   } catch {
     throw new DatabaseOperationError(

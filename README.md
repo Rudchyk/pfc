@@ -207,15 +207,15 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 | Staging E2E | `runtime-env/web.env.e2e`        | `pfc_staging_test` |
 | Production  | Приватний файл служби на сервері | `pfc_prod`         |
 
-DB CLI за замовчуванням обирає лише `.env.local` для development або лише `.env.qa.local` для явно названої integration БД. Для створення порожніх staging та staging-test БД за замовчуванням достатньо локальної конфігурації `.env.local`: команда підключається до службової БД `postgres`, створює тільки явно названу БД і перевіряє її ідентичність. За потреби можна вказати `--env`. Для всіх інших staging-операцій обов'язковий явний `--env` з точним цільовим URL. Адміністративні env-файли зберігайте поза репозиторієм або в ігнорованому `runtime-env/`:
+DB CLI за замовчуванням обирає лише `.env.local` для development або лише `.env.qa.local` для явно названої integration БД. Для створення порожніх staging та staging-test БД за замовчуванням достатньо локальної конфігурації `.env.local`: команда підключається до службової БД `postgres`, створює тільки явно названу БД і перевіряє її ідентичність. За потреби можна вказати `--env`. Для всіх інших staging-операцій обов'язковий явний `--env` з точним цільовим URL. Для локальної staging і staging-test використовуйте один приватний env-файл на середовище, зберігаючи його поза репозиторієм або в ігнорованому `runtime-env/`:
 
-`runtime-env/db.env.staging`:
+`runtime-env/web.env.staging`:
 
 ```dotenv
-DATABASE_URL=postgresql://<admin-role>:<encoded-password>@127.0.0.1:5432/pfc_staging
+DATABASE_URL=postgresql://<local-role>:<encoded-password>@127.0.0.1:5432/pfc_staging
 ```
 
-`runtime-env/db.env.e2e`:
+`runtime-env/web.env.e2e`:
 
 ```dotenv
 DATABASE_URL=postgresql://<qa-role>:<encoded-password>@127.0.0.1:5432/pfc_staging_test
@@ -225,34 +225,33 @@ DATABASE_URL=postgresql://<qa-role>:<encoded-password>@127.0.0.1:5432/pfc_stagin
 
 ```bash
 pnpm db:create --db=pfc_staging
-pnpm db:status --db=pfc_staging --env=runtime-env/db.env.staging
-pnpm db:backup --db=pfc_staging --for-migration --confirm=pfc_staging --env=runtime-env/db.env.staging
-pnpm db:migrate --db=pfc_staging --confirm=pfc_staging --env=runtime-env/db.env.staging
-pnpm db:status --db=pfc_staging --env=runtime-env/db.env.staging
+pnpm db:status --db=pfc_staging --env=runtime-env/web.env.staging
+pnpm db:migrate --db=pfc_staging --confirm=pfc_staging --env=runtime-env/web.env.staging
+pnpm db:status --db=pfc_staging --env=runtime-env/web.env.staging
 
 pnpm db:create --db=pfc_staging_test
-pnpm db:migrate --db=pfc_staging_test --confirm=pfc_staging_test --env=runtime-env/db.env.e2e
-pnpm db:status --db=pfc_staging_test --env=runtime-env/db.env.e2e
+pnpm db:migrate --db=pfc_staging_test --confirm=pfc_staging_test --env=runtime-env/web.env.e2e
+pnpm db:status --db=pfc_staging_test --env=runtime-env/web.env.e2e
 
-pnpm db:seed:plan --db=pfc_staging --set=todo-categories --env=runtime-env/db.env.staging
-pnpm db:seed:apply --db=pfc_staging --set=todo-categories --confirm=pfc_staging --env=runtime-env/db.env.staging
+pnpm db:seed:plan --db=pfc_staging --set=todo-categories --env=runtime-env/web.env.staging
+pnpm db:seed:apply --db=pfc_staging --set=todo-categories --confirm=pfc_staging --env=runtime-env/web.env.staging
 pnpm db:content:validate --package=packages/db/content/todo-example
-pnpm db:content:plan --db=pfc_staging --package=packages/db/content/todo-example --env=runtime-env/db.env.staging
-pnpm db:content:apply --db=pfc_staging --package=packages/db/content/todo-example --confirm=pfc_staging --env=runtime-env/db.env.staging
+pnpm db:content:plan --db=pfc_staging --package=packages/db/content/todo-example --env=runtime-env/web.env.staging
+pnpm db:content:apply --db=pfc_staging --package=packages/db/content/todo-example --confirm=pfc_staging --env=runtime-env/web.env.staging
 ```
 
-Навіть початкова міграція постійної staging потребує перевіреного migration backup за наявності pending migrations. Тестову БД не клонують і не наповнюють вручну; створюють порожньою та мігрують окремо. CLI відхиляє міжсередовищне staging restore та seed/content writes у staging-test. Для інтеграційних тестів після окремого GO використовуйте `pnpm test:integration --db=pfc_staging_test --env=runtime-env/db.env.e2e`.
+Перший запуск міграцій постійної staging без backup дозволено лише після перевірки, що ledger відсутній і каталоги PostgreSQL підтверджують порожню БД. Якщо перевірка не підтверджує початковий стан або є хоча б одна застосована міграція, потрібен перевірений migration backup: `pnpm db:backup --db=pfc_staging --for-migration --confirm=pfc_staging --env=runtime-env/web.env.staging`. Зупиніть всі інші процеси запису до міграції. Якщо перевірка початкового стану змінюється перед застосуванням, runner відмовляє без записів. Тестову БД не клонують і не наповнюють вручну; створюють порожньою та мігрують окремо. CLI відхиляє міжсередовищне staging restore та seed/content writes у staging-test. Для інтеграційних тестів після окремого GO використовуйте `pnpm test:integration --db=pfc_staging_test --env=runtime-env/web.env.e2e`.
 
-Для Docker Desktop створіть приватний `runtime-env/web.env.staging`:
+Той самий файл можна передати Docker Desktop; за потреби додайте демонстраційні змінні:
 
 ```dotenv
-DATABASE_URL=postgresql://<runtime-role>:<encoded-password>@host.docker.internal:5432/pfc_staging
+DATABASE_URL=postgresql://<local-role>:<encoded-password>@127.0.0.1:5432/pfc_staging
 TEST_ROOT_RUNTIME_VAR=staging-root
 TEST_WEB_RUNTIME_VAR=staging-web
 NEXT_TEST_WEB_VAR=staging-next
 ```
 
-Окремий файл `runtime-env/web.env.e2e` задає власний `DATABASE_URL` із точною назвою `pfc_staging_test`. Конфігурація адміністративної CLI та runtime незалежні; для застосунку використовуйте мінімальні права. Docker Desktop звертається до PostgreSQL на хості за спеціальною локальною адресою `host.docker.internal`, а не за контейнерним localhost. Наявність мережевого доступу та правил PostgreSQL не гарантована; перевіряйте окремо, не змінюйте firewall/pg_hba.conf без GO.
+Окремий файл `runtime-env/web.env.e2e` задає власний `DATABASE_URL` із точною назвою `pfc_staging_test`. Для локального запуску і DB CLI можна використовувати той самий файл. `start:linux` валідує точну staging-ціль і замінює лише localhost/127.0.0.1 на `host.docker.internal` у переданому контейнеру URL, зберігаючи порт, БД та credentials; файл не редагується. Старий Docker-specific URL працює у runner, але для спільного файлу змініть хост на `127.0.0.1`. Для серверного deployment або за потреби різних прав адміністратора й застосунку використовуйте окремі credentials та явні файли з тим самим ключем. Наявність мережевого доступу та правил PostgreSQL не гарантована; перевіряйте окремо, не змінюйте firewall/pg_hba.conf без GO.
 
 Після першої збірки ревізії з цим runtime-контрактом (старі артефакти мають старий функціонал):
 
@@ -380,11 +379,11 @@ pnpm db:status --db=pfc
 # Після окремого дозволу на резервне копіювання, якщо є pending migrations:
 pnpm db:backup --db=pfc --for-migration --confirm=pfc
 
-# Після окремого дозволу на застосування; підставте фактичний шлях до дампа:
+# Після окремого дозволу на застосування:
 pnpm db:migrate --db=pfc --confirm=pfc
 ```
 
-CLI автоматично вибирає найновішу за UTC-часом у канонічній назві резервну копію в директорії саме цільової БД та виводить назву перевіреного архіву. Потрібен архів, створений у режимі `--for-migration`, із сусідніми файлами `.sha256` та `.migration.json`. Він чинний 30 хвилин від початку backup, лише для тієї самої БД, стану ledger і реєстру міграцій. Якщо найновіший архів відсутній, неоднозначний, неповний, звичайний, прострочений або невалідний, міграція відмовляється без пошуку старіших копій. Зміна ідентичності БД або перезапуск PostgreSQL вимагають нового backup. Команда migrate не створює backup автоматично та не приймає `--file`. За відсутності pending migrations дозволено підтверджений no-op без архіву. Для `pfc_test`, `pfc_staging_test`, `pfc_dev_*` і `pfc_test_*` потрібні окреме погодження та `--confirm`, але обов'язковий backup не потрібен. Режим `--for-migration` у CLI призначений для `pfc` та `pfc_staging` з непорожнім планом міграцій.
+Для першої міграції `pfc` або `pfc_staging` можна обійтися без backup тільки якщо відсутній ledger, немає застосованих міграцій і незалежна перевірка системних каталогів підтверджує порожню БД (без об’єктів застосунку, додаткових схем, розширень, великих об’єктів та інших користувацьких об’єктів). Перевірка повторюється під advisory lock перед застосуванням; невизначений результат не дає винятку. Для наступних міграцій або непорожньої БД діє звичайний обов’язковий backup-gate. CLI автоматично вибирає найновішу за UTC-часом у канонічній назві резервну копію в директорії саме цільової БД та виводить назву перевіреного архіву. Потрібен архів, створений у режимі `--for-migration`, із сусідніми файлами `.sha256` та `.migration.json`. Він чинний 30 хвилин від початку backup, лише для тієї самої БД, стану ledger і реєстру міграцій. Якщо найновіший архів відсутній, неоднозначний, неповний, звичайний, прострочений або невалідний, міграція відмовляється без пошуку старіших копій. Зміна ідентичності БД або перезапуск PostgreSQL вимагають нового backup. Команда migrate не створює backup автоматично та не приймає `--file`. За відсутності pending migrations дозволено підтверджений no-op без архіву. Для `pfc_test`, `pfc_staging_test`, `pfc_dev_*` і `pfc_test_*` потрібні окреме погодження та `--confirm`, але обов'язковий backup не потрібен. Режим `--for-migration` у CLI призначений для `pfc` та `pfc_staging` з непорожнім планом міграцій.
 
 Manifest і SHA-256 не доводять відсутність змін даних між командами. Зберігайте архіви й manifest у довіреному локальному сховищі та забезпечуйте відсутність записів до завершення міграції. Архів і обидва sidecar-файли мають бути звичайними файлами без символічних посилань у точній директорії цільової БД. Не змінюйте manifest, checksum або системний час для обходу перевірки. Прострочений архів можна зберігати як історичний доказ або для окремо погодженого відновлення, але він не дозволяє міграцію.
 

@@ -11,7 +11,11 @@ const applications = {
     requiredDirectories: ['apps/web/public', 'apps/web/.next/static'],
     internalPort: 3000,
     defaultPort: 3017,
-    validateRuntime: (env) => resolveRuntimeDatabase(env, true),
+    prepareRuntime: (env) => {
+      const target = resolveRuntimeDatabase(env, true);
+      if (!target) throw new Error('Explicit runtime configuration requires DATABASE_URL.');
+      return { ...env, DATABASE_URL: target.url };
+    },
     runtimeKeys: [
       'DATABASE_URL',
       'TEST_ROOT_RUNTIME_VAR',

@@ -139,3 +139,77 @@ test('persistent staging uses the existing verified backup migration gate', asyn
   );
   assert.deepEqual(failed, ['status', 'verify']);
 });
+
+test('only verified pristine initial persistent databases may migrate without backup', async () => {
+  for (const name of ['pfc', 'pfc_staging']) {
+    const events: string[] = [];
+    const operations = migrationOperations(events, true);
+    assert.equal(
+      await runMigrationFlow(name, {
+        ...operations,
+        isPristineInitialDatabase: async () => {
+          events.push('pristine');
+          return true;
+        },
+      }),
+      1,
+    );
+    assert.deepEqual(events, ['status', 'pristine', 'status', 'pristine', 'apply', 'status']);
+  }
+});
+
+test('a missing ledger does not exempt a non-pristine or inconclusive database', async () => {
+  const events: string[] = [];
+  await assert.rejects(
+    runMigrationFlow('pfc_staging', {
+      ...migrationOperations(events, true),
+      isPristineInitialDatabase: async () => {
+        events.push('pristine');
+        return false;
+      },
+    }),
+    /backup failed/,
+  );
+  assert.deepEqual(events, ['status', 'pristine', 'verify']);
+});
+
+test('a later staging migration requires a verified backup regardless of the empty database probe', async () => {
+  const status = { executed: ['0001-baseline'], pending: ['0002-create-todos'], unknown: [] };
+  await assert.rejects(
+    runMigrationFlow('pfc_staging', {
+      status: async () => status,
+      isPristineInitialDatabase: async () => {
+        assert.fail('must not probe already migrated database');
+      },
+      verifyBackup: async (plan) => {
+        assert.deepEqual(plan, status);
+        throw new Error('backup failed');
+      },
+      apply: async () => assert.fail('must not apply'),
+    }),
+    /backup failed/,
+  );
+});
+
+test('changed plan or loss of pristine state blocks every write before initial migration', async () => {
+  for (const change of ['plan', 'pristine']) {
+    const events: string[] = [];
+    let probes = 0;
+    let statuses = 0;
+    await assert.rejects(
+      runMigrationFlow('pfc_staging', {
+        ...migrationOperations(events, true),
+        status: async () => {
+          statuses++;
+          return change === 'plan' && statuses > 1 ? applied : pending;
+        },
+        isPristineInitialDatabase: async () => {
+          probes++;
+          return change === 'plan' || probes === 1;
+        },
+      }),
+      /Migration plan changed|no longer pristine/,
+    );
+    assert.deepEqual(events, []);
+  }
+});

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -150,7 +158,7 @@ test('explicit runtime env selects only its own keys and never turns into smoke'
   const { root } = fixture(t);
   mkdirSync(join(root, 'runtime-env'));
   const path = join(root, 'runtime-env', 'web.env.staging');
-  const database = 'postgresql://stage:synthetic@host.docker.internal:5432/pfc_staging';
+  const database = 'postgresql://stage:synthetic@127.0.0.1:5432/pfc_staging';
   writeFileSync(
     path,
     'TEST_ROOT_RUNTIME_VAR=staging-root\nTEST_WEB_RUNTIME_VAR=staging-web\nDATABASE_URL=' +
@@ -160,12 +168,13 @@ test('explicit runtime env selects only its own keys and never turns into smoke'
   writeFileSync(join(root, '.env.local'), 'NEXT_TEST_WEB_VAR=local-next\n');
   writeFileSync(join(root, 'runtime-env', 'arbitrary-name'), 'NEXT_TEST_WEB_VAR=custom-next\n');
   const expected = {
-    DATABASE_URL: database,
+    DATABASE_URL: database.replace('127.0.0.1', 'host.docker.internal'),
     TEST_ROOT_RUNTIME_VAR: 'staging-root',
     TEST_WEB_RUNTIME_VAR: 'staging-web',
   };
   assert.deepEqual(runtimeEnvironment(root, 'runtime-env/web.env.staging'), expected);
   assert.deepEqual(runtimeEnvironment(root, path), expected);
+  assert.ok(readFileSync(path, 'utf8').includes('DATABASE_URL=' + database + '\n'));
   assert.throws(() => runtimeEnvironment(root, 'runtime-env/arbitrary-name'));
   assert.deepEqual(runtimeEnvironment(root), {
     SMOKE_MODE: '1',
@@ -228,7 +237,7 @@ test('explicit env file forwards only approved keys to Docker without values in 
   const path = join(root, 'web.env.staging');
   writeFileSync(
     path,
-    'TEST_WEB_RUNTIME_VAR=staging-value\nDATABASE_URL=postgresql://stage:synthetic@host.docker.internal/pfc_staging\nTEST_DATABASE_URL=synthetic-secret\nNODE_ENV=development\nPORT=1234\n',
+    'TEST_WEB_RUNTIME_VAR=staging-value\nDATABASE_URL=postgresql://stage:synthetic@localhost/pfc_staging\nTEST_DATABASE_URL=synthetic-secret\nNODE_ENV=development\nPORT=1234\n',
   );
   let called = false;
   await startLinux(root, ['--port=9999', '--env=' + path], {
@@ -268,7 +277,7 @@ test('unsupported applications cannot start another application release or invok
 test('explicit staging runtime forwards only its own validated target and never production or working DB', async (t) => {
   const { root } = fixture(t);
   const file = join(root, 'web.env.staging');
-  const url = (name) => 'postgresql://stage:synthetic@host.docker.internal:5432/' + name;
+  const url = (name) => 'postgresql://stage:synthetic@127.0.0.1:5432/' + name;
   for (const name of ['pfc_staging', 'pfc_staging_test']) {
     writeFileSync(file, 'DATABASE_URL=' + url(name) + '\nTEST_DATABASE_URL=not-used\n');
     let calls = 0;
@@ -277,7 +286,10 @@ test('explicit staging runtime forwards only its own validated target and never 
       run: (args, options) => {
         calls++;
         assert.equal(options.env.SMOKE_MODE, undefined);
-        assert.equal(options.env.DATABASE_URL, url(name));
+        assert.equal(
+          options.env.DATABASE_URL,
+          url(name).replace('127.0.0.1', 'host.docker.internal'),
+        );
         assert.equal(options.env.TEST_DATABASE_URL, undefined);
         assert.ok(args.includes('DATABASE_URL'));
         assert.ok(args.includes('NODE_ENV=production'));

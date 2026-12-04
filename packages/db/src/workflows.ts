@@ -13,6 +13,7 @@ export async function runMigrationFlow(
   operations: {
     status: () => Promise<MigrationStatus>;
     verifyBackup: (status: MigrationStatus) => Promise<void>;
+    isPristineInitialDatabase?: () => Promise<boolean>;
     apply: () => Promise<number>;
   },
 ): Promise<number> {
@@ -23,9 +24,19 @@ export async function runMigrationFlow(
   if (!before.pending.length) return 0;
 
   if (requiresMigrationBackup(name)) {
-    await operations.verifyBackup(before);
+    const pristine =
+      before.executed.length === 0 && (await operations.isPristineInitialDatabase?.()) === true;
+    if (!pristine) await operations.verifyBackup(before);
     if (!isDeepStrictEqual(await operations.status(), before)) {
       throw new DatabaseOperationError('Migration plan changed after backup verification.');
+    }
+    if (pristine) {
+      if ((await operations.isPristineInitialDatabase?.()) !== true) {
+        throw new DatabaseOperationError(
+          'Initial database is no longer pristine; migration refused.',
+        );
+      }
+      console.log('Verified pristine initial database; migration backup not required.');
     }
   }
 
