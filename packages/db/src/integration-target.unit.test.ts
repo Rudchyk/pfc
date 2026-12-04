@@ -4,8 +4,7 @@ import { test } from 'node:test';
 import { assertIntegrationBaseline, resolveIntegrationTarget } from './integration-target.ts';
 
 const env = {
-  DATABASE_URL: 'postgres://working:synthetic@127.0.0.1:5432/pfc',
-  TEST_DATABASE_URL: 'postgres://tester:synthetic@localhost:5432/pfc_test',
+  DATABASE_URL: 'postgres://tester:synthetic@localhost:5432/pfc_test',
 };
 
 test('integration selects only an explicitly named local test database', () => {
@@ -40,18 +39,17 @@ test('integration refuses missing, protected, malformed or repeated targets', ()
 });
 
 test('integration never falls back to working credentials or accepts remote URLs', () => {
-  const { DATABASE_URL } = env;
-  assert.throws(() => resolveIntegrationTarget(['--db=pfc_test'], { DATABASE_URL }));
-  for (const TEST_DATABASE_URL of [
-    DATABASE_URL,
+  for (const DATABASE_URL of [
+    'postgres://working:synthetic@127.0.0.1:5432/pfc',
     'postgres://tester:synthetic@example.com/pfc_test',
     'postgres://tester:synthetic@localhost/pfc_test_13',
     'postgres://tester:synthetic@localhost/pfc_test?sslmode=require',
   ]) {
-    assert.throws(() =>
-      resolveIntegrationTarget(['--db=pfc_test'], { DATABASE_URL, TEST_DATABASE_URL }),
-    );
+    assert.throws(() => resolveIntegrationTarget(['--db=pfc_test'], { DATABASE_URL }));
   }
+  assert.throws(() =>
+    resolveIntegrationTarget(['--db=pfc_test'], { TEST_DATABASE_URL: env.DATABASE_URL }),
+  );
 });
 
 const migrated = { executed: ['0001-baseline'], pending: [], unknown: [] };
@@ -78,8 +76,7 @@ test('integration baseline requires current schema and no application data', () 
 
 test('staging integration requires an explicit isolated staging-test profile', () => {
   const target = resolveIntegrationTarget(['--db=pfc_staging_test'], {
-    ...env,
-    STAGING_TEST_DATABASE_URL: 'postgres://stagingqa:synthetic@localhost/pfc_staging_test',
+    DATABASE_URL: 'postgres://stagingqa:synthetic@localhost/pfc_staging_test',
   });
   assert.equal(target.user, 'stagingqa');
   assert.equal(target.name, 'pfc_staging_test');

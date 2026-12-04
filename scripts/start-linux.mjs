@@ -120,10 +120,8 @@ export function runtimeEnvironment(root, envPath, appName) {
   } catch {
     throw new Error('Cannot read selected runtime configuration.');
   }
-  runtime.APP_ENV ??= app.smokeEnv.APP_ENV;
-  // A file explicitly selects a runtime mode and an exact database; never inherit local credentials.
+  // An explicit file must have a valid database URL; it cannot opt into smoke.
   app.validateRuntime(runtime);
-  if (!runtime.DATABASE_URL?.trim()) delete runtime.DATABASE_URL;
   return runtime;
 }
 
@@ -144,6 +142,7 @@ export async function startLinux(
   const runtime = runtimeEnvironment(root, options.env, app.name);
   const env = { ...process.env };
   delete env.DATABASE_URL;
+  delete env.SMOKE_MODE;
   delete env.TEST_DATABASE_URL;
   for (const key of app.runtimeKeys) delete env[key];
   Object.assign(env, runtime);

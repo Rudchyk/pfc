@@ -1,7 +1,7 @@
 import 'server-only';
 
 import {
-  applicationEnvironment,
+  isSmokeMode,
   createVerifiedRuntimeDatabase,
   registerTodoCategoryModel,
   registerTodoModel,
@@ -23,7 +23,7 @@ const runtime = globalThis as typeof globalThis & {
 };
 
 export function todoEnabled(): boolean {
-  return applicationEnvironment(process.env) !== 'smoke';
+  return !isSmokeMode(process.env);
 }
 
 function getModels() {

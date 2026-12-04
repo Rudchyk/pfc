@@ -13,14 +13,13 @@ const applications = {
     defaultPort: 3017,
     validateRuntime: (env) => resolveRuntimeDatabase(env, true),
     runtimeKeys: [
-      'APP_ENV',
       'DATABASE_URL',
       'TEST_ROOT_RUNTIME_VAR',
       'TEST_WEB_RUNTIME_VAR',
       'NEXT_TEST_WEB_VAR',
     ],
     smokeEnv: {
-      APP_ENV: 'smoke',
+      SMOKE_MODE: '1',
       TEST_ROOT_RUNTIME_VAR: 'smoke-root',
       TEST_WEB_RUNTIME_VAR: 'smoke-web',
       NEXT_TEST_WEB_VAR: 'smoke-next',

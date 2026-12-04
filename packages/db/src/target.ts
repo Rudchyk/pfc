@@ -24,24 +24,21 @@ export function resolveLocalTarget(
     throw new DatabaseOperationError('Explicit allowed --db is required.');
   }
 
-  const test = isLocalTestDatabaseName(name);
-  const staging = name === 'pfc_staging' || name === 'pfc_staging_test';
-  const key = staging
-    ? test
-      ? 'STAGING_TEST_DATABASE_URL'
-      : 'STAGING_DATABASE_URL'
-    : test
-      ? 'TEST_DATABASE_URL'
-      : 'DATABASE_URL';
-  const base = staging ? name : test ? 'pfc_test' : 'pfc';
+  // Only the selected configuration is visible. Branch targets retain their
+  // approved base profile; persistent targets must match the URL exactly.
+  const base = name.startsWith('pfc_dev_')
+    ? 'pfc'
+    : name.startsWith('pfc_test_')
+      ? 'pfc_test'
+      : name;
 
   let url: URL;
   try {
-    url = new URL(env[key] ?? '');
+    url = new URL(env.DATABASE_URL ?? '');
     if (
       !['postgres:', 'postgresql:'].includes(url.protocol) ||
       !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-      url.pathname !== '/' + base ||
+      (url.pathname !== '/' + base && url.pathname !== '/' + name) ||
       url.search ||
       url.hash ||
       !url.username ||
@@ -70,10 +67,9 @@ export function resolveLocalTarget(
     return { name, host: '127.0.0.1', port, user, password, url: url.href };
   } catch {
     throw new DatabaseOperationError(
-      key +
-        ' must identify the local ' +
-        base +
-        ' database with explicit credentials and no URL options.',
+      'DATABASE_URL must identify the local ' +
+        name +
+        ' database or its approved branch base with explicit credentials and no URL options.',
     );
   }
 }

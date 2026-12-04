@@ -146,29 +146,29 @@ test('no published release must fail without creating or starting anything', asy
   );
 });
 
-test('explicit runtime env file supports relative and absolute paths, without inherited or unrelated keys', (t) => {
+test('explicit runtime env selects only its own keys and never turns into smoke', (t) => {
   const { root } = fixture(t);
   mkdirSync(join(root, 'runtime-env'));
   const path = join(root, 'runtime-env', 'web.env.staging');
+  const database = 'postgresql://stage:synthetic@host.docker.internal:5432/pfc_staging';
   writeFileSync(
     path,
-    'TEST_ROOT_RUNTIME_VAR=staging-root\nTEST_WEB_RUNTIME_VAR=staging-web\nDATABASE_URL=\nTEST_DATABASE_URL=synthetic-forbidden\nNODE_ENV=development\n',
+    'TEST_ROOT_RUNTIME_VAR=staging-root\nTEST_WEB_RUNTIME_VAR=staging-web\nDATABASE_URL=' +
+      database +
+      '\nSMOKE_MODE=1\nNODE_ENV=development\n',
   );
   writeFileSync(join(root, '.env.local'), 'NEXT_TEST_WEB_VAR=local-next\n');
   writeFileSync(join(root, 'runtime-env', 'arbitrary-name'), 'NEXT_TEST_WEB_VAR=custom-next\n');
   const expected = {
-    APP_ENV: 'smoke',
+    DATABASE_URL: database,
     TEST_ROOT_RUNTIME_VAR: 'staging-root',
     TEST_WEB_RUNTIME_VAR: 'staging-web',
   };
   assert.deepEqual(runtimeEnvironment(root, 'runtime-env/web.env.staging'), expected);
   assert.deepEqual(runtimeEnvironment(root, path), expected);
-  assert.deepEqual(runtimeEnvironment(root, 'runtime-env/arbitrary-name'), {
-    APP_ENV: 'smoke',
-    NEXT_TEST_WEB_VAR: 'custom-next',
-  });
+  assert.throws(() => runtimeEnvironment(root, 'runtime-env/arbitrary-name'));
   assert.deepEqual(runtimeEnvironment(root), {
-    APP_ENV: 'smoke',
+    SMOKE_MODE: '1',
     TEST_ROOT_RUNTIME_VAR: 'smoke-root',
     TEST_WEB_RUNTIME_VAR: 'smoke-web',
     NEXT_TEST_WEB_VAR: 'smoke-next',
@@ -214,6 +214,7 @@ test('Docker runs the verified artifact read-only, production mode and loopback 
       assert.ok(dockerArgs.at(-1).includes('sha256sum -c'));
       assert.ok(dockerArgs.at(-1).endsWith('exec node apps/web/server.js'));
       assert.equal(options.env.TEST_ROOT_RUNTIME_VAR, 'smoke-root');
+      assert.equal(options.env.SMOKE_MODE, '1');
       assert.equal(options.env.DATABASE_URL, undefined);
       assert.equal(options.env.TEST_DATABASE_URL, undefined);
       assert.ok(!dockerArgs.some((arg) => /DATABASE_URL|smoke-root/.test(arg)));
@@ -227,7 +228,7 @@ test('explicit env file forwards only approved keys to Docker without values in 
   const path = join(root, 'web.env.staging');
   writeFileSync(
     path,
-    'TEST_WEB_RUNTIME_VAR=staging-value\nTEST_DATABASE_URL=synthetic-secret\nNODE_ENV=development\nPORT=1234\n',
+    'TEST_WEB_RUNTIME_VAR=staging-value\nDATABASE_URL=postgresql://stage:synthetic@host.docker.internal/pfc_staging\nTEST_DATABASE_URL=synthetic-secret\nNODE_ENV=development\nPORT=1234\n',
   );
   let called = false;
   await startLinux(root, ['--port=9999', '--env=' + path], {
@@ -240,8 +241,12 @@ test('explicit env file forwards only approved keys to Docker without values in 
       assert.ok(dockerArgs.includes('NODE_ENV=production'));
       assert.ok(dockerArgs.includes('PORT=3000'));
       assert.equal(options.env.TEST_WEB_RUNTIME_VAR, 'staging-value');
-      assert.equal(options.env.DATABASE_URL, undefined);
-      assert.ok(!dockerArgs.some((arg) => /synthetic-secret|staging-value|DATABASE_URL/.test(arg)));
+      assert.equal(
+        options.env.DATABASE_URL,
+        'postgresql://stage:synthetic@host.docker.internal/pfc_staging',
+      );
+      assert.equal(options.env.SMOKE_MODE, undefined);
+      assert.ok(!dockerArgs.some((arg) => /synthetic-secret|staging-value|postgresql:/.test(arg)));
     },
   });
   assert.equal(called, true);
@@ -264,20 +269,14 @@ test('explicit staging runtime forwards only its own validated target and never 
   const { root } = fixture(t);
   const file = join(root, 'web.env.staging');
   const url = (name) => 'postgresql://stage:synthetic@host.docker.internal:5432/' + name;
-  for (const [mode, name] of [
-    ['staging', 'pfc_staging'],
-    ['staging-test', 'pfc_staging_test'],
-  ]) {
-    writeFileSync(
-      file,
-      'APP_ENV=' + mode + '\nDATABASE_URL=' + url(name) + '\nTEST_DATABASE_URL=not-used\n',
-    );
+  for (const name of ['pfc_staging', 'pfc_staging_test']) {
+    writeFileSync(file, 'DATABASE_URL=' + url(name) + '\nTEST_DATABASE_URL=not-used\n');
     let calls = 0;
     await startLinux(root, ['--env=' + file], {
       releasesDir: '',
       run: (args, options) => {
         calls++;
-        assert.equal(options.env.APP_ENV, mode);
+        assert.equal(options.env.SMOKE_MODE, undefined);
         assert.equal(options.env.DATABASE_URL, url(name));
         assert.equal(options.env.TEST_DATABASE_URL, undefined);
         assert.ok(args.includes('DATABASE_URL'));
@@ -287,16 +286,8 @@ test('explicit staging runtime forwards only its own validated target and never 
     });
     assert.equal(calls, 1);
   }
-  for (const [mode, name] of [
-    ['staging', 'pfc'],
-    ['staging', 'pfc_staging_test'],
-    ['staging-test', 'pfc_staging'],
-    ['production', 'pfc_prod'],
-    ['development', 'pfc'],
-    ['smoke', 'pfc_staging'],
-    ['staging', 'pfc_prod'],
-  ]) {
-    writeFileSync(file, 'APP_ENV=' + mode + '\nDATABASE_URL=' + url(name) + '\n');
+  for (const name of ['pfc', 'pfc_prod', 'pfc_test', 'pfc_dev_17', 'other']) {
+    writeFileSync(file, 'DATABASE_URL=' + url(name) + '\n');
     await assert.rejects(
       startLinux(root, ['--env=' + file], {
         releasesDir: '',
