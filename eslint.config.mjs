@@ -11,6 +11,7 @@ export default defineConfig([
     '**/node_modules/**',
     '**/dist/**',
     'releases/**',
+    'runtime-env/**',
     '**/build/**',
     '**/coverage/**',
     '**/vendor/**',

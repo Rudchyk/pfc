@@ -30,3 +30,6 @@ next-env.d.ts
 
 # Generated release artifacts
 /releases/
+
+# Private release runtime configuration
+/runtime-env/

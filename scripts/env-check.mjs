@@ -51,7 +51,12 @@ function scan(directory) {
       }
     }
 
-    if (entry.isDirectory() && path !== './releases' && !ignoredDirectories.has(entry.name)) {
+    if (
+      entry.isDirectory() &&
+      path !== './releases' &&
+      path !== './runtime-env' &&
+      !ignoredDirectories.has(entry.name)
+    ) {
       scan(path);
     }
   }

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { artifactName } from './release-storage.mjs';
 import {
+  latestRelease,
   parseStartOptions,
   runtimeEnvironment,
   startLinux,
@@ -29,21 +30,25 @@ function fixture(t, storage = 'releases') {
   return { root, directory };
 }
 
-test('requires exact release selection and validates optional port and profile', () => {
-  assert.deepEqual(parseStartOptions(args), { release: name, port: 3017, env: 'smoke' });
-  assert.deepEqual(parseStartOptions([...args, '--port=9000', '--env=qa']), {
-    release: name,
-    port: 9000,
-    env: 'qa',
-  });
+test('defaults to latest and validates optional explicit release, port and env path', () => {
+  assert.deepEqual(parseStartOptions([]), { port: 3017 });
+  assert.deepEqual(parseStartOptions(args), { release: name, port: 3017 });
+  assert.deepEqual(
+    parseStartOptions([...args, '--port=9999', '--env=runtime-env/web.env.staging']),
+    {
+      release: name,
+      port: 9999,
+      env: 'runtime-env/web.env.staging',
+    },
+  );
   for (const invalid of [
-    [],
     ['--release=../escape'],
     [...args, '--release=' + name],
     [...args, '--port=80'],
     [...args, '--port=65536'],
     [...args, '--port=1e4'],
-    [...args, '--env=production'],
+    [...args, '--env='],
+    [...args, '--env=first', '--env=second'],
     [...args, '--unknown=yes'],
   ]) {
     assert.throws(() => parseStartOptions(invalid));
@@ -96,36 +101,76 @@ test('a redirected release directory is refused', async (t) => {
   await assert.rejects(verifyRelease(root, name, ''), /regular directory/);
 });
 
-test('explicit runtime profiles use only their own files and allowed keys', (t) => {
+test('latest selection uses canonical UTC names and ignores unpublished or unrelated entries', async (t) => {
+  const { root, directory } = fixture(t);
+  const web = join(root, 'releases/web');
+  const older = '2026-12-03T12-34-56-789Z_aaaaaaaaaaaa';
+  mkdirSync(join(web, older));
+  mkdirSync(join(web, '.pending-z'));
+  mkdirSync(join(web, 'unrelated'));
+  assert.equal(latestRelease(root, ''), name);
+  let mounted;
+  await startLinux(root, [], {
+    releasesDir: '',
+    run: (dockerArgs) => {
+      mounted = dockerArgs[dockerArgs.indexOf('--mount') + 1];
+    },
+  });
+  assert.ok(mounted.includes(directory));
+  const newer = '2026-12-05T12-34-56-789Z_aaaaaaaaaaaa';
+  mkdirSync(join(web, newer));
+  assert.equal(latestRelease(root, ''), newer);
+  await assert.rejects(
+    startLinux(root, [], { releasesDir: '', run: () => assert.fail('must not start Docker') }),
+  );
+  assert.equal((await verifyRelease(root, name, '')).directory, directory);
+  mkdirSync(join(web, '2026-12-05T12-34-56-789Z_bbbbbbbbbbbb'));
+  assert.throws(() => latestRelease(root, ''), /ambiguous/);
+});
+
+test('no published release must fail without creating or starting anything', async (t) => {
+  const { root, directory } = fixture(t);
+  rmSync(directory, { recursive: true });
+  await assert.rejects(
+    startLinux(root, [], { releasesDir: '', run: () => assert.fail('must not start Docker') }),
+    /No published/,
+  );
+});
+
+test('explicit runtime env file supports relative and absolute paths, without inherited or unrelated keys', (t) => {
   const { root } = fixture(t);
-  mkdirSync(join(root, 'apps/web'), { recursive: true });
+  mkdirSync(join(root, 'runtime-env'));
+  const path = join(root, 'runtime-env', 'web.env.staging');
   writeFileSync(
-    join(root, '.env.local'),
-    'TEST_ROOT_RUNTIME_VAR=local-root\nDATABASE_URL=synthetic-local\n',
+    path,
+    'TEST_ROOT_RUNTIME_VAR=staging-root\nTEST_WEB_RUNTIME_VAR=staging-web\nDATABASE_URL=synthetic-forbidden\nTEST_DATABASE_URL=synthetic-forbidden\nNODE_ENV=development\n',
   );
-  writeFileSync(
-    join(root, 'apps/web/.env.local'),
-    'TEST_WEB_RUNTIME_VAR=local-web\nNEXT_TEST_WEB_VAR=local-next\n',
-  );
-  writeFileSync(
-    join(root, '.env.qa.local'),
-    'TEST_ROOT_RUNTIME_VAR=qa-root\nTEST_DATABASE_URL=synthetic-qa\n',
-  );
-  writeFileSync(join(root, 'apps/web/.env.qa.local'), 'TEST_WEB_RUNTIME_VAR=qa-web\n');
-  assert.deepEqual(runtimeEnvironment(root, 'local'), {
-    TEST_ROOT_RUNTIME_VAR: 'local-root',
-    TEST_WEB_RUNTIME_VAR: 'local-web',
-    NEXT_TEST_WEB_VAR: 'local-next',
+  writeFileSync(join(root, '.env.local'), 'NEXT_TEST_WEB_VAR=local-next\n');
+  writeFileSync(join(root, 'runtime-env', 'arbitrary-name'), 'NEXT_TEST_WEB_VAR=custom-next\n');
+  const expected = { TEST_ROOT_RUNTIME_VAR: 'staging-root', TEST_WEB_RUNTIME_VAR: 'staging-web' };
+  assert.deepEqual(runtimeEnvironment(root, 'runtime-env/web.env.staging'), expected);
+  assert.deepEqual(runtimeEnvironment(root, path), expected);
+  assert.deepEqual(runtimeEnvironment(root, 'runtime-env/arbitrary-name'), {
+    NEXT_TEST_WEB_VAR: 'custom-next',
   });
-  assert.deepEqual(runtimeEnvironment(root, 'qa'), {
-    TEST_ROOT_RUNTIME_VAR: 'qa-root',
-    TEST_WEB_RUNTIME_VAR: 'qa-web',
-  });
-  assert.deepEqual(runtimeEnvironment(root, 'smoke'), {
+  assert.deepEqual(runtimeEnvironment(root), {
     TEST_ROOT_RUNTIME_VAR: 'smoke-root',
     TEST_WEB_RUNTIME_VAR: 'smoke-web',
     NEXT_TEST_WEB_VAR: 'smoke-next',
   });
+});
+
+test('missing or nonregular explicit env files prevent Docker invocation without fallback', async (t) => {
+  const { root } = fixture(t);
+  for (const path of ['missing.env', 'releases', 'smoke']) {
+    await assert.rejects(
+      startLinux(root, ['--env=' + path], {
+        releasesDir: '',
+        run: () => assert.fail('must not start Docker'),
+      }),
+      /existing readable regular file/,
+    );
+  }
 });
 
 test('Docker runs the verified artifact read-only, production mode and loopback only', async (t) => {
@@ -160,4 +205,29 @@ test('Docker runs the verified artifact read-only, production mode and loopback 
     },
   });
   assert.equal(calls, 1);
+});
+
+test('explicit env file forwards only approved keys to Docker without values in arguments', async (t) => {
+  const { root } = fixture(t);
+  const path = join(root, 'web.env.staging');
+  writeFileSync(
+    path,
+    'TEST_WEB_RUNTIME_VAR=staging-value\nDATABASE_URL=synthetic-secret\nNODE_ENV=development\nPORT=1234\n',
+  );
+  let called = false;
+  await startLinux(root, ['--port=9999', '--env=' + path], {
+    releasesDir: '',
+    run: (dockerArgs, options) => {
+      called = true;
+      assert.equal(dockerArgs[dockerArgs.indexOf('--publish') + 1], '127.0.0.1:9999:3000');
+      assert.ok(dockerArgs.includes('TEST_WEB_RUNTIME_VAR'));
+      assert.ok(!dockerArgs.includes('TEST_ROOT_RUNTIME_VAR'));
+      assert.ok(dockerArgs.includes('NODE_ENV=production'));
+      assert.ok(dockerArgs.includes('PORT=3000'));
+      assert.equal(options.env.TEST_WEB_RUNTIME_VAR, 'staging-value');
+      assert.equal(options.env.DATABASE_URL, undefined);
+      assert.ok(!dockerArgs.some((arg) => /synthetic-secret|staging-value|DATABASE_URL/.test(arg)));
+    },
+  });
+  assert.equal(called, true);
 });

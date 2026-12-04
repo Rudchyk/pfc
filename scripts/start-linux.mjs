@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import { accessSync, constants, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   artifactName,
@@ -16,7 +16,7 @@ const runtimeKeys = ['TEST_ROOT_RUNTIME_VAR', 'TEST_WEB_RUNTIME_VAR', 'NEXT_TEST
 const runtimeImage = 'node:24.20.0-bookworm-slim';
 
 export function parseStartOptions(args) {
-  const options = { port: 3017, env: 'smoke' };
+  const options = { port: 3017 };
   const seen = new Set();
   for (const argument of args) {
     const match = /^--(release|port|env)=(.+)$/.exec(argument);
@@ -25,7 +25,7 @@ export function parseStartOptions(args) {
     seen.add(key);
     options[key] = value;
   }
-  if (!releasePattern.test(options.release ?? '')) {
+  if (options.release !== undefined && !releasePattern.test(options.release)) {
     throw new Error(
       'Specify --release=<timestamp>_<commit> using the exact release directory name.',
     );
@@ -38,9 +38,22 @@ export function parseStartOptions(args) {
     throw new Error('Port must be between 1024 and 65535.');
   }
   options.port = Number(options.port);
-  if (!['smoke', 'local', 'qa'].includes(options.env))
-    throw new Error('Use --env=smoke, local or qa.');
   return options;
+}
+
+export function latestRelease(root, releasesDir) {
+  const web = resolveWebReleaseStorage(root, releasesDir);
+  // The builder publishes canonical UTC names atomically; staging and unrelated names are ignored.
+  const names = readdirSync(web)
+    .filter((name) => releasePattern.test(name))
+    .sort()
+    .reverse();
+  if (!names.length) throw new Error('No published Linux release found.');
+  if (names.length > 1 && releasePattern.exec(names[0])[1] === releasePattern.exec(names[1])[1]) {
+    throw new Error('Newest release timestamp is ambiguous; specify --release.');
+  }
+  // Never skip an invalid newest canonical entry or silently fall back to an older release.
+  return names[0];
 }
 
 export async function verifyRelease(root, name, releasesDir) {
@@ -67,17 +80,22 @@ export async function verifyRelease(root, name, releasesDir) {
   return { directory, revision };
 }
 
-export function runtimeEnvironment(root, profile) {
-  if (profile === 'smoke')
+export function runtimeEnvironment(root, envPath) {
+  if (envPath === undefined)
     return {
       TEST_ROOT_RUNTIME_VAR: 'smoke-root',
       TEST_WEB_RUNTIME_VAR: 'smoke-web',
       NEXT_TEST_WEB_VAR: 'smoke-next',
     };
-  if (!['local', 'qa'].includes(profile)) throw new Error('Invalid runtime profile.');
-  const file = profile === 'qa' ? '.env.qa.local' : '.env.local';
+  const file = resolve(root, envPath);
+  try {
+    if (!lstatSync(file).isFile()) throw new Error();
+    accessSync(file, constants.R_OK);
+  } catch {
+    throw new Error('Runtime env file must be an existing readable regular file.');
+  }
   const env = { ...process.env };
-  // Never let the storage lookup's local environment leak into the selected runtime profile.
+  // Never let the storage lookup's local environment leak into the selected runtime file.
   for (const key of runtimeKeys) delete env[key];
   const dotenv = createRequire(import.meta.url).resolve('dotenv-cli/cli.js');
   const code =
@@ -86,18 +104,7 @@ export function runtimeEnvironment(root, profile) {
     '.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]))))';
   const result = spawnSync(
     process.execPath,
-    [
-      dotenv,
-      '--no-expand',
-      '-e',
-      file,
-      '-e',
-      'apps/web/' + file,
-      '--',
-      process.execPath,
-      '-e',
-      code,
-    ],
+    [dotenv, '--no-expand', '-e', file, '--', process.execPath, '-e', code],
     {
       cwd: root,
       env,
@@ -125,7 +132,8 @@ export async function startLinux(
   { releasesDir = process.env.RELEASES_DIR, run = runDocker } = {},
 ) {
   const options = parseStartOptions(args);
-  const release = await verifyRelease(root, options.release, releasesDir);
+  const name = options.release ?? latestRelease(root, releasesDir);
+  const release = await verifyRelease(root, name, releasesDir);
   const runtime = runtimeEnvironment(root, options.env);
   const env = { ...process.env, ...runtime };
   delete env.DATABASE_URL;
@@ -156,12 +164,12 @@ export async function startLinux(
     '-ec',
     'cd /release; sha256sum -c web-standalone.tar.gz.sha256; mkdir /tmp/release; tar -xzf web-standalone.tar.gz -C /tmp/release; cd /tmp/release; test -f apps/web/server.js; test -d apps/web/public; test -d apps/web/.next/static; exec node apps/web/server.js',
   ];
-  console.log('[PASS] Release verified: ' + release.revision);
+  console.log('[PASS] Release verified: ' + release.revision + ' (' + name + ')');
   console.log(
     'Starting http://127.0.0.1:' +
       options.port +
       ' (runtime: ' +
-      options.env +
+      (options.env === undefined ? 'smoke' : 'explicit env file') +
       '). Ctrl+C to stop.',
   );
   run(dockerArgs, { cwd: root, env });
