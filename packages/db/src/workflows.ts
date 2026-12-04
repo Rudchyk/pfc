@@ -12,7 +12,7 @@ export async function runMigrationFlow(
   name: string,
   operations: {
     status: () => Promise<MigrationStatus>;
-    verifyNamedBackup: (status: MigrationStatus) => Promise<void>;
+    verifyBackup: (status: MigrationStatus) => Promise<void>;
     apply: () => Promise<number>;
   },
 ): Promise<number> {
@@ -23,7 +23,7 @@ export async function runMigrationFlow(
   if (!before.pending.length) return 0;
 
   if (requiresMigrationBackup(name)) {
-    await operations.verifyNamedBackup(before);
+    await operations.verifyBackup(before);
     if (!isDeepStrictEqual(await operations.status(), before)) {
       throw new DatabaseOperationError('Migration plan changed after backup verification.');
     }

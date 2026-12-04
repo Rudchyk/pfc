@@ -14,7 +14,7 @@ function migrationOperations(events: string[], failBackup = false) {
       events.push('status');
       return completed ? applied : pending;
     },
-    verifyNamedBackup: async (status: MigrationStatus) => {
+    verifyBackup: async (status: MigrationStatus) => {
       assert.deepEqual(status, pending);
       events.push('verify');
       if (failBackup) throw new Error('backup failed');
@@ -27,7 +27,7 @@ function migrationOperations(events: string[], failBackup = false) {
   };
 }
 
-test('working database migration verifies named backup and rechecks plan before apply', async () => {
+test('working database migration verifies selected backup and rechecks plan before apply', async () => {
   const events: string[] = [];
   const operations = migrationOperations(events);
   assert.equal(await runMigrationFlow('pfc', operations), 1);
@@ -37,7 +37,7 @@ test('working database migration verifies named backup and rechecks plan before 
   assert.deepEqual(events, ['status']);
 });
 
-test('named backup verification failure blocks every migration write', async () => {
+test('selected backup verification failure blocks every migration write', async () => {
   const events: string[] = [];
   await assert.rejects(runMigrationFlow('pfc', migrationOperations(events, true)), /backup failed/);
   assert.deepEqual(events, ['status', 'verify']);

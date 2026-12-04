@@ -9,11 +9,16 @@ export type DatabaseTarget = {
   url: string;
 };
 
+export function isAllowedLocalDatabaseName(name: string): boolean {
+  const match = /^(pfc|pfc_test|pfc_(dev|test)_[a-z0-9_]+)$/.exec(name);
+  return name.length <= 63 && match?.[0] === name;
+}
+
 export function resolveLocalTarget(
   name: string | undefined,
   env: NodeJS.ProcessEnv,
 ): DatabaseTarget {
-  if (!name || !/^(pfc|pfc_test|pfc_(dev|test)_[a-z0-9_]+)$/.test(name) || name.length > 63) {
+  if (!name || !isAllowedLocalDatabaseName(name)) {
     throw new DatabaseOperationError('Explicit allowed --db is required.');
   }
 

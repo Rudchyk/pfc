@@ -1,10 +1,10 @@
-import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { QueryTypes, type Sequelize } from 'sequelize';
 
-import { repositoryRoot, resolveTargetBackupDirectory } from './backup-directory.ts';
+import { assertRegularBackupFile, selectLatestMigrationArchive } from './backup-archive.ts';
 import { backup, verifyBackup } from './backup.ts';
 import { withDatabaseOperationLock } from './database-operation-lock.ts';
 import type { MigrationStatus } from './migration-ledger.ts';
@@ -137,35 +137,12 @@ export async function verifyMigrationBackup(
   database: Sequelize,
   target: DatabaseTarget,
   status: MigrationStatus,
-  file: string | undefined,
   directory?: string,
 ): Promise<void> {
-  if (!file?.trim()) {
-    throw new DatabaseOperationError(
-      'Explicit --file naming a verified migration backup is required.',
-    );
-  }
   try {
-    const archive = resolve(repositoryRoot, file);
-    const expectedDirectory = await resolveTargetBackupDirectory(target.name, directory);
-    if (
-      (await realpath(archive)) !== archive ||
-      (await realpath(archive + '.sha256')) !== archive + '.sha256' ||
-      (await realpath(archive + '.migration.json')) !== archive + '.migration.json' ||
-      dirname(archive) !== expectedDirectory ||
-      !basename(archive).startsWith(target.name + '_') ||
-      !archive.endsWith('.dump')
-    ) {
-      throw new DatabaseOperationError(
-        'Migration backup must be in the exact target backup directory.',
-      );
-    }
-    for (const path of [archive, archive + '.sha256', archive + '.migration.json']) {
-      if (!(await lstat(path)).isFile()) {
-        throw new DatabaseOperationError(
-          'Migration backup requires regular archive and evidence files.',
-        );
-      }
+    const archive = await selectLatestMigrationArchive(target.name, directory);
+    for (const file of [archive, archive + '.sha256', archive + '.migration.json']) {
+      await assertRegularBackupFile(file);
     }
     const checksum = await archiveChecksum(archive);
     const evidence: unknown = JSON.parse(await readFile(archive + '.migration.json', 'utf8'));
@@ -174,8 +151,11 @@ export async function verifyMigrationBackup(
       { archive: basename(archive), checksum, snapshot: await snapshot(database, target, status) },
       Date.now(),
     );
+    console.log('Verified migration backup: ' + basename(archive));
   } catch (error) {
     if (error instanceof DatabaseOperationError) throw error;
-    throw new DatabaseOperationError('Could not verify named migration backup; migration refused.');
+    throw new DatabaseOperationError(
+      'Could not verify latest migration backup; migration refused.',
+    );
   }
 }

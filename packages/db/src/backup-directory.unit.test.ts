@@ -89,3 +89,16 @@ test('verification refuses a regular file as a target directory', async (t) => {
     /Backup target must be a directory/,
   );
 });
+
+test('target directories cannot alias another target inside storage', async (t) => {
+  const { root, external } = await fixture(t);
+  const other = join(external, 'other');
+  await mkdir(other);
+  await symlink(other, join(external, target), 'junction');
+  for (const create of [false, true]) {
+    await assert.rejects(
+      resolveTargetBackupDirectory(target, external, { root, create }),
+      /must not redirect to another directory/,
+    );
+  }
+});

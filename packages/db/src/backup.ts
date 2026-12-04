@@ -6,6 +6,7 @@ import { basename, join, resolve } from 'node:path';
 
 import { QueryTypes, type Sequelize } from 'sequelize';
 
+import { assertRegularBackupFile } from './backup-archive.ts';
 import { repositoryRoot, resolveTargetBackupDirectory } from './backup-directory.ts';
 import { DatabaseOperationError, type DatabaseTarget } from './target.ts';
 
@@ -73,11 +74,10 @@ export async function backup(target: DatabaseTarget, override?: string): Promise
 
 export async function verifyBackup(file: string): Promise<string> {
   const archive = resolve(repositoryRoot, file);
+  await assertRegularBackupFile(archive);
+  await assertRegularBackupFile(archive + '.sha256');
   const expected = (await readFile(archive + '.sha256', 'utf8')).trim();
-  if (
-    !(await stat(archive)).isFile() ||
-    expected !== (await sha256(archive)) + '  ' + basename(archive)
-  ) {
+  if (expected !== (await sha256(archive)) + '  ' + basename(archive)) {
     throw new DatabaseOperationError('Backup checksum mismatch.');
   }
   return archive;

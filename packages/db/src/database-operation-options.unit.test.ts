@@ -35,23 +35,34 @@ test('migration backup mode requires working target and separate confirmation', 
   );
 });
 
-test('named archive is allowed only for restore and working migrations', () => {
+test('only restore accepts a canonical archive basename', () => {
+  const file = 'pfc_2026-12-04T08-28-04-981Z_c4d2a520-0b7f-4ea8-8209-123207b52599.dump';
   assert.doesNotThrow(() =>
-    validateDatabaseOperationOptions('migrate', 'pfc', { confirm: 'pfc', file: 'archive.dump' }),
+    validateDatabaseOperationOptions('restore', 'pfc_dev_14', {
+      confirm: 'pfc_dev_14',
+      file,
+    }),
   );
-  assert.throws(
-    () =>
-      validateDatabaseOperationOptions('migrate', 'pfc_test', { confirm: 'pfc_test', file: 'x' }),
-    /Unexpected --file/,
-  );
-  assert.throws(
-    () => validateDatabaseOperationOptions('migrate', 'pfc', { confirm: 'pfc', file: ' ' }),
-    /must not be empty/,
-  );
+  for (const target of ['pfc', 'pfc_test', 'pfc_dev_14', 'pfc_test_14']) {
+    assert.throws(
+      () => validateDatabaseOperationOptions('migrate', target, { confirm: target, file }),
+      /Unexpected --file/,
+    );
+  }
   assert.throws(
     () => validateDatabaseOperationOptions('restore', 'pfc_dev_14', { confirm: 'pfc_dev_14' }),
     /Explicit --file/,
   );
+  for (const invalid of [' ', '../' + file, '/tmp/' + file, 'C:/' + file]) {
+    assert.throws(
+      () =>
+        validateDatabaseOperationOptions('restore', 'pfc_dev_14', {
+          confirm: 'pfc_dev_14',
+          file: invalid,
+        }),
+      /canonical backup filename/,
+    );
+  }
 });
 
 test('ordinary backup and status retain existing options and reject unrelated flags', () => {
