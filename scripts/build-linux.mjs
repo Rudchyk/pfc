@@ -9,11 +9,12 @@ import {
   mkdtempSync,
   openSync,
   renameSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const artifactName = 'web-standalone.tar.gz';
@@ -33,13 +34,52 @@ function ensureDirectory(path) {
   }
 }
 
+function inside(parent, child) {
+  const path = relative(parent, child);
+  return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep));
+}
+
+function assertReleaseLocation(root, path) {
+  if (inside(root, path) && !inside(join(root, 'releases'), path)) {
+    throw new Error('Release storage inside the repository must be under releases/.');
+  }
+}
+
+function projectedRealPath(path) {
+  // Resolve existing ancestors before creating anything, including symlinked parents.
+  if (existsSync(path)) return realpathSync(path);
+  const parent = dirname(path);
+  return resolve(projectedRealPath(parent), relative(parent, path));
+}
+
+function resolveStorage(root, override) {
+  const directory = resolve(root, override?.trim() || 'releases');
+  assertReleaseLocation(root, directory);
+  const canonicalRoot = realpathSync(root);
+  assertReleaseLocation(canonicalRoot, projectedRealPath(directory));
+  if (!existsSync(directory)) mkdirSync(directory, { recursive: true });
+  ensureDirectory(directory);
+  const resolved = realpathSync(directory);
+  assertReleaseLocation(canonicalRoot, resolved);
+  return resolved;
+}
+
+function dockerOutput(path) {
+  // Buildx --output is a comma-separated list; quote its destination field when needed.
+  const field = 'dest=' + path;
+  return 'type=local,' + (/[,"]/.test(field) ? '"' + field.replaceAll('"', '""') + '"' : field);
+}
+
 async function checksum(path) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
 }
 
-export async function buildLinux(root, { run = execute, now = () => new Date() } = {}) {
+export async function buildLinux(
+  root,
+  { run = execute, now = () => new Date(), releasesDir = process.env.RELEASES_DIR } = {},
+) {
   const capture = { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] };
   if (run('git', ['status', '--porcelain', '--untracked-files=all'], capture).trim()) {
     throw new Error('Commit or otherwise resolve checkout changes before building a release.');
@@ -50,9 +90,9 @@ export async function buildLinux(root, { run = execute, now = () => new Date() }
     throw new Error('Release storage must not contain tracked files.');
   }
 
-  const releases = join(root, 'releases');
-  ensureDirectory(releases);
+  const releases = resolveStorage(root, releasesDir);
   const web = join(releases, 'web');
+  assertReleaseLocation(realpathSync(root), projectedRealPath(web));
   ensureDirectory(web);
   const name = `${now().toISOString().replaceAll(':', '-').replace('.', '-')}_${revision.slice(0, 12)}`;
   const destination = join(web, name);
@@ -71,15 +111,7 @@ export async function buildLinux(root, { run = execute, now = () => new Date() }
     try {
       run(
         'docker',
-        [
-          'buildx',
-          'build',
-          '--platform',
-          'linux/amd64',
-          '--output',
-          `type=local,dest=releases/web/${basename(staging)}`,
-          '-',
-        ],
+        ['buildx', 'build', '--platform', 'linux/amd64', '--output', dockerOutput(staging), '-'],
         { cwd: root, stdio: [input, 'inherit', 'inherit'] },
       );
     } finally {
