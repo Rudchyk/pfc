@@ -34,7 +34,7 @@ Use the mixed-language format for new issues and for approved revisions of open 
 | Критерії приймання      | Ukrainian | Markdown checklist of verifiable outcomes                                      |
 | Technical Specification | English   | Relevant scope, constraints, dependencies, testing and out-of-scope boundaries |
 
-Use the separate Title field; do not repeat it in the Body. Keep technical names, code, API identifiers and library names unchanged. Link relevant issues, PRs, ADRs, documentation, evidence and decisions in the appropriate section. Do not duplicate mutable metadata (Type, Labels, Status, Priority, Start date, Due date, Project or roadmap order) in the body.
+Use the separate Title field; do not repeat it in the Body. Keep technical names, code, API identifiers and library names unchanged. Link relevant issues, PRs, ADRs, documentation, evidence and decisions in the appropriate section. Do not duplicate mutable metadata (Type, Labels, Status, Priority, Start date, Project or roadmap order) in the body.
 
 Canonical body template:
 
@@ -102,9 +102,8 @@ Define reusable issue metadata once at the owning account or organization level.
 | ---------- | ------------- | --------------------------------------------- |
 | Priority   | Single-select | Owner-approved importance and urgency (P0–P3) |
 | Start date | Date          | Planned start of work; optional               |
-| Due date   | Date          | Owner-approved deadline; optional             |
 
-Do not invent or automatically populate dates. A planned start date is not proof that work has begun; use actual Project Status for progress. Leave dates unset when no date is agreed. System Created and Closed dates remain separate.
+Do not invent or automatically populate Start date. A planned start date is not proof that work has begun; use actual Project Status for progress. Leave Start date unset when no date is agreed. System Created and Closed dates remain separate.
 
 Use native system fields and relationships for Type, Status, Created, Closed, Parent issue, Sub-issues progress, Linked pull requests and issue dependencies; do not create custom duplicates. Roadmap order remains manual.
 
@@ -137,7 +136,7 @@ Issue state and Project status MUST reflect actual progress. A commit, open PR o
 
 - Use one GitHub Project per product, with a Table view by default. Do not use a single global roadmap across products as the primary work queue.
 - Add only Issues as work items. Show PRs through Linked pull requests, not as separate rows.
-- Recommended visible columns: Title, Status, Type, Priority, Labels, Parent issue, Sub-issues progress and Linked pull requests. Start date, Due date, Created, Closed and Assignees are optional. Hide Milestone by default; use it only for approved release/control gates, never to duplicate Epic.
+- Recommended visible columns: Title, Status, Type, Priority, Labels, Parent issue, Sub-issues progress and Linked pull requests. Start date, Created, Closed and Assignees are optional. Hide Milestone by default; use it only for approved release/control gates, never to duplicate Epic.
 - Keep completed items in the same list with their Done/closed state; no automatic archiving or separate completed queue. Use the available GitHub presentation without duplicating items.
 - Set roadmap order manually by drag and drop. Do not use a numeric Order field, automatic Priority or other sorting, or grouping that interferes with the manual queue. Preserve the owner's manual order and consider dependencies.
 - Use system Created/Closed dates as facts. Do not invent milestones, deadlines or duplicate work items in other planning tools. Do not create new metadata definitions or change Project configuration without owner approval.
@@ -156,7 +155,7 @@ Issue state and Project status MUST reflect actual progress. A commit, open PR o
 ## Lifecycle and PR Traceability
 
 1. Identify the need, inspect existing work and dependencies, and prepare the issue using the canonical format. Obtain the necessary scope and acceptance approval.
-2. Set native Type, thematic labels, owner-approved global Priority and any approved dates and dependencies; add the issue to the product Project with Todo and the approved manual position, where authorized.
+2. Set native Type, thematic labels, owner-approved global Priority, any approved Start date and dependencies; add the issue to the product Project with Todo and the approved manual position, where authorized.
 3. Set In Progress when authorized work actually starts. Use the approved dedicated issue branch for code or documentation changes. Audit-only work does not authorize edits.
 4. Implement within scope, execute authorized checks, review the diff and follow the repository's independent review and PR workflow. Record actual evidence and any remaining manual verification.
 5. Reference the issue in the PR and record the PR link in the issue. Use the native Linked pull requests relationship when supported and authorized. A closing keyword or native relationship that would automatically close the issue on merge MUST be used only with explicit owner approval and only when the PR genuinely completes the issue. Otherwise use non-closing cross-references and report their nature accurately.
@@ -176,5 +175,5 @@ Record actual verification results using `PASS`, `FAIL`, `NOT RUN`, `N/A` or `BL
 - Before updating an issue, inspect its current body, metadata, related PRs, completed work and accessible Project fields. Preserve approved criteria, owner priorities and manual order.
 - Use the authorized GitHub connector or CLI. If native Types, Issue fields, Issue Dependencies, Sub-issues, Linked pull requests or Project fields cannot be read or changed, state exactly what is unavailable, preserve existing metadata and provide a precise remaining manual step. Never claim an unverified change.
 - Do not silently expand scope, fabricate evidence or implementation status, or close/delete issues without explicit approval, including through automatic PR closure.
-- The cross-project engineering canon defines the common practice; this versioned document provides the reusable agent rules. GitHub Issues own task requirements, Type, thematic labels, global Issue fields (including Priority and approved dates) and native relationships; GitHub Projects own Status and manual roadmap order and display global Issue fields without duplicating them; Git and repository instructions own implementation and technical rules.
+- The cross-project engineering canon defines the common practice; this versioned document provides the reusable agent rules. GitHub Issues own task requirements, Type, thematic labels, global Issue fields (including Priority and approved Start date) and native relationships; GitHub Projects own Status and manual roadmap order and display global Issue fields without duplicating them; Git and repository instructions own implementation and technical rules.
 - Apply the standard to new work and progressively to existing open issues during authorized reviews. Do not mass-rewrite completed issues, impose project-specific details on other products, or create duplicate planning records.
