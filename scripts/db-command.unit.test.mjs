@@ -25,12 +25,12 @@ function fixture(t) {
   return root;
 }
 
-test('one config file is selected for working, QA and explicit staging targets', (t) => {
+test('one config file is selected for working, QA and staging targets', (t) => {
   const root = fixture(t);
   for (const [args, name] of [
     [['db', 'status', '--db=pfc'], '.env.local'],
     [['db', 'create', '--db=pfc_staging'], '.env.local'],
-    [['db', 'create', '--db=pfc_staging_test'], '.env.local'],
+    [['db', 'create', '--db=pfc_staging_test'], '.env.qa.local'],
     [['db', 'create', '--db=pfc_staging', '--env=custom stage.env'], 'custom stage.env'],
     [['db', 'create', '--db=pfc_test'], '.env.qa.local'],
     [['db', 'status', '--db', 'pfc_test_17'], '.env.qa.local'],
@@ -42,6 +42,25 @@ test('one config file is selected for working, QA and explicit staging targets',
   ]) {
     assert.equal(databaseInvocation(root, args).path, join(root, name));
   }
+  for (const target of ['pfc_staging', 'pfc_staging_test']) {
+    const name = target === 'pfc_staging_test' ? '.env.qa.local' : '.env.local';
+    for (const command of ['create', 'status', 'migrate', 'drop', 'backup', 'restore']) {
+      assert.equal(
+        databaseInvocation(root, ['db', command, '--db=' + target]).path,
+        join(root, name),
+      );
+    }
+    for (const entry of ['seed', 'content']) {
+      assert.equal(
+        databaseInvocation(root, [entry, 'plan', '--db=' + target]).path,
+        join(root, name),
+      );
+    }
+  }
+  assert.equal(
+    databaseInvocation(root, ['integration', '--db=pfc_staging_test']).path,
+    join(root, '.env.qa.local'),
+  );
   assert.deepEqual(
     databaseInvocation(root, ['db', 'status', '--db=pfc_staging', '--env', 'custom stage.env'])
       .forwarded,
@@ -52,15 +71,7 @@ test('one config file is selected for working, QA and explicit staging targets',
 test('invalid, missing and repeated file selection fails before spawning', (t) => {
   const root = fixture(t);
   for (const args of [
-    ['db', 'status', '--db=pfc_staging'],
-    ['db', 'migrate', '--db=pfc_staging'],
-    ['db', 'drop', '--db=pfc_staging'],
-    ['db', 'backup', '--db=pfc_staging'],
-    ['db', 'restore', '--db=pfc_staging'],
-    ['seed', 'create', '--db=pfc_staging'],
-    ['db', 'status', '--db=pfc_staging_test'],
     ['db', 'create', '--db=pfc_staging', '--env=missing'],
-    ['integration', '--db=pfc_staging_test'],
     ['db', 'status', '--db=pfc', '--env=missing'],
     ['db', 'status', '--db=pfc', '--env=packages'],
     ['db', 'status', '--db=pfc', '--env='],
@@ -86,7 +97,7 @@ test('dotenv loads only the chosen file, without inherited URL or backup storage
     ],
     [
       ['db', 'create', '--db=pfc_staging_test'],
-      { url: 'synthetic-dev', backup: 'dev-storage', args: ['create', '--db=pfc_staging_test'] },
+      { url: 'synthetic-qa', args: ['create', '--db=pfc_staging_test'] },
     ],
     [
       ['db', 'create', '--db=pfc_staging', '--env=custom stage.env'],
@@ -97,6 +108,21 @@ test('dotenv loads only the chosen file, without inherited URL or backup storage
       { url: 'synthetic-dev', backup: 'dev-storage', args: ['status', '--db=pfc'] },
     ],
     [['db', 'status', '--db=pfc_test'], { url: 'synthetic-qa', args: ['status', '--db=pfc_test'] }],
+    [
+      ['db', 'migrate', '--db=pfc_staging', '--confirm=pfc_staging'],
+      {
+        url: 'synthetic-dev',
+        backup: 'dev-storage',
+        args: ['migrate', '--db=pfc_staging', '--confirm=pfc_staging'],
+      },
+    ],
+    [
+      ['db', 'migrate', '--db=pfc_staging_test', '--confirm=pfc_staging_test'],
+      {
+        url: 'synthetic-qa',
+        args: ['migrate', '--db=pfc_staging_test', '--confirm=pfc_staging_test'],
+      },
+    ],
     [
       ['db', 'status', '--db=pfc_staging', '--env=custom stage.env'],
       { url: 'synthetic-stage', args: ['status', '--db=pfc_staging'] },

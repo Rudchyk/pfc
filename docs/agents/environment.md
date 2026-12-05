@@ -48,7 +48,7 @@ environment files.
 
 ## QA and Testing
 
-- Load QA configuration explicitly, using the same keys as development. For an independent staging/test target, select a single private configuration file by path; do not store its credentials in the development or ordinary QA file.
+- Load QA configuration for explicitly named integration and staging-test database targets, using the same keys as development. DB CLI uses the development profile for local staging and the QA profile for local staging-test by default; an optional explicit file path may select independent credentials matching the target or its approved family base. Keep application runtime files separate and explicitly selected; never merge database profiles.
 - Never load QA configuration during ordinary development or builds.
 - Unit and component tests must not require real service credentials.
 - Integration and E2E tests must use explicitly selected test resources.

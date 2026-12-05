@@ -20,33 +20,16 @@ export function resolveLocalTarget(
   name: string | undefined,
   env: NodeJS.ProcessEnv,
 ): DatabaseTarget {
-  return resolveTarget(name, env, false);
-}
-
-export function resolveLocalCreationTarget(
-  name: string | undefined,
-  env: NodeJS.ProcessEnv,
-): DatabaseTarget {
-  return resolveTarget(name, env, true);
-}
-
-function resolveTarget(
-  name: string | undefined,
-  env: NodeJS.ProcessEnv,
-  creation: boolean,
-): DatabaseTarget {
   if (!name || !isAllowedLocalDatabaseName(name)) {
     throw new DatabaseOperationError('Explicit allowed --db is required.');
   }
 
-  // Only the selected configuration is visible. Branch targets retain their
-  // approved base profile. Only CREATE may use the working profile for staging;
-  // it connects to the maintenance database, never to the working database.
-  const stagingCreation = creation && (name === 'pfc_staging' || name === 'pfc_staging_test');
+  // The selected file may identify the exact target or its approved local
+  // family base. The explicit target always determines the connection database.
   const base =
-    stagingCreation || name.startsWith('pfc_dev_')
+    name === 'pfc_staging' || name.startsWith('pfc_dev_')
       ? 'pfc'
-      : name.startsWith('pfc_test_')
+      : isLocalTestDatabaseName(name)
         ? 'pfc_test'
         : name;
 

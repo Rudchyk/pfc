@@ -207,7 +207,14 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 | Staging E2E | `runtime-env/web.env.e2e`        | `pfc_staging_test` |
 | Production  | Приватний файл служби на сервері | `pfc_prod`         |
 
-DB CLI за замовчуванням обирає лише `.env.local` для development або лише `.env.qa.local` для явно названої integration БД. Для створення порожніх staging та staging-test БД за замовчуванням достатньо локальної конфігурації `.env.local`: команда підключається до службової БД `postgres`, створює тільки явно названу БД і перевіряє її ідентичність. За потреби можна вказати `--env`. Для всіх інших staging-операцій обов'язковий явний `--env` з точним цільовим URL. Для локальної staging і staging-test використовуйте один приватний env-файл на середовище, зберігаючи його поза репозиторієм або в ігнорованому `runtime-env/`:
+DB CLI обирає один кореневий env-файл за явно названою БД:
+
+| Цільова БД                                          | Файл за замовчуванням |
+| --------------------------------------------------- | --------------------- |
+| `pfc`, `pfc_dev_<suffix>`, `pfc_staging`            | `.env.local`          |
+| `pfc_test`, `pfc_test_<suffix>`, `pfc_staging_test` | `.env.qa.local`       |
+
+Назва з `--db` визначає фактичну БД; URL вибраного файлу має містити її точну назву або дозволену базову назву відповідної групи (`pfc` / `pfc_test`). Файли не змішуються. `--env=<path>` необов'язковий для DB CLI й потрібен лише для явного вибору інших credentials або backup storage. Створення БД використовує той самий профіль для службового підключення до `postgres`; власник ролі повинен мати необхідні права, зокрема CREATEDB для створення. Для runtime staging і staging-test використовуйте окремі приватні файли поза репозиторієм або в ігнорованому `runtime-env/`:
 
 `runtime-env/web.env.staging`:
 
@@ -221,26 +228,26 @@ DATABASE_URL=postgresql://<local-role>:<encoded-password>@127.0.0.1:5432/pfc_sta
 DATABASE_URL=postgresql://<qa-role>:<encoded-password>@127.0.0.1:5432/pfc_staging_test
 ```
 
-Профілі точні, лише localhost, без fallback до development. Ролі мають мати права на конкретні погоджені операції. Після окремого погодження реальних операцій виконайте послідовно, зупиняючись при першій помилці:
+Runtime-профілі точні, лише localhost, без fallback до development. Ролі мають мати права на конкретні погоджені операції. Після окремого погодження реальних операцій виконайте послідовно, зупиняючись при першій помилці:
 
 ```bash
 pnpm db:create --db=pfc_staging
-pnpm db:status --db=pfc_staging --env=runtime-env/web.env.staging
-pnpm db:migrate --db=pfc_staging --confirm=pfc_staging --env=runtime-env/web.env.staging
-pnpm db:status --db=pfc_staging --env=runtime-env/web.env.staging
+pnpm db:status --db=pfc_staging
+pnpm db:migrate --db=pfc_staging --confirm=pfc_staging
+pnpm db:status --db=pfc_staging
 
 pnpm db:create --db=pfc_staging_test
-pnpm db:migrate --db=pfc_staging_test --confirm=pfc_staging_test --env=runtime-env/web.env.e2e
-pnpm db:status --db=pfc_staging_test --env=runtime-env/web.env.e2e
+pnpm db:migrate --db=pfc_staging_test --confirm=pfc_staging_test
+pnpm db:status --db=pfc_staging_test
 
-pnpm db:seed:plan --db=pfc_staging --set=todo-categories --env=runtime-env/web.env.staging
-pnpm db:seed:apply --db=pfc_staging --set=todo-categories --confirm=pfc_staging --env=runtime-env/web.env.staging
+pnpm db:seed:plan --db=pfc_staging --set=todo-categories
+pnpm db:seed:apply --db=pfc_staging --set=todo-categories --confirm=pfc_staging
 pnpm db:content:validate --package=packages/db/content/todo-example
-pnpm db:content:plan --db=pfc_staging --package=packages/db/content/todo-example --env=runtime-env/web.env.staging
-pnpm db:content:apply --db=pfc_staging --package=packages/db/content/todo-example --confirm=pfc_staging --env=runtime-env/web.env.staging
+pnpm db:content:plan --db=pfc_staging --package=packages/db/content/todo-example
+pnpm db:content:apply --db=pfc_staging --package=packages/db/content/todo-example --confirm=pfc_staging
 ```
 
-Перший запуск міграцій постійної staging без backup дозволено лише після перевірки, що ledger відсутній і каталоги PostgreSQL підтверджують порожню БД. Якщо перевірка не підтверджує початковий стан або є хоча б одна застосована міграція, потрібен перевірений migration backup: `pnpm db:backup --db=pfc_staging --for-migration --confirm=pfc_staging --env=runtime-env/web.env.staging`. Зупиніть всі інші процеси запису до міграції. Якщо перевірка початкового стану змінюється перед застосуванням, runner відмовляє без записів. Тестову БД не клонують і не наповнюють вручну; створюють порожньою та мігрують окремо. CLI відхиляє міжсередовищне staging restore та seed/content writes у staging-test. Для інтеграційних тестів після окремого GO використовуйте `pnpm test:integration --db=pfc_staging_test --env=runtime-env/web.env.e2e`.
+Перший запуск міграцій постійної staging без backup дозволено лише після перевірки, що ledger відсутній і каталоги PostgreSQL підтверджують порожню БД. Якщо перевірка не підтверджує початковий стан або є хоча б одна застосована міграція, потрібен перевірений migration backup: `pnpm db:backup --db=pfc_staging --for-migration --confirm=pfc_staging`. Зупиніть всі інші процеси запису до міграції. Якщо перевірка початкового стану змінюється перед застосуванням, runner відмовляє без записів. Тестову БД не клонують і не наповнюють вручну; створюють порожньою та мігрують окремо. CLI відхиляє міжсередовищне staging restore та seed/content writes у staging-test. Для інтеграційних тестів після окремого GO використовуйте `pnpm test:integration --db=pfc_staging_test`.
 
 Той самий файл можна передати Docker Desktop; за потреби додайте демонстраційні змінні:
 
@@ -251,7 +258,7 @@ TEST_WEB_RUNTIME_VAR=staging-web
 NEXT_TEST_WEB_VAR=staging-next
 ```
 
-Окремий файл `runtime-env/web.env.e2e` задає власний `DATABASE_URL` із точною назвою `pfc_staging_test`. Для локального запуску і DB CLI можна використовувати той самий файл. `start:linux` валідує точну staging-ціль і замінює лише localhost/127.0.0.1 на `host.docker.internal` у переданому контейнеру URL, зберігаючи порт, БД та credentials; файл не редагується. Старий Docker-specific URL працює у runner, але для спільного файлу змініть хост на `127.0.0.1`. Для серверного deployment або за потреби різних прав адміністратора й застосунку використовуйте окремі credentials та явні файли з тим самим ключем. Наявність мережевого доступу та правил PostgreSQL не гарантована; перевіряйте окремо, не змінюйте firewall/pg_hba.conf без GO.
+Окремий файл `runtime-env/web.env.e2e` задає власний `DATABASE_URL` із точною назвою `pfc_staging_test`. За необхідності для DB CLI можна явно вибрати той самий файл через `--env=<path>`. `start:linux` валідує точну staging-ціль і замінює лише localhost/127.0.0.1 на `host.docker.internal` у переданому контейнеру URL, зберігаючи порт, БД та credentials; файл не редагується. Старий Docker-specific URL працює у runner, але для спільного файлу змініть хост на `127.0.0.1`. Для серверного deployment або за потреби різних прав адміністратора й застосунку використовуйте окремі credentials та явні файли з тим самим ключем. Наявність мережевого доступу та правил PostgreSQL не гарантована; перевіряйте окремо, не змінюйте firewall/pg_hba.conf без GO.
 
 Після першої збірки ревізії з цим runtime-контрактом (старі артефакти мають старий функціонал):
 
@@ -350,7 +357,7 @@ PFC — еталонна реалізація універсального ка�
 
 Спільний серверний пакет — `packages/db`. Для локальної розробки створіть бази `pfc` та `pfc_test` у pgAdmin або PostgreSQL CLI. Можна використовувати наявного локального користувача PostgreSQL. На staging і production застосовуються окремі обмежені ролі та процедури.
 
-У кореневому `.env.local` задайте `DATABASE_URL` для `pfc`, у `.env.qa.local` — також `DATABASE_URL`, але для `pfc_test`. Якщо оновлюєте попередню версію, перейменуйте `TEST_DATABASE_URL` у `.env.qa.local` без зміни URL; окремі staging-змінні з root-файлів приберіть. Використовуйте локальний TCP endpoint (`127.0.0.1` або `localhost`) і URL-кодування пароля. DB CLI завантажує лише один вибраний файл через dotenv-cli, без успадкування URL або backup storage з іншого профілю. `--env=<path>` дозволяє явно вибрати незалежний файл; для staging він обов’язковий, крім окремо погодженого `db:create` порожньої локальної БД. Вибраний файл також може містити необов’язковий `DATABASE_BACKUP_DIR`; інакше діє стандартний каталог. Звичайні dev/build/start не завантажують QA-файл.
+У кореневому `.env.local` задайте `DATABASE_URL` для `pfc`, у `.env.qa.local` — також `DATABASE_URL`, але для `pfc_test`. Якщо оновлюєте попередню версію, перейменуйте `TEST_DATABASE_URL` у `.env.qa.local` без зміни URL; окремі staging-змінні з root-файлів приберіть. Використовуйте локальний TCP endpoint (`127.0.0.1` або `localhost`) і URL-кодування пароля. DB CLI завантажує лише один вибраний файл через dotenv-cli, без успадкування URL або backup storage з іншого профілю. `--env=<path>` необов’язковий для всіх локальних DB-команд: дозволяє явно вибрати незалежний файл з точним цільовим URL або дозволеною базовою назвою відповідної групи. За замовчуванням staging використовує development-профіль, staging-test — QA-профіль. Вибраний файл також може містити необов’язковий `DATABASE_BACKUP_DIR`; інакше діє стандартний каталог. Звичайні dev/build/start не завантажують QA-файл.
 
 Додаткові локальні цілі: `pfc_dev_*`, `pfc_test_*`, а також явні `pfc_staging` і `pfc_staging_test` з окремими профілями, описаними вище. Вони використовують той самий локальний сервер і користувача свого профілю. Немає автоматичного створення баз або fallback до робочої БД.
 

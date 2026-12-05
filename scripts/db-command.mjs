@@ -30,14 +30,10 @@ export function databaseInvocation(root, [entry, ...args]) {
       throw new Error('Missing database configuration option value.');
   }
   const { db, env } = values;
-  const staging = db === 'pfc_staging' || db === 'pfc_staging_test';
-  const stagingCreation = staging && entry === 'db' && args[0] === 'create';
-  if (staging && !stagingCreation && env === undefined)
-    throw new Error('Staging requires an explicit --env file.');
   const path = resolve(
     root,
     env ??
-      (!stagingCreation && (entry === 'integration' || isLocalTestDatabaseName(db ?? ''))
+      (entry === 'integration' || isLocalTestDatabaseName(db ?? '')
         ? '.env.qa.local'
         : '.env.local'),
   );

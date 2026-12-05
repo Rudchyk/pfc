@@ -9,12 +9,7 @@ import { validateDatabaseOperationOptions } from '../src/database-operation-opti
 import { createMigrationBackup } from '../src/migration-backup.ts';
 import { migrate, migrationStatus } from '../src/migrations.ts';
 import { createLocalDatabase, withVerifiedDatabase } from '../src/operations.ts';
-import {
-  DatabaseOperationError,
-  maintenanceTarget,
-  resolveLocalCreationTarget,
-  resolveLocalTarget,
-} from '../src/target.ts';
+import { DatabaseOperationError, maintenanceTarget, resolveLocalTarget } from '../src/target.ts';
 
 async function main(): Promise<void> {
   const { values, positionals, tokens } = parseArgs({
@@ -62,10 +57,7 @@ async function main(): Promise<void> {
     throw new DatabaseOperationError('Unexpected --branch option.');
   }
 
-  const target =
-    command === 'create'
-      ? resolveLocalCreationTarget(values.db, process.env)
-      : resolveLocalTarget(values.db, process.env);
+  const target = resolveLocalTarget(values.db, process.env);
   validateDatabaseOperationOptions(command, target.name, values);
 
   const restoreArchive =
