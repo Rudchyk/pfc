@@ -71,7 +71,11 @@ test('defaults to latest and validates optional explicit release, port and env p
 
 test('verifies an existing release without requiring the current Git revision or rebuilding', async (t) => {
   const { root, directory } = fixture(t, 'releases/custom');
-  assert.deepEqual(await verifyRelease(root, name, 'releases/custom'), { directory, revision });
+  assert.deepEqual(await verifyRelease(root, name, 'releases/custom'), {
+    directory,
+    revision,
+    digest: hash,
+  });
   await assert.rejects(verifyRelease(root, name, 'missing'), /under releases/);
   await assert.rejects(verifyRelease(root, name, 'releases/missing'), /existing regular directory/);
   assert.equal(existsSync(join(root, 'releases/missing')), false);
@@ -219,6 +223,12 @@ test('Docker runs the verified artifact read-only, production mode and loopback 
       assert.ok(mount.includes(directory));
       assert.ok(mount.endsWith(',target=/release,readonly'));
       assert.ok(dockerArgs.includes('NODE_ENV=production'));
+      assert.ok(dockerArgs.includes('pfc.release.app=web'));
+      assert.ok(dockerArgs.includes('pfc.release.name=' + name));
+      assert.ok(dockerArgs.includes('pfc.release.revision=' + revision));
+      assert.ok(dockerArgs.includes('pfc.release.sha256=' + hash));
+      assert.ok(dockerArgs.includes('pfc.release.profile=smoke'));
+      assert.ok(dockerArgs.includes('pfc.release.port=8081'));
       assert.ok(dockerArgs.includes('node:24.20.0-bookworm-slim'));
       assert.ok(dockerArgs.at(-1).includes('sha256sum -c'));
       assert.ok(dockerArgs.at(-1).endsWith('exec node apps/web/server.js'));
@@ -245,6 +255,8 @@ test('explicit env file forwards only approved keys to Docker without values in 
     run: (dockerArgs, options) => {
       called = true;
       assert.equal(dockerArgs[dockerArgs.indexOf('--publish') + 1], '127.0.0.1:9999:3000');
+      assert.ok(dockerArgs.includes('pfc.release.profile=explicit'));
+      assert.ok(dockerArgs.includes('pfc.release.port=9999'));
       assert.ok(dockerArgs.includes('TEST_WEB_RUNTIME_VAR'));
       assert.ok(!dockerArgs.includes('TEST_ROOT_RUNTIME_VAR'));
       assert.ok(dockerArgs.includes('NODE_ENV=production'));

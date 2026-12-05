@@ -42,7 +42,8 @@
     "test:unit": "node --test \"scripts/**/*.unit.test.mjs\" \"packages/*/src/**/*.unit.test.ts\" \"apps/*/src/**/*.unit.test.ts\"",
     "test:component": "pnpm --filter @pfc/web test:component",
     "test": "pnpm test:unit && pnpm test:component",
-    "test:integration": "node scripts/db-command.mjs integration"
+    "test:integration": "node scripts/db-command.mjs integration",
+    "test:linux:lighthouse": "dotenv --no-expand -e .env.local -- node scripts/lighthouse-linux.mjs"
   },
   "engines": {
     "node": ">=24 <25",
@@ -58,6 +59,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "16.4.0",
     "husky": "9.1.7",
+    "lighthouse": "13.7.0",
     "lint-staged": "17.6.0",
     "prettier": "3.10.1",
     "turbo": "2.11.13",
