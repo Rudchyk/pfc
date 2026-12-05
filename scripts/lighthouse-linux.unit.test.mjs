@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { transferBudgets } from './lighthouse-policy.mjs';
 import {
   auditLinux,
   findRuntime,
@@ -150,15 +151,48 @@ test('uses median of three and enforces score boundaries without gating diagnost
     'total-transfer-bytes': 2048,
   });
   assert.equal(
-    summarize([measurement(90, 95), measurement(90, 95), measurement(5, 5)]).status,
+    summarize([measurement(90, 95), measurement(90, 95), measurement(5, 5)], '/').status,
     'PASS',
   );
-  assert.equal(summarize(Array(3).fill(measurement(80, 90))).status, 'WARN');
-  assert.equal(summarize(Array(3).fill(measurement(79, 99))).status, 'FAIL');
-  assert.equal(summarize(Array(3).fill(measurement(99, 89))).status, 'FAIL');
-  assert.equal(summarize(Array(3).fill(measurement(90, 95, 2501))).status, 'WARN');
-  assert.throws(() => summarize([measurement(100, 100)]));
-  assert.equal(summarize(Array(3).fill(measurement(90, 95))).transfers.total.median, 2048);
+  assert.equal(summarize(Array(3).fill(measurement(80, 90)), '/').status, 'WARN');
+  assert.equal(summarize(Array(3).fill(measurement(79, 99)), '/').status, 'FAIL');
+  assert.equal(summarize(Array(3).fill(measurement(99, 89)), '/').status, 'FAIL');
+  assert.equal(summarize(Array(3).fill(measurement(90, 95, 2501)), '/').status, 'WARN');
+  assert.throws(() => summarize([measurement(100, 100)], '/'));
+  assert.equal(summarize(Array(3).fill(measurement(90, 95)), '/').transfers.total.median, 2048);
+});
+
+test('enforces each route transfer budget at the exact byte boundary with median aggregation', () => {
+  for (const [route, limits] of Object.entries(transferBudgets)) {
+    const measurement = readMeasurement(report(), url, 'mobile');
+    for (const [type, limit] of Object.entries(limits)) {
+      measurement[type + '-transfer-bytes'] = limit;
+    }
+    const result = summarize(Array(3).fill(measurement), route);
+    assert.equal(result.status, 'PASS');
+    for (const [type, limit] of Object.entries(limits)) {
+      const key = type + '-transfer-bytes';
+      const over = { ...measurement, [key]: limit + 1 };
+      assert.equal(summarize([measurement, measurement, over], route).status, 'PASS');
+      const failure = summarize([measurement, over, over], route);
+      assert.equal(failure.status, 'FAIL');
+      assert.deepEqual(failure.transfers[type], {
+        median: limit + 1,
+        limit,
+        status: 'FAIL',
+        values: [limit, limit + 1, limit + 1],
+      });
+      assert.throws(() => summarize(Array(3).fill({ ...measurement, [key]: -1 }), route));
+      assert.throws(() => summarize(Array(3).fill({ ...measurement, [key]: undefined }), route));
+    }
+    assert.throws(() => summarize(Array(3).fill(measurement), '/unknown'), /Missing route/);
+  }
+  const regression = {
+    ...readMeasurement(report(), url, 'mobile'),
+    'script-transfer-bytes': 290 * 1024,
+  };
+  assert.equal(summarize(Array(3).fill(regression), '/').status, 'PASS');
+  assert.equal(summarize(Array(3).fill(regression), '/demo').status, 'FAIL');
 });
 
 test('runs all 18 audits sequentially, preserves each route/profile and writes a failing summary', async (t) => {
@@ -173,12 +207,24 @@ test('runs all 18 audits sequentially, preserves each route/profile and writes a
       calls++;
       writeFileSync(base + '.report.html', 'synthetic');
       writeFileSync(base + '.report.json', '{}');
-      return report(target, profile, target.endsWith('/theme') ? 0.79 : 0.92);
+      const result = report(target, profile);
+      if (target.endsWith('/theme'))
+        result.audits['resource-summary'].details.items.find(
+          (item) => item.resourceType === 'script',
+        ).transferSize = 276 * 1024;
+      return result;
     },
   });
   assert.equal(calls, 18);
   assert.equal(summary.results.length, 6);
   assert.equal(summary.status, 'FAIL');
+  assert.deepEqual(
+    summary.results.map((r) => r.status),
+    ['PASS', 'PASS', 'PASS', 'PASS', 'FAIL', 'FAIL'],
+  );
+  assert.equal(summary.results[4].metrics.performance.status, 'PASS');
+  assert.equal(summary.results[4].transfers.script.status, 'FAIL');
+  assert.deepEqual(summary.policy.transferBudgets, transferBudgets);
   assert.equal(summary.release, release);
   const directory = join(
     root,

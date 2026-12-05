@@ -11,7 +11,14 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseStartOptions, verifyRelease } from './start-linux.mjs';
-import { diagnosticLimits, profiles, repetitions, routes, scores } from './lighthouse-policy.mjs';
+import {
+  diagnosticLimits,
+  profiles,
+  repetitions,
+  routes,
+  scores,
+  transferBudgets,
+} from './lighthouse-policy.mjs';
 
 const labelPrefix = 'pfc.release.';
 const labelKeys = ['app', 'name', 'revision', 'sha256', 'profile', 'port'];
@@ -125,14 +132,16 @@ export function readMeasurement(report, url, profile) {
   const resources = report.audits?.['resource-summary']?.details?.items;
   for (const type of ['script', 'stylesheet', 'total']) {
     const value = resources?.find((item) => item.resourceType === type)?.transferSize;
-    if (!Number.isFinite(value) || value < 0)
+    if (!Number.isSafeInteger(value) || value < 0)
       throw new Error('Missing or invalid resource transfer size.');
     results[type + '-transfer-bytes'] = value;
   }
   return results;
 }
 
-export function summarize(measurements) {
+export function summarize(measurements, route) {
+  if (!Object.hasOwn(transferBudgets, route)) throw new Error('Missing route transfer budget.');
+  const budgets = transferBudgets[route];
   if (measurements.length !== repetitions) throw new Error('Incomplete Lighthouse repetitions.');
   const metrics = {};
   for (const [key, limit] of Object.entries({ ...scores, ...diagnosticLimits })) {
@@ -157,13 +166,18 @@ export function summarize(measurements) {
       const values = measurements.map((m) => m[type + '-transfer-bytes']);
       if (values.some((value) => !Number.isFinite(value) || value < 0))
         throw new Error('Invalid Lighthouse transfer measurement.');
-      return [type, { median: values.toSorted((a, b) => a - b)[1], values }];
+      const median = values.toSorted((a, b) => a - b)[1];
+      const limit = budgets[type];
+      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid transfer budget.');
+      return [type, { median, limit, status: median <= limit ? 'PASS' : 'FAIL', values }];
     }),
   );
   return {
     metrics,
     transfers,
-    status: Object.values(metrics).some((m) => m.status === 'FAIL')
+    status: [...Object.values(metrics), ...Object.values(transfers)].some(
+      (m) => m.status === 'FAIL',
+    )
       ? 'FAIL'
       : Object.values(metrics).some((m) => m.status === 'WARN')
         ? 'WARN'
@@ -273,7 +287,7 @@ export async function auditLinux(
     target: 'http://127.0.0.1:' + options.port,
     measurement: 'lab',
     host: { node: process.version, platform: process.platform, arch: process.arch },
-    policy: { scores, diagnosticLimits, repetitions },
+    policy: { scores, diagnosticLimits, transferBudgets, repetitions },
     status: 'INCOMPLETE',
     results: [],
   };
@@ -304,8 +318,21 @@ export async function auditLinux(
             settings: report.configSettings,
           });
         }
-        summary.results.push({ route, profile, ...summarize(measurements), reports });
-        console.log('[' + summary.results.at(-1).status + '] ' + route + ' ' + profile);
+        summary.results.push({ route, profile, ...summarize(measurements, route), reports });
+        const result = summary.results.at(-1);
+        console.log('[' + result.status + '] ' + route + ' ' + profile);
+        for (const [type, transfer] of Object.entries(result.transfers)) {
+          if (transfer.status === 'FAIL')
+            console.log(
+              '  [FAIL] ' +
+                type +
+                ' transfer: ' +
+                transfer.median +
+                ' > ' +
+                transfer.limit +
+                ' bytes',
+            );
+        }
       }
     }
     checkRuntime();
