@@ -80,7 +80,7 @@ export async function verifyRelease(root, name, releasesDir, appName) {
   const expected = digest + '  ' + artifactName;
   if (sidecarContents !== expected && sidecarContents !== expected + '\n')
     throw new Error('Release checksum mismatch.');
-  return { directory, revision };
+  return { directory, revision, digest };
 }
 
 export function runtimeEnvironment(root, envPath, appName) {
@@ -153,6 +153,18 @@ export async function startLinux(
     'node',
     '--platform',
     'linux/amd64',
+    '--label',
+    'pfc.release.app=' + app.name,
+    '--label',
+    'pfc.release.name=' + name,
+    '--label',
+    'pfc.release.revision=' + release.revision,
+    '--label',
+    'pfc.release.sha256=' + release.digest,
+    '--label',
+    'pfc.release.profile=' + (options.env === undefined ? 'smoke' : 'explicit'),
+    '--label',
+    'pfc.release.port=' + options.port,
     '--publish',
     '127.0.0.1:' + options.port + ':' + app.internalPort,
     '--mount',

@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import {
+  auditLinux,
+  findRuntime,
+  parseAuditOptions,
+  readMeasurement,
+  summarize,
+} from './lighthouse-linux.mjs';
+
+const revision = 'a'.repeat(40);
+const release = '2026-12-05T12-00-00-000Z_aaaaaaaaaaaa';
+const args = ['--release=' + release, '--port=9999'];
+const id = 'b'.repeat(64);
+const digest = createHash('sha256').update('synthetic archive').digest('hex');
+const url = 'http://127.0.0.1:9999/';
+const valid = {
+  app: 'web',
+  revision,
+  sha256: digest,
+  name: release,
+  running: true,
+  profile: 'smoke',
+  port: '9999',
+  ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '9999' }] },
+  mounts: [{ Type: 'bind', Destination: '/release', RW: false }],
+};
+
+function report(target = url, profile = 'mobile', performance = 0.92, accessibility = 0.98) {
+  return {
+    requestedUrl: target,
+    finalDisplayedUrl: target,
+    configSettings: { formFactor: profile },
+    categories: { performance: { score: performance }, accessibility: { score: accessibility } },
+    audits: {
+      'http-status-code': { score: 1 },
+      'largest-contentful-paint': { numericValue: 2400 },
+      'total-blocking-time': { numericValue: 150 },
+      'cumulative-layout-shift': { numericValue: 0.05 },
+      'resource-summary': {
+        details: {
+          items: ['script', 'stylesheet', 'total'].map((resourceType) => ({
+            resourceType,
+            transferSize: 1024,
+          })),
+        },
+      },
+    },
+  };
+}
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'pfc-lighthouse-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'releases', 'web', release);
+  mkdirSync(dir, { recursive: true });
+  const payload = 'synthetic archive';
+  const archive = 'web-standalone.tar.gz';
+  writeFileSync(join(dir, archive), payload);
+  writeFileSync(
+    join(dir, archive + '.sha256'),
+    createHash('sha256').update(payload).digest('hex') + '  ' + archive + '\n',
+  );
+  writeFileSync(join(dir, 'revision.txt'), revision + '\n');
+  return root;
+}
+
+test('requires explicit release and refuses arbitrary URLs, env and unsupported options', () => {
+  assert.deepEqual(parseAuditOptions(args), { app: 'web', release, port: 9999 });
+  for (const invalid of [
+    [],
+    ['--port=9999'],
+    [...args, '--env=staging'],
+    [...args, '--url=https://example.org'],
+    [...args, '--app=api'],
+    [...args, '--port=9999'],
+    ['--release=../foo'],
+  ])
+    assert.throws(() => parseAuditOptions(invalid));
+});
+
+test('verifies one running DB-free container through non-secret Docker metadata', () => {
+  const options = parseAuditOptions(args);
+  const run =
+    (overrides = {}, ids = id) =>
+    (command) => {
+      if (command[0] === 'context') return 'unix:///var/run/docker.sock';
+      if (command[0] === 'ps') return ids;
+      assert.equal(command.at(-1), id);
+      assert.ok(!command.join(' ').includes('.Config.Env'));
+      return JSON.stringify({ ...valid, ...overrides });
+    };
+  assert.equal(findRuntime(options, { revision, digest }, run(), {}), id);
+  assert.throws(
+    () =>
+      findRuntime(options, { revision, digest }, () => assert.fail('must not contact remote'), {
+        DOCKER_HOST: 'ssh://remote',
+      }),
+    /local Docker/,
+  );
+  assert.throws(
+    () => findRuntime(options, { revision, digest }, () => 'tcp://remote:2376', {}),
+    /local Docker/,
+  );
+  for (const bad of [
+    { profile: 'explicit' },
+    { revision: 'c'.repeat(40) },
+    { sha256: 'f'.repeat(64) },
+    { name: 'other' },
+    { port: '3017' },
+    { running: false },
+    { ports: {} },
+    { ports: { '3000/tcp': [{ HostIp: '0.0.0.0', HostPort: '9999' }] } },
+    { mounts: [{ Type: 'bind', Destination: '/release', RW: true }] },
+  ])
+    assert.throws(() => findRuntime(options, { revision, digest }, run(bad), {}));
+  for (const ids of ['', 'short', id + '\n' + 'c'.repeat(64)])
+    assert.throws(() => findRuntime(options, { revision, digest }, run({}, ids), {}));
+});
+
+test('rejects failed, redirected, malformed or wrong-profile reports', () => {
+  assert.equal(readMeasurement(report(), url, 'mobile').performance, 92);
+  for (const bad of [
+    { requestedUrl: url + 'other' },
+    { finalDisplayedUrl: url + 'other' },
+    { runtimeError: { code: 'FAILED_DOCUMENT_REQUEST' } },
+    { configSettings: { formFactor: 'desktop' } },
+    { categories: {} },
+    { audits: {} },
+    { categories: { performance: { score: null }, accessibility: { score: 1 } } },
+  ])
+    assert.throws(() => readMeasurement({ ...report(), ...bad }, url, 'mobile'));
+});
+
+test('uses median of three and enforces score boundaries without gating diagnostic vitals', () => {
+  const measurement = (p, a, lcp = 2400) => ({
+    performance: p,
+    accessibility: a,
+    'largest-contentful-paint': lcp,
+    'total-blocking-time': 200,
+    'cumulative-layout-shift': 0.1,
+    'script-transfer-bytes': 1024,
+    'stylesheet-transfer-bytes': 512,
+    'total-transfer-bytes': 2048,
+  });
+  assert.equal(
+    summarize([measurement(90, 95), measurement(90, 95), measurement(5, 5)]).status,
+    'PASS',
+  );
+  assert.equal(summarize(Array(3).fill(measurement(80, 90))).status, 'WARN');
+  assert.equal(summarize(Array(3).fill(measurement(79, 99))).status, 'FAIL');
+  assert.equal(summarize(Array(3).fill(measurement(99, 89))).status, 'FAIL');
+  assert.equal(summarize(Array(3).fill(measurement(90, 95, 2501))).status, 'WARN');
+  assert.throws(() => summarize([measurement(100, 100)]));
+  assert.equal(summarize(Array(3).fill(measurement(90, 95))).transfers.total.median, 2048);
+});
+
+test('runs all 18 audits sequentially, preserves each route/profile and writes a failing summary', async (t) => {
+  const root = fixture(t);
+  let calls = 0;
+  const summary = await auditLinux(root, args, {
+    runtime: () => id,
+    preflight: async () => {},
+    gather: (target, profile, base) => {
+      calls++;
+      writeFileSync(base + '.report.html', 'synthetic');
+      writeFileSync(base + '.report.json', '{}');
+      return report(target, profile, target.endsWith('/theme') ? 0.79 : 0.92);
+    },
+  });
+  assert.equal(calls, 18);
+  assert.equal(summary.results.length, 6);
+  assert.equal(summary.status, 'FAIL');
+  const directory = join(
+    root,
+    'tmp',
+    'lighthouse',
+    readdirSync(join(root, 'tmp', 'lighthouse'))[0],
+  );
+  assert.equal(readdirSync(directory).length, 37);
+  assert.equal(JSON.parse(readFileSync(join(directory, 'summary.json'))).revision, revision);
+});
+
+test('missing runtime or switched container prevents further audit requests', async (t) => {
+  const root = fixture(t);
+  await assert.rejects(
+    auditLinux(root, args, {
+      runtime: () => {
+        throw new Error('unavailable');
+      },
+      preflight: () => assert.fail('must not fetch'),
+      gather: () => assert.fail('must not audit'),
+    }),
+    /unavailable/,
+  );
+  let checks = 0;
+  await assert.rejects(
+    auditLinux(root, args, {
+      runtime: () => (++checks === 1 ? id : 'c'.repeat(64)),
+      preflight: () => assert.fail('must not fetch'),
+      gather: () => assert.fail('must not audit'),
+    }),
+    /changed during audit/,
+  );
+});
