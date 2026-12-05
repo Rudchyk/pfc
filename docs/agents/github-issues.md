@@ -152,6 +152,10 @@ GitHub may advance open issues automatically (for example, to In Review on linki
 
 See [native issue statuses](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses) and [built-in automations](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-built-in-automations).
 
+## Repository-level issue auto-closure
+
+- During repository setup, disable **Settings → General → Issues → Auto-close issues with merged linked pull requests**. This is independent of the Project workflow named Auto-close issue. Verify the setting in each repository before linking implementation PRs; if administration access is unavailable, ask the owner to verify it. Preserve native issue/PR links only where closure behavior is understood and approved. See [repository auto-closing settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/managing-auto-closing-issues).
+
 ## GitHub Projects and Roadmap
 
 - Use one GitHub Project per product. Reuse the approved reference implementation's existing Project as the configuration template; do not create a redundant template or a global execution queue. For a personal account, use Make a copy with draft issues excluded; for organizations, use the approved copy/template mechanism. Copy configuration, not work items. Verify fields, options, views, sync and workflows, reconnect only the new product's repositories and configure repository-specific auto-add filters; copied settings do not continuously synchronize with the source Project.
