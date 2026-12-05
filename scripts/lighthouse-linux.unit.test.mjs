@@ -18,6 +18,7 @@ const args = ['--release=' + release, '--port=9999'];
 const id = 'b'.repeat(64);
 const digest = createHash('sha256').update('synthetic archive').digest('hex');
 const url = 'http://127.0.0.1:9999/';
+const container = { id, name: release, revision, digest };
 const valid = {
   app: 'web',
   revision,
@@ -69,11 +70,11 @@ function fixture(t) {
   return root;
 }
 
-test('requires explicit release and refuses arbitrary URLs, env and unsupported options', () => {
+test('accepts optional release and refuses arbitrary URLs, env and unsupported options', () => {
   assert.deepEqual(parseAuditOptions(args), { app: 'web', release, port: 9999 });
+  assert.deepEqual(parseAuditOptions([]), { app: 'web', port: 3017 });
+  assert.deepEqual(parseAuditOptions(['--port=9999']), { app: 'web', port: 9999 });
   for (const invalid of [
-    [],
-    ['--port=9999'],
     [...args, '--env=staging'],
     [...args, '--url=https://example.org'],
     [...args, '--app=api'],
@@ -94,22 +95,20 @@ test('verifies one running DB-free container through non-secret Docker metadata'
       assert.ok(!command.join(' ').includes('.Config.Env'));
       return JSON.stringify({ ...valid, ...overrides });
     };
-  assert.equal(findRuntime(options, { revision, digest }, run(), {}), id);
+  assert.deepEqual(findRuntime(options, run(), {}), container);
+  assert.deepEqual(findRuntime(parseAuditOptions(['--port=9999']), run(), {}), container);
   assert.throws(
     () =>
-      findRuntime(options, { revision, digest }, () => assert.fail('must not contact remote'), {
+      findRuntime(options, () => assert.fail('must not contact remote'), {
         DOCKER_HOST: 'ssh://remote',
       }),
     /local Docker/,
   );
-  assert.throws(
-    () => findRuntime(options, { revision, digest }, () => 'tcp://remote:2376', {}),
-    /local Docker/,
-  );
+  assert.throws(() => findRuntime(options, () => 'tcp://remote:2376', {}), /local Docker/);
   for (const bad of [
     { profile: 'explicit' },
-    { revision: 'c'.repeat(40) },
-    { sha256: 'f'.repeat(64) },
+    { revision: 'invalid' },
+    { sha256: 'invalid' },
     { name: 'other' },
     { port: '3017' },
     { running: false },
@@ -117,9 +116,12 @@ test('verifies one running DB-free container through non-secret Docker metadata'
     { ports: { '3000/tcp': [{ HostIp: '0.0.0.0', HostPort: '9999' }] } },
     { mounts: [{ Type: 'bind', Destination: '/release', RW: true }] },
   ])
-    assert.throws(() => findRuntime(options, { revision, digest }, run(bad), {}));
+    assert.throws(() => findRuntime(options, run(bad), {}));
+  assert.throws(() =>
+    findRuntime(parseAuditOptions(['--port=9999']), run({ name: '../escape' }), {}),
+  );
   for (const ids of ['', 'short', id + '\n' + 'c'.repeat(64)])
-    assert.throws(() => findRuntime(options, { revision, digest }, run({}, ids), {}));
+    assert.throws(() => findRuntime(options, run({}, ids), {}));
 });
 
 test('rejects failed, redirected, malformed or wrong-profile reports', () => {
@@ -162,8 +164,10 @@ test('uses median of three and enforces score boundaries without gating diagnost
 test('runs all 18 audits sequentially, preserves each route/profile and writes a failing summary', async (t) => {
   const root = fixture(t);
   let calls = 0;
-  const summary = await auditLinux(root, args, {
-    runtime: () => id,
+  // A newer directory must not redirect an audit of an older running container.
+  mkdirSync(join(root, 'releases', 'web', '2026-12-05T13-00-00-000Z_cccccccccccc'));
+  const summary = await auditLinux(root, ['--port=9999'], {
+    runtime: () => container,
     preflight: async () => {},
     gather: (target, profile, base) => {
       calls++;
@@ -175,6 +179,7 @@ test('runs all 18 audits sequentially, preserves each route/profile and writes a
   assert.equal(calls, 18);
   assert.equal(summary.results.length, 6);
   assert.equal(summary.status, 'FAIL');
+  assert.equal(summary.release, release);
   const directory = join(
     root,
     'tmp',
@@ -200,10 +205,36 @@ test('missing runtime or switched container prevents further audit requests', as
   let checks = 0;
   await assert.rejects(
     auditLinux(root, args, {
-      runtime: () => (++checks === 1 ? id : 'c'.repeat(64)),
+      runtime: () => (++checks === 1 ? container : { ...container, id: 'c'.repeat(64) }),
       preflight: () => assert.fail('must not fetch'),
       gather: () => assert.fail('must not audit'),
     }),
     /changed during audit/,
+  );
+});
+
+test('discovered runtime must match verified archive, revision, and any explicit release assertion', async (t) => {
+  const root = fixture(t);
+  for (const override of [
+    { revision: 'c'.repeat(40) },
+    { digest: 'f'.repeat(64) },
+    { name: '2026-12-05T13-00-00-000Z_cccccccccccc' },
+  ]) {
+    await assert.rejects(
+      auditLinux(root, args, {
+        runtime: () => ({ ...container, ...override }),
+        preflight: () => assert.fail('must not fetch'),
+        gather: () => assert.fail('must not audit'),
+      }),
+      /does not match/,
+    );
+  }
+  await assert.rejects(
+    auditLinux(root, ['--port=9999'], {
+      runtime: () => ({ ...container, name: '../escape' }),
+      preflight: () => assert.fail('must not fetch'),
+      gather: () => assert.fail('must not audit'),
+    }),
+    /Invalid release directory name/,
   );
 });

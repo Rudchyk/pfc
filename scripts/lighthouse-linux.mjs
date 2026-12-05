@@ -18,10 +18,8 @@ const labelKeys = ['app', 'name', 'revision', 'sha256', 'profile', 'port'];
 
 export function parseAuditOptions(args) {
   const options = parseStartOptions(args);
-  if (!options.release || options.env !== undefined) {
-    throw new Error(
-      'Specify --release=<name> and optionally --port=<port>; only DB-free smoke is supported.',
-    );
+  if (options.env !== undefined) {
+    throw new Error('Only DB-free smoke is supported; --release and --port are optional.');
   }
   return options;
 }
@@ -38,7 +36,7 @@ function docker(args) {
 }
 
 // Read only non-secret fields. Never inspect container environment variables.
-export function findRuntime(options, release, run = docker, env = process.env) {
+export function findRuntime(options, run = docker, env = process.env) {
   // A remote Docker daemon cannot establish identity of a listener on this host.
   const endpoint =
     !env.DOCKER_CONTEXT && env.DOCKER_HOST
@@ -81,9 +79,10 @@ export function findRuntime(options, release, run = docker, env = process.env) {
   if (
     data.running !== true ||
     data.app !== options.app ||
-    data.name !== options.release ||
-    data.revision !== release.revision ||
-    data.sha256 !== release.digest ||
+    typeof data.name !== 'string' ||
+    (options.release !== undefined && data.name !== options.release) ||
+    !/^[a-f0-9]{40}$/.test(data.revision) ||
+    !/^[a-f0-9]{64}$/.test(data.sha256) ||
     data.profile !== 'smoke' ||
     data.port !== String(options.port) ||
     !Array.isArray(ports) ||
@@ -95,7 +94,9 @@ export function findRuntime(options, release, run = docker, env = process.env) {
   ) {
     throw new Error('Running Docker target is not the selected verified DB-free smoke release.');
   }
-  return id;
+  // Untrusted container labels must never select a path outside canonical release storage.
+  parseStartOptions(['--app=' + options.app, '--release=' + data.name]);
+  return { id, name: data.name, revision: data.revision, digest: data.sha256 };
 }
 
 export function readMeasurement(report, url, profile) {
@@ -237,12 +238,31 @@ export async function auditLinux(
   } = {},
 ) {
   const options = parseAuditOptions(args);
-  const release = await verifyRelease(root, options.release, releasesDir, options.app);
-  const container = runtime(options, release);
+  const container = runtime(options);
+  const name = options.release ?? container.name;
+  const release = await verifyRelease(root, name, releasesDir, options.app);
+  if (
+    container.name !== name ||
+    container.revision !== release.revision ||
+    container.digest !== release.digest
+  )
+    throw new Error('Running Docker target does not match the verified release metadata.');
+  // Pin the resolved name and identity throughout the entire audit, not the newest directory.
+  options.release = name;
   const checkRuntime = () => {
-    if (runtime(options, release) !== container)
+    const current = runtime(options);
+    if (
+      current.id !== container.id ||
+      current.name !== name ||
+      current.revision !== release.revision ||
+      current.digest !== release.digest
+    )
       throw new Error('Running release changed during audit.');
   };
+  checkRuntime();
+  console.log(
+    '[PASS] Audit target verified: ' + release.revision + ' (' + options.app + '/' + name + ')',
+  );
   const directory = reportDirectory(root);
   const summary = {
     release: options.release,
