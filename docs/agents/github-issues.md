@@ -101,9 +101,13 @@ Define reusable issue metadata once at the owning account or organization level.
 | Field      | Type          | Meaning                                       |
 | ---------- | ------------- | --------------------------------------------- |
 | Priority   | Single-select | Owner-approved importance and urgency (P0–P3) |
-| Start date | Date          | Planned start of work; optional               |
+| Start date | Date          | Actual first start of authorized work         |
 
-Do not invent or automatically populate Start date. A planned start date is not proof that work has begun; use actual Project Status for progress. Leave Start date unset when no date is agreed. System Created and Closed dates remain separate.
+Start date records the calendar date on which authorized work actually first starts, not a planned start or the date the issue was created. Leave it unset before work begins. When first moving an issue to In Progress because work has actually started, set Start date if empty. Use the actual local calendar date of the first start; never invent or backdate a value without evidence. An automatic status transition alone is not evidence that work started.
+
+Preserve the original Start date through Blocked, In Review, rework, Done, reopening and returns to Todo or Backlog. Correct an inaccurate value only with owner approval and evidence. System Created and Closed dates remain separate.
+
+The agent MUST set and verify Start date when first starting authorized work if the existing field is empty and authorized metadata access permits. For manual status changes, the owner sets the date manually. If the agent cannot write the native field, report the limitation and the remaining manual step. Do not introduce a custom workflow or automation solely to populate this field.
 
 Use native system fields and relationships for Type, Status, Created, Closed, Parent issue, Sub-issues progress, Linked pull requests and issue dependencies; do not create custom duplicates. Roadmap order remains manual.
 
@@ -190,8 +194,8 @@ Native issue status synchronization takes precedence over configured fallback va
 ## Lifecycle and PR Traceability
 
 1. Identify the need, inspect existing work and dependencies, and prepare the issue using the canonical format. Obtain the necessary scope and acceptance approval.
-2. Set native Type, thematic labels, owner-approved global Priority, any approved Start date and dependencies; add the issue to the product Project with Backlog if not yet ready or Todo if approved and ready, and the approved manual position, where authorized.
-3. Set In Progress when authorized work actually starts. Use the approved dedicated issue branch for code or documentation changes. Audit-only work does not authorize edits.
+2. Set native Type, thematic labels, owner-approved global Priority and dependencies; add the issue to the product Project with Backlog if not yet ready or Todo if approved and ready, and the approved manual position, where authorized.
+3. Set In Progress when authorized work actually starts; record Start date only if empty, following the first-start rule above. Use the approved dedicated issue branch for code or documentation changes. Audit-only work does not authorize edits.
 4. Implement within scope, execute authorized checks, review the diff and follow the repository's independent review and PR workflow. Record actual evidence and any remaining manual verification.
 5. Set In Review when work is ready for review or verification; inspect any native automatic transition and do not confuse it with acceptance. Reference the issue in the PR and record the PR link in the issue. Use the native Linked pull requests relationship when supported and authorized. A closing keyword or native relationship that would automatically close the issue on merge MUST be used only with explicit owner approval and only when the PR genuinely completes the issue. Otherwise use non-closing cross-references and report their nature accurately.
 6. A PR is not authorization to merge or deploy. Obtain separate owner authorization and complete required quality gates, review and manual checks.
@@ -210,5 +214,5 @@ Record actual verification results using `PASS`, `FAIL`, `NOT RUN`, `N/A` or `BL
 - Before updating an issue, inspect its current body, metadata, related PRs, completed work and accessible Project fields. Preserve approved criteria, owner priorities and manual order.
 - Use the authorized GitHub connector or CLI. If native Types, Issue fields, Issue Dependencies, Sub-issues, Linked pull requests or Project fields cannot be read or changed, state exactly what is unavailable, preserve existing metadata and provide a precise remaining manual step. Never claim an unverified change.
 - Do not silently expand scope, fabricate evidence or implementation status, or close/delete issues without explicit approval, including through automatic PR closure.
-- The cross-project engineering canon defines the common practice; this versioned document provides the reusable agent rules. GitHub Issues own task requirements, Type, thematic labels, global Issue fields (Priority and approved Start date), native issue status and relationships; GitHub Projects own manual roadmap order, the configured status options and Project-local Blocked status, synchronizing matching native statuses and displaying global Issue fields without duplicating them; Git and repository instructions own implementation and technical rules.
+- The cross-project engineering canon defines the common practice; this versioned document provides the reusable agent rules. GitHub Issues own task requirements, Type, thematic labels, global Issue fields (Priority and actual first-work Start date), native issue status and relationships; GitHub Projects own manual roadmap order, the configured status options and Project-local Blocked status, synchronizing matching native statuses and displaying global Issue fields without duplicating them; Git and repository instructions own implementation and technical rules.
 - Apply the standard to new work and progressively to existing open issues during authorized reviews. Do not mass-rewrite completed issues, impose project-specific details on other products, or create duplicate planning records.
