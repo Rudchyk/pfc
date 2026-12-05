@@ -1,7 +1,11 @@
 import { withVerifiedDatabase } from '../src/operations.ts';
 import { parseSeedInvocation, seedSets } from '../src/seed-plan.ts';
 import { runSeed } from '../src/seeds.ts';
-import { DatabaseOperationError, resolveLocalTarget } from '../src/target.ts';
+import {
+  assertStagingContentTarget,
+  DatabaseOperationError,
+  resolveLocalTarget,
+} from '../src/target.ts';
 
 try {
   const invocation = parseSeedInvocation(process.argv.slice(2));
@@ -20,6 +24,7 @@ try {
     );
   } else {
     const target = resolveLocalTarget(invocation.db, process.env);
+    if (invocation.command !== 'plan') assertStagingContentTarget(target.name);
     const result = await withVerifiedDatabase(target, (database) =>
       runSeed(database, invocation.set, invocation.command),
     );

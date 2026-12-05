@@ -1,0 +1,32 @@
+.git
+**/node_modules
+**/.next
+**/.turbo
+**/.cache
+**/.vercel
+**/.husky/_
+**/dist
+**/build
+**/out
+**/coverage
+**/tmp
+**/next-env.d.ts
+**/*.tsbuildinfo
+**/*.log
+**/*.pem
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.qa.example
+packages/db/backups
+packages/db/content/*
+!packages/db/content/todo-example
+packages/db/content/todo-example/*
+!packages/db/content/todo-example/manifest.json
+!packages/db/content/todo-example/data.json
+
+# Generated release artifacts
+releases
+
+# Private release runtime configuration
+runtime-env

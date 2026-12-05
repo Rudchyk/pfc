@@ -49,3 +49,9 @@ coverage/
 /packages/db/content/todo-example/*
 !/packages/db/content/todo-example/manifest.json
 !/packages/db/content/todo-example/data.json
+
+# Generated release artifacts
+/releases/
+
+# Private release runtime configuration
+/runtime-env/

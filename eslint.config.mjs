@@ -10,6 +10,8 @@ export default defineConfig([
   globalIgnores([
     '**/node_modules/**',
     '**/dist/**',
+    'releases/**',
+    'runtime-env/**',
     '**/build/**',
     '**/coverage/**',
     '**/vendor/**',
@@ -21,6 +23,8 @@ export default defineConfig([
     '**/next-env.d.ts',
     '**/.vercel/**',
     '**/.turbo/**',
+    'packages/db/backups/**',
+    'packages/db/content/**',
   ]),
   {
     files: ['**/*.{js,jsx,mjs,cjs}'],

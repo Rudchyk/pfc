@@ -77,3 +77,25 @@ test('ordinary backup and status retain existing options and reject unrelated fl
     /Unexpected --confirm/,
   );
 });
+
+test('persistent staging requires matching migration confirmation and accepts only same-environment restore', () => {
+  assert.doesNotThrow(() =>
+    validateDatabaseOperationOptions('backup', 'pfc_staging', {
+      'for-migration': true,
+      confirm: 'pfc_staging',
+    }),
+  );
+  assert.throws(() =>
+    validateDatabaseOperationOptions('backup', 'pfc_staging_test', {
+      'for-migration': true,
+      confirm: 'pfc_staging_test',
+    }),
+  );
+  assert.throws(() => validateDatabaseOperationOptions('migrate', 'pfc_staging', {}));
+  assert.throws(() =>
+    validateDatabaseOperationOptions('restore', 'pfc_staging_test', {
+      confirm: 'pfc_staging_test',
+      file: 'pfc_staging_2026-12-04T08-28-04-981Z_c4d2a520-0b7f-4ea8-8209-123207b52599.dump',
+    }),
+  );
+});

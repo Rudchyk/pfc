@@ -1,7 +1,11 @@
 import { loadContentPackage, parseContentInvocation } from '../src/content-package.ts';
 import { runContentImport } from '../src/content-import.ts';
 import { withVerifiedDatabase } from '../src/operations.ts';
-import { DatabaseOperationError, resolveLocalTarget } from '../src/target.ts';
+import {
+  assertStagingContentTarget,
+  DatabaseOperationError,
+  resolveLocalTarget,
+} from '../src/target.ts';
 
 try {
   const invocation = parseContentInvocation(process.argv.slice(2));
@@ -11,6 +15,7 @@ try {
     console.log('[PASS] content validate');
   } else {
     const target = resolveLocalTarget(invocation.db, process.env);
+    if (invocation.command !== 'plan') assertStagingContentTarget(target.name);
     const report = await withVerifiedDatabase(target, (database) =>
       runContentImport(database, content, invocation.command),
     );

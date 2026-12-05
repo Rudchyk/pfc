@@ -23,6 +23,10 @@
 - Before linting, configuring quality checks, or committing changes, follow
   [Linting and Git Hooks](docs/agents/linting.md).
 
+## Build Readiness and Artifacts
+
+- Before build, pull request or merge verification, run the project-wide quality gate `pnpm check`. Follow [Build and Runtime](docs/agents/build.md) for the gate, isolated target-compatible builds and artifact verification.
+
 ## Environment Configuration
 
 - Before proposing or implementing any environment configuration changes, follow the [Environment Configuration](docs/agents/environment.md) rules.

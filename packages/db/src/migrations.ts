@@ -1,5 +1,6 @@
 import { QueryTypes, type Sequelize, type Transaction } from 'sequelize';
 
+import { isPristineInitialDatabase } from './initial-migration.ts';
 import { withDatabaseOperationLock } from './database-operation-lock.ts';
 import { verifyMigrationBackup } from './migration-backup.ts';
 import {
@@ -109,6 +110,7 @@ export async function migrate(
   return withDatabaseOperationLock(database, () =>
     runMigrationFlow(target.name, {
       status: () => migrationStatus(database),
+      isPristineInitialDatabase: () => isPristineInitialDatabase(database),
       verifyBackup: (status) => verifyMigrationBackup(database, target, status, backupDirectory),
       apply: async () => {
         const status = await migrationStatus(database);

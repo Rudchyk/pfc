@@ -1,6 +1,11 @@
 import { parseArgs } from 'node:util';
 
-import { DatabaseOperationError, resolveLocalTarget, type DatabaseTarget } from './target.ts';
+import {
+  DatabaseOperationError,
+  isLocalTestDatabaseName,
+  resolveLocalTarget,
+  type DatabaseTarget,
+} from './target.ts';
 
 export function resolveIntegrationTarget(argv: string[], env: NodeJS.ProcessEnv): DatabaseTarget {
   const { values, tokens } = parseArgs({
@@ -15,8 +20,7 @@ export function resolveIntegrationTarget(argv: string[], env: NodeJS.ProcessEnv)
     tokens.filter((token) => token.kind === 'option').length !== 1 ||
     !name ||
     name.trim() !== name ||
-    !/^pfc_test(?:_[a-z0-9_]+)?$/.test(name) ||
-    name.length > 63
+    !isLocalTestDatabaseName(name)
   ) {
     throw new DatabaseOperationError('Explicit test-only --db is required.');
   }

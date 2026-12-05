@@ -5,6 +5,7 @@
 - Use Node's built-in test runner for pure logic and DB-free guards. Keep unit files beside the relevant source with the `.unit.test.ts` or `.unit.test.mjs` suffix.
 - Use Vitest, jsdom and React Testing Library for React Client Components. Use `.component.test.tsx` and explicit include patterns.
 - Reserve `.integration.test.ts` for real PostgreSQL integration tests and Playwright `.spec.ts` for browser end-to-end tests. Keep these outside unit/component discovery.
+- Release-level E2E must use an explicitly selected isolated staging-test runtime and its separate schema-only test database; do not use the staging manual-acceptance or production DB. Provision and clean fixtures only under test authorization, and stop other writers before integration runs.
 - Unit and component tests MUST NOT require database connections, secrets, real network requests, a running application or a production build. Do not load environment files. Mock external boundaries; do not invoke Server Actions or persistence from component tests.
 - Keep synthetic fixtures deterministic and independent of application seeds, real CMS content and user data. Use the smallest data set that demonstrates the behavior.
 
@@ -21,7 +22,7 @@
 
 ## PostgreSQL integration
 
-- Require separate owner DB authorization and an explicit local test-only target using the actual project's prefix (`<project>`) via `pnpm test:integration --db=<project>_test` (or an explicitly provisioned `<project>_test_<suffix>`). Never fall back to working credentials. Verify actual database identity before any test operation.
+- Require separate owner DB authorization and an explicit local test-only target using the actual project's prefix (`<project>`) via `pnpm test:integration --db=<project>_test` (or an explicitly provisioned `<project>_test_<suffix>`). An explicitly provisioned `<project>_staging_test` uses the same QA file by default; optional `--env=<path>` selects a single file with an exact target or approved QA base `DATABASE_URL`. Never merge profiles or fall back to working credentials. Verify actual database identity before any test operation.
 - Use the persistent test database for the stable integration branch. If an epic requires isolated database verification, explicitly select its temporary integration database using the parent issue suffix (for example, `pnpm test:integration --db=<project>_test_100`). Apply the epic revision's migrations separately; never migrate the persistent test database to an unmerged epic schema. Sub-tasks with divergent migrations or parallel writes require separately approved isolated targets. Follow [Database Configuration and Operations](database.md).
 - Require current migrations and zero application rows before execution. Never automatically create, migrate, seed globally, reset or drop a database. Unexpected data is a blocker, not authorization to erase it.
 - Run sequentially with the shared per-database advisory lock used by migrations and CLI backups; stop other writers and lifecycle operations. Do not acquire an outer lock around a runner that acquires its own lock. Use production persistence services and synthetic fixtures. Roll back or remove only allocated test identities and explicitly owned seeds in finally blocks, even when assertions or setup fail.

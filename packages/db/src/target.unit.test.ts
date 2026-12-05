@@ -3,6 +3,9 @@ import { test } from 'node:test';
 
 import {
   assertIdentity,
+  assertRestoreEnvironment,
+  assertStagingContentTarget,
+  requiresMigrationBackup,
   branchDatabaseName,
   maintenanceTarget,
   resolveLocalTarget,
@@ -10,13 +13,14 @@ import {
 
 const env = {
   DATABASE_URL: 'postgresql://postgres:dummy@127.0.0.1:5432/pfc',
-  TEST_DATABASE_URL: 'postgresql://tester:dummy@localhost:5433/pfc_test',
 };
 
 test('explicit local targets select the corresponding profile', () => {
   assert.equal(resolveLocalTarget('pfc', env).name, 'pfc');
   assert.equal(resolveLocalTarget('pfc_dev_sample', env).name, 'pfc_dev_sample');
-  const target = resolveLocalTarget('pfc_test_sample', env);
+  const target = resolveLocalTarget('pfc_test_sample', {
+    DATABASE_URL: 'postgresql://tester:dummy@localhost:5433/pfc_test',
+  });
   assert.equal(target.user, 'tester');
   assert.equal(target.port, 5433);
   assert.equal(target.host, '127.0.0.1');
@@ -92,4 +96,69 @@ test('branch database names follow the issue-linked Git convention', () => {
   const target = resolveLocalTarget(branchDatabaseName('feat/11-todo-crud'), env);
   assert.equal(target.user, 'postgres');
   assert.equal(new URL(target.url).pathname, '/pfc_dev_11');
+});
+
+test('staging uses exact local credentials or its approved family base without crossing QA', () => {
+  const staging = { DATABASE_URL: 'postgresql://stage:dummy@localhost/pfc_staging' };
+  const qa = { DATABASE_URL: 'postgresql://qa:dummy@127.0.0.1/pfc_staging_test' };
+  assert.equal(resolveLocalTarget('pfc_staging', staging).user, 'stage');
+  assert.equal(resolveLocalTarget('pfc_staging_test', qa).user, 'qa');
+  const qaBase = { DATABASE_URL: 'postgresql://tester:dummy@localhost/pfc_test' };
+  assert.equal(resolveLocalTarget('pfc_staging', env).user, 'postgres');
+  assert.equal(resolveLocalTarget('pfc_staging_test', qaBase).user, 'tester');
+  assert.throws(() => resolveLocalTarget('pfc_staging_test', env));
+  assert.throws(() => resolveLocalTarget('pfc_staging', qaBase));
+  assert.throws(() => resolveLocalTarget('pfc_prod', env));
+  assert.throws(() =>
+    resolveLocalTarget('pfc_prod', { DATABASE_URL: 'postgresql://stage:dummy@localhost/pfc_prod' }),
+  );
+  assert.throws(() => resolveLocalTarget('pfc_staging', qa));
+  assert.throws(() => resolveLocalTarget('pfc_staging_test', staging));
+  assert.throws(() => resolveLocalTarget('pfc_test', staging));
+  assert.throws(() =>
+    resolveLocalTarget('pfc_staging', { STAGING_DATABASE_URL: staging.DATABASE_URL }),
+  );
+  assert.equal(
+    resolveLocalTarget('pfc_dev_17', {
+      DATABASE_URL: 'postgresql://dev:dummy@localhost/pfc_dev_17',
+    }).name,
+    'pfc_dev_17',
+  );
+  assert.throws(() =>
+    resolveLocalTarget('pfc_dev_18', {
+      DATABASE_URL: 'postgresql://dev:dummy@localhost/pfc_dev_17',
+    }),
+  );
+  assert.equal(requiresMigrationBackup('pfc_staging'), true);
+  assert.equal(requiresMigrationBackup('pfc_staging_test'), false);
+  assert.throws(() => assertStagingContentTarget('pfc_staging_test'));
+  assert.doesNotThrow(() => assertStagingContentTarget('pfc_staging'));
+  assert.throws(() => assertRestoreEnvironment('pfc_staging', 'pfc_staging_test'));
+  assert.throws(() => assertRestoreEnvironment('pfc_staging', 'pfc_dev_17'));
+  assert.throws(() => assertRestoreEnvironment('pfc', 'pfc_staging'));
+  assert.doesNotThrow(() => assertRestoreEnvironment('pfc_staging', 'pfc_staging'));
+});
+
+test('staging family resolution preserves the maintenance target and rejects unsafe URLs', () => {
+  for (const [name, profile] of [
+    ['pfc_staging', 'pfc'],
+    ['pfc_staging_test', 'pfc_test'],
+  ]) {
+    const target = resolveLocalTarget(name, {
+      DATABASE_URL: 'postgresql://admin:dummy@localhost:5433/' + profile,
+    });
+    assert.equal(target.name, name);
+    assert.equal(target.user, 'admin');
+    assert.equal(target.port, 5433);
+    assert.equal(new URL(target.url).pathname, '/' + name);
+    assert.equal(new URL(maintenanceTarget(target).url).pathname, '/postgres');
+    for (const DATABASE_URL of [
+      'postgresql://admin:dummy@example.org/' + profile,
+      'postgresql://admin:dummy@localhost/pfc_prod',
+      'postgresql://admin:dummy@host.docker.internal/' + profile,
+      'postgresql://admin:dummy@localhost/' + profile + '?host=remote',
+      '',
+    ])
+      assert.throws(() => resolveLocalTarget(name, { DATABASE_URL }));
+  }
 });
