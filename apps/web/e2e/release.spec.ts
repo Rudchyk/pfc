@@ -13,90 +13,104 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
     if (new URL(route.request().url()).origin !== origin) await route.abort();
     else await route.continue();
   });
-  const heading = page.getByRole('heading', { name: 'Project Foundation Canon' });
+  // Streamed content may temporarily exist outside the active main landmark.
+  const main = page.getByRole('main');
+  const banner = page.getByRole('banner');
+  const heading = main.getByRole('heading', { name: 'Project Foundation Canon', exact: true });
+  const emptyState = main.getByText('Задач поки немає. Додайте першу.', { exact: true });
+  const taskList = main.getByRole('list', { name: 'Список задач', exact: true });
   const home = async () => {
     await page.goto('/');
     await expect(heading).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Мої задачі' })).toBeVisible();
+    await expect(main.getByRole('heading', { name: 'Мої задачі', exact: true })).toBeVisible();
   };
   await test.step('verify synthetic target marker before any browser write and create TODO', async () => {
     await home();
-    await expect(page.getByText('Задач поки немає. Додайте першу.')).toBeVisible();
-    await page.getByRole('button', { name: 'Додати задачу' }).click();
+    await expect(emptyState).toBeVisible();
+    await main.getByRole('button', { name: 'Додати задачу', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Нова задача' });
     await dialog.getByRole('textbox', { name: 'Назва задачі' }).fill(title);
     await dialog.getByRole('combobox', { name: 'Категорія' }).click();
     await page.getByRole('option', { name: marker, exact: true }).click();
     await dialog.getByRole('button', { name: 'Зберегти' }).click();
-    await expect(page.getByText(title, { exact: true })).toBeVisible();
+    await expect(taskList.getByText(title, { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByText(title, { exact: true })).toBeVisible();
+    await expect(taskList.getByText(title, { exact: true })).toBeVisible();
   });
   await test.step('edit and complete with persistence', async () => {
-    await page.getByRole('button', { name: 'Редагувати: ' + title }).click();
+    await taskList.getByRole('button', { name: 'Редагувати: ' + title, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Редагувати задачу' });
     await dialog.getByRole('textbox', { name: 'Назва задачі' }).fill(edited);
     await dialog.getByRole('button', { name: 'Зберегти' }).click();
-    await expect(page.getByText(edited, { exact: true })).toBeVisible();
+    await expect(taskList.getByText(edited, { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByText(edited, { exact: true })).toBeVisible();
-    const checkbox = page.getByRole('checkbox', { name: 'Статус задачі: ' + edited });
+    await expect(taskList.getByText(edited, { exact: true })).toBeVisible();
+    const checkbox = taskList.getByRole('checkbox', {
+      name: 'Статус задачі: ' + edited,
+      exact: true,
+    });
     await expect(checkbox).not.toBeChecked();
     // The controlled checkbox updates only after the server mutation completes.
     await checkbox.click();
     await expect(checkbox).toBeChecked();
-    await expect(page.getByText('Виконано 1 із 1')).toBeVisible();
+    await expect(main.getByText('Виконано 1 із 1', { exact: true })).toBeVisible();
     await page.reload();
     await expect(checkbox).toBeChecked();
   });
   await test.step('delete and verify absence after reload', async () => {
-    await page.getByRole('button', { name: 'Видалити: ' + edited }).click();
+    await taskList.getByRole('button', { name: 'Видалити: ' + edited, exact: true }).click();
     await page
       .getByRole('dialog', { name: 'Видалити задачу?' })
       .getByRole('button', { name: 'Видалити', exact: true })
       .click();
-    await expect(page.getByText('Задач поки немає. Додайте першу.')).toBeVisible();
+    await expect(emptyState).toBeVisible();
     await page.reload();
-    await expect(page.getByText('Задач поки немає. Додайте першу.')).toBeVisible();
+    await expect(emptyState).toBeVisible();
   });
   await test.step('responsive navigation, theme and layout', async () => {
-    await expect(page.getByRole('banner')).toBeVisible();
+    await expect(banner).toBeVisible();
     await expect(page.getByRole('contentinfo')).toBeVisible();
     if (testInfo.project.name === 'mobile') {
-      await page.getByRole('button', { name: 'Відкрити меню' }).click();
+      await banner.getByRole('button', { name: 'Відкрити меню', exact: true }).click();
       await page
         .getByRole('navigation', { name: 'Мобільна навігація' })
         .getByRole('link', { name: 'Тема', exact: true })
         .click();
     } else {
-      await page.getByRole('button', { name: 'Демонстрації' }).click();
+      await banner.getByRole('button', { name: 'Демонстрації', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Тема', exact: true }).click();
     }
-    await expect(page.getByRole('heading', { name: 'Демонстрація теми' })).toBeVisible();
-    const dark = page.getByRole('banner').getByRole('button', { name: 'Темна тема' });
+    await expect(
+      main.getByRole('heading', { name: 'Демонстрація теми', exact: true }),
+    ).toBeVisible();
+    const dark = banner.getByRole('button', { name: 'Темна тема', exact: true });
     await dark.click();
     await expect(dark).toHaveAttribute('aria-pressed', 'true');
     await page.reload();
     await expect(dark).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('banner').getByRole('button', { name: 'Світла тема' }).click();
+    await banner.getByRole('button', { name: 'Світла тема', exact: true }).click();
     await page.goto('/demo/layout');
-    await expect(page.getByRole('heading', { name: 'Демонстрація Layout' })).toBeVisible();
-    await page.getByRole('button', { name: 'Довга сторінка' }).click();
-    await expect(page.getByText('Блок 20', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Коротка сторінка' }).click();
-    await expect(page.getByText('Блок 20', { exact: true })).toHaveCount(0);
+    await expect(
+      main.getByRole('heading', { name: 'Демонстрація Layout', exact: true }),
+    ).toBeVisible();
+    await main.getByRole('button', { name: 'Довга сторінка', exact: true }).click();
+    await expect(main.getByRole('heading', { name: 'Блок 20', exact: true })).toBeVisible();
+    await main.getByRole('button', { name: 'Коротка сторінка', exact: true }).click();
+    await expect(main.getByRole('heading', { name: 'Блок 20', exact: true })).toHaveCount(0);
     await expect(page.getByRole('contentinfo')).toBeVisible();
   });
   await test.step('404 and route error recovery', async () => {
     await page.goto('/demo/404');
-    await expect(page.getByRole('heading', { name: 'Сторінку не знайдено' })).toBeVisible();
-    await page.getByRole('link', { name: 'На головну' }).click();
+    await expect(
+      main.getByRole('heading', { name: 'Сторінку не знайдено', exact: true }),
+    ).toBeVisible();
+    await main.getByRole('link', { name: 'На головну', exact: true }).click();
     await expect(heading).toBeVisible();
     await page.goto('/demo/error');
     await expect(
-      page.getByRole('heading', { name: 'Не вдалося завантажити сторінку' }),
+      main.getByRole('heading', { name: 'Не вдалося завантажити сторінку', exact: true }),
     ).toBeVisible();
-    await page.getByRole('link', { name: 'На головну' }).click();
+    await main.getByRole('link', { name: 'На головну', exact: true }).click();
     await expect(heading).toBeVisible();
   });
 });
