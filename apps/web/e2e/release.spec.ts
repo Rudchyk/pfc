@@ -41,7 +41,9 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
     await page.reload();
     await expect(page.getByText(edited, { exact: true })).toBeVisible();
     const checkbox = page.getByRole('checkbox', { name: 'Статус задачі: ' + edited });
-    await checkbox.check();
+    await expect(checkbox).not.toBeChecked();
+    // The controlled checkbox updates only after the server mutation completes.
+    await checkbox.click();
     await expect(checkbox).toBeChecked();
     await expect(page.getByText('Виконано 1 із 1')).toBeVisible();
     await page.reload();
