@@ -1,0 +1,36 @@
+[Unit]
+Description=PFC Web Application (staging)
+After=network.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=pfc-web-staging
+Group=pfc-web-staging
+WorkingDirectory=/srv/pfc/staging/apps/web/current
+Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
+EnvironmentFile=/srv/pfc/staging/shared/config/web.env
+ExecStartPre=/usr/bin/node /usr/local/libexec/pfc/staging/web-preflight.mjs staging
+ExecStart=/usr/bin/node apps/web/server.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pfc-web-staging
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
