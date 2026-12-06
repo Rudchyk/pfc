@@ -215,6 +215,8 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 
 #### Перший bootstrap сервера
 
+Покрокова процедура доставки bootstrap, первинного встановлення та перевірки: [Production deployment runbook](docs/runbooks/production-deploy.md).
+
 Погодьте порт із власником shared host (не лише за відсутністю активного listener: перевірте зарезервовані для інших сервісів порти). Приклад read-only інвентаризації: `sudo ss -ltnp`, `sudo systemctl list-sockets --all --no-pager`, `cat /proc/sys/net/ipv4/ip_local_port_range`. Приклади портів: production 7100, staging 7101. На конкретному сервері погодьте allocation окремо.
 
 Доставте перевірену Git-ревізію `infra/` разом із `.nvmrc` (наприклад, через `git archive` та SSH/SCP) у приватний staging-каталог адміністратора. Виконуйте лише перевірений власником код із довіреної ревізії, не запускайте завантажені з неперевірених джерел скрипти через sudo. З кореня доставленої структури спочатку виконайте read-only перевірку:
