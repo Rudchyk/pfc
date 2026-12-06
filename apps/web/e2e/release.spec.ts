@@ -33,18 +33,16 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
   const heading = main.getByRole('heading', { name: 'Project Foundation Canon', exact: true });
   const emptyState = main.getByText('Задач поки немає. Додайте першу.', { exact: true });
   const taskList = main.getByRole('list', { name: 'Список задач', exact: true });
-  const home = async () => {
+  await test.step('verify synthetic target marker before any browser write and create TODO', async () => {
     await page.goto('/');
+    // The consent modal hides the background landmarks from the accessibility tree.
+    // Resolve consent before asserting the main content, regardless of hydration timing.
+    const consent = page.getByRole('dialog', { name: 'Згода на аналітику' });
+    await expect(consent).toBeVisible();
+    await consent.getByRole('button', { name: 'Дозволити аналітику' }).click();
+    await expect(consent).toBeHidden();
     await expect(heading).toBeVisible();
     await expect(main.getByRole('heading', { name: 'Мої задачі', exact: true })).toBeVisible();
-  };
-  await test.step('verify synthetic target marker before any browser write and create TODO', async () => {
-    await home();
-    await page
-      .getByRole('dialog', { name: 'Згода на аналітику' })
-      .getByRole('button', { name: 'Дозволити аналітику' })
-      .click();
-    await expect(page.getByRole('dialog', { name: 'Згода на аналітику' })).toBeHidden();
     await expect(emptyState).toBeVisible();
     await main.getByRole('button', { name: 'Додати задачу', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Нова задача' });
