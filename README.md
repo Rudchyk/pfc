@@ -194,6 +194,53 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 
 Це не деплой і не CI/CD. Загальний план: [Linux Build Implementation Plan](docs/plans/linux-build.md).
 
+### Production: systemd service Web
+
+План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний production unit; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #55).
+
+Передумови на погодженому Linux/amd64-сервері: сумісні системні бібліотеки, systemd і Node версії з `.nvmrc` за шляхом `/usr/bin/node`; окремий непривілейований користувач і група `pfc-web` без інтерактивного входу; погоджений вільний loopback-порт. Обліковий запис застосунку має лише читацький доступ до артефакту, його батьківських каталогів, unit і preflight; не може змінювати `current`, інфраструктуру або env-файл. Не надавайте йому sudo. Операції з БД та production-сервером погоджуються окремо.
+
+| Призначення                                                 | Шлях                                       |
+| ----------------------------------------------------------- | ------------------------------------------ |
+| Незмінні розпаковані релізи Web                             | `/srv/pfc/apps/web/releases/<release-id>/` |
+| Активний реліз (symlink, керований deployment-користувачем) | `/srv/pfc/apps/web/current`                |
+| Майбутнє сховище infra-ревізій (незалежне від релізів)      | `/srv/pfc/infra/revisions/<revision-id>/`  |
+| Приватна конфігурація (root-owned, mode `0600`)             | `/srv/pfc/shared/config/web.env`           |
+| Встановлений unit (root-owned, mode `0644`)                 | `/etc/systemd/system/pfc-web.service`      |
+| Встановлений preflight (root-owned, mode `0644`)            | `/usr/local/libexec/pfc/web-preflight.mjs` |
+
+Зберігайте обидва Git-керовані файли з `infra/systemd/` однієї погодженої infra-ревізії. Встановлюйте їх разом, не редагуйте встановлені копії вручну. Для кожного іншого застосунку додається власний unit, runtime-конфігурація та release/entrypoint контракт; не копіюйте Web-specific перевірку PostgreSQL до сервісів без БД.
+
+Створіть `web.env` безпосередньо у захищеному каталозі сервера, використовуючи лише погоджені runtime-ключі. Нижче синтетичний приклад, не готові credentials і не призначення порту на Shared:
+
+```dotenv
+PORT=7100
+DATABASE_URL=postgresql://<runtime-role>:<encoded-password>@127.0.0.1:5432/pfc_prod
+```
+
+Unit встановлює `NODE_ENV=production` та `HOSTNAME=127.0.0.1`; preflight відхиляє перевизначення цих значень, відсутній/неправильний порт, `SMOKE_MODE` та URL іншої БД. Він не підключається до PostgreSQL та не виводить значення env. systemd завантажує приватний файл перед стартом непривілейованого процесу. Перевірка URL не створює і не мігрує БД. Сервіс перезапускається після збою з паузою 5 секунд і обмеженням частоти; ручний stop залишається зупинкою. Вивід — journal. Реліз доступний лише для читання; якщо функціонал потребує runtime-cache або uploads, погодьте конкретний зовнішній writable path та перевірте його під hardening, не відкривайте запис до всього релізу.
+
+Для першої ручної інсталяції в окремо погодженому середовищі: перевірте checksum і revision готового артефакту, розпакуйте в новий каталог, перевірте права, entrypoint і assets, створіть `current` на цей реліз. Після погодження встановіть обидва файли з перевіреного checkout/infra package та виконайте валідацію до активації:
+
+```bash
+sudo install -D -o root -g root -m 0644 infra/systemd/web-preflight.mjs /usr/local/libexec/pfc/web-preflight.mjs
+sudo install -D -o root -g root -m 0644 infra/systemd/pfc-web.service /etc/systemd/system/pfc-web.service
+sudo systemd-analyze verify /etc/systemd/system/pfc-web.service
+```
+
+Лише після успішної валідації і окремого погодження старту:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl start pfc-web.service
+systemctl is-active pfc-web.service
+systemctl show pfc-web.service -p MainPID -p User -p WorkingDirectory -p Restart
+sudo journalctl -u pfc-web.service -n 50 --no-pager
+curl --fail --max-time 10 http://127.0.0.1:7100/demo
+```
+
+У curl використайте фактично погоджений порт. Перевірте loopback bind через `ss -ltnp` та фактичний шлях процесу через `/proc/<MainPID>/cwd` (Next.js може змінити cwd на каталог `apps/web` усередині артефакту); порівняйте з розв'язаним `current`. HTTP-відповідь `/demo` перевіряє лише Web runtime, а не готовність БД. Не публікуйте журнал із приватними даними. Для погодженої перевірки життєвого циклу використовуйте `sudo systemctl stop pfc-web.service`, `start` і `restart` та перевіряйте статус/HTTP після кожного запуску. `sudo systemctl enable pfc-web.service` застосовуйте лише після приймання автоматичного старту. Не змінюйте `current` або unit під час роботи без погодженої процедури активації та відновлення.
+
 ### Середовища застосунку та локальна staging БД
 
 Один артефакт використовується для staging і production. Кожне середовище має незалежний env-файл з однаковими назвами змінних. Не потрібні `APP_ENV` або окремі назви URL для кожного середовища.
