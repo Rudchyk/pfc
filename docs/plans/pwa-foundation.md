@@ -6,7 +6,7 @@ This is an optional implementation blueprint, not unconditional agent policy. Us
 
 ## Prerequisites
 
-- Confirm the approved web foundation, deployment origin and base path, supported mobile/desktop browsers, and product identity (name, colors, icon source, language). Use the actual product brand rather than the PFC demo mark.
+- Complete the [Web Foundation](web-foundation.md) basic web identity (SVG favicon, compatibility ICO and Apple touch icon). Reuse the existing source artwork and metadata; these are required independently of PWA. Confirm the approved web foundation, deployment origin and base path, supported mobile/desktop browsers, and product identity (name, colors, icon source, language). Use the actual product brand rather than the PFC demo mark.
 - Use HTTPS in deployed environments; localhost and loopback are suitable for local verification. A phone accessing an ordinary HTTP LAN address is not equivalent to localhost. Use an approved HTTPS test origin for physical-device checks; do not expose a DB-backed local runtime publicly.
 - Agree on offline behavior and the service worker scope, update and removal strategy before implementing. A worker is optional for a manifest-only install experience. Consider authentication, shared origins, private routes and data sensitivity explicitly. Do not assume PWA installation authorizes notifications, analytics or other permissions.
 
@@ -16,7 +16,7 @@ This is an optional implementation blueprint, not unconditional agent policy. Us
 
 Use the framework's native manifest support (Next.js `app/manifest.ts` or `app/manifest.webmanifest`). Set a stable `id`, `name`, `short_name`, `description`, `lang`, `start_url`, `scope`, `display: standalone`, `background_color`, `theme_color`, and icon array. Resolve paths against the actual deployment; avoid launch URLs containing tracking IDs, secrets or transient state. Do not change identity or scope on routine releases. Omit related native app preference unless specifically selected. Confirm all public pages reference the manifest and that it and its assets are served with correct types without authentication or redirects.
 
-Provide opaque or appropriate transparent PNGs at 192 × 192 and 512 × 512 for ordinary icons, a separately designed maskable PNG (512 × 512 in the reference) with an opaque background and essential artwork inside the central circular safe zone of radius 40% of icon width, and an Apple touch icon (180 × 180 in the reference). Preserve existing browser favicon; keep source artwork and derivative assets version-controlled. Verify dimensions, visual cropping and contrast rather than simply declaring a size in JSON. Optional screenshots and shortcuts require a product decision; avoid placeholder marketing assets.
+Provide opaque or appropriate transparent PNGs at 192 × 192 and 512 × 512 for ordinary icons, a separately designed maskable PNG (512 × 512 in the reference) with an opaque background and essential artwork inside the central circular safe zone of radius 40% of icon width, derived from the same approved source artwork. Reuse the Web Foundation Apple touch icon and both favicons without relocating them to PWA-specific storage or duplicating metadata; keep source artwork and derivative assets version-controlled. Verify dimensions, visual cropping and contrast rather than simply declaring a size in JSON. Optional screenshots and shortcuts require a product decision; avoid placeholder marketing assets.
 
 ### 2. Mobile-first installation
 
@@ -42,6 +42,7 @@ Use the existing build/runtime pipeline. The standalone artifact must contain th
 
 Suggested acceptance criteria (adapt before implementation):
 
+- [ ] Independent Web Foundation identity unit/E2E checks remain valid with service workers blocked. PWA unit tests verify the declared icon set, purposes and actual PNG signatures/dimensions; PWA E2E checks the manifest and served PWA files separately.
 - [ ] Manifest and all assets return successfully with correct MIME and measured dimensions; `id`, `start_url`, `scope` and display are consistent with the actual deployment.
 - [ ] Android/Chromium native install action or manual menu and iOS Safari manual installation are verified on supported physical devices; launch from icon is standalone, readable and responsive.
 - [ ] Native prompt is user-driven, single-use, dismissible; manual guidance works when unavailable, and action is absent in standalone mode.

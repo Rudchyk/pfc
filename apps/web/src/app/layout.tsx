@@ -5,16 +5,13 @@ import type { ReactNode } from 'react';
 
 import { SiteFooter } from '@/components/layout/SiteFooter';
 import { SiteHeader } from '@/components/layout/SiteHeader';
+import { webIdentity } from '@/config/identity';
 import { AppProviders } from '@/providers/AppProviders';
 import { GlobalErrorDemo } from '@/components/feedback/GlobalErrorDemo';
 
 import './globals.css';
 
-export const metadata: Metadata = {
-  title: 'PFC',
-  description: 'Project Foundation Canon',
-  icons: { icon: '/mark.svg', apple: '/pwa/apple-touch-icon.png' },
-};
+export const metadata: Metadata = webIdentity;
 
 export const viewport: Viewport = { themeColor: '#1976d2' };
 

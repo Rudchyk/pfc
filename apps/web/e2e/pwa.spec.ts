@@ -35,6 +35,7 @@ test('PWA manifest, installation guide, offline fallback and online recovery', a
   expect(manifestHref).toBe('/manifest.webmanifest');
   const response = await page.request.get(manifestHref!);
   expect(response.ok()).toBe(true);
+  expect(response.headers()['content-type']).toContain('application/manifest+json');
   const manifest = await response.json();
   expect(manifest).toMatchObject({
     id: '/',
@@ -43,6 +44,11 @@ test('PWA manifest, installation guide, offline fallback and online recovery', a
     display: 'standalone',
     short_name: 'PFC',
   });
+  expect(manifest.icons).toEqual([
+    { src: '/pwa/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/pwa/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/pwa/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ]);
   for (const icon of manifest.icons as { src: string; sizes: string; purpose: string }[]) {
     const image = await page.request.get(icon.src);
     expect(image.ok()).toBe(true);
@@ -50,11 +56,6 @@ test('PWA manifest, installation guide, offline fallback and online recovery', a
     const bytes = await image.body();
     expect(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`).toBe(icon.sizes);
   }
-  expect(manifest.icons.map((icon: { purpose: string }) => icon.purpose)).toContain('maskable');
-  const apple = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href');
-  const touch = await page.request.get(apple!);
-  expect(touch.ok()).toBe(true);
-  expect((await touch.body()).readUInt32BE(16)).toBe(180);
   const worker = await page.request.get('/sw.js');
   expect(worker.headers()['cache-control']).toContain('no-store');
   await expect

@@ -27,6 +27,8 @@ If MUI is selected, install the material, Next.js integration and required Emoti
 
 Provide light, dark and system options, persist user selection, and use theme tokens. Prefer neutral defaults and system fonts until branding is specified.
 
+Establish the basic web identity for every application implementing this foundation, including applications without PWA support. Use the approved product identity or a neutral reference mark before final branding. Keep a single editable square SVG source and version-controlled derivatives; do not leave framework starter icons. Provide a scalable SVG favicon, a compatibility `favicon.ico` containing actual 16 × 16, 32 × 32 and 48 × 48 frames, and an Apple touch icon PNG (180 × 180). Register both favicons and the Apple icon in global metadata with correct URLs, types and sizes; ensure they remain available on all normal routes regardless of whether a manifest or service worker exists. Use either the framework's file convention or explicit metadata, not duplicate conflicting declarations. The PFC reference uses `public/mark.svg`, `public/favicon.ico`, `public/apple-touch-icon.png` and root metadata. Configure product branding through the same source artwork for all sizes. PWA install icons and manifest are optional extensions described in [PWA Foundation](pwa-foundation.md).
+
 ### 3. Implement the application shell
 
 Create a semantic header, main and footer. Use a flex-based viewport-height shell so the footer stays at the bottom on short pages and follows long content without overlay.
@@ -59,6 +61,7 @@ Document actual developer commands and optional demonstration URLs in the projec
 Suggested acceptance criteria, adapted to the approved scope:
 
 - [ ] Frozen installation succeeds; scoped lint, typecheck and formatting pass.
+- [ ] DB-free unit tests verify the actual global metadata contract, source SVG, ICO directory/frame sizes and Apple PNG signature/dimensions. Dedicated release E2E on desktop/mobile verifies the actual head links on representative routes, HTTP 200 without redirects, correct MIME and image dimensions/content, independently of service-worker registration. Manually verify recognizability at tab size and actual device/bookmark presentation.
 - [ ] Development server renders without hydration errors; themes persist and respect system preference.
 - [ ] Desktop navigation and mobile drawer work, including active routes, close behavior, Escape and responsive layout.
 - [ ] Short and long pages place the footer correctly.
@@ -66,3 +69,9 @@ Suggested acceptance criteria, adapted to the approved scope:
 - [ ] Optional demonstration routes are documented and isolated from normal product behavior.
 - [ ] If deployment is in scope, production build, standalone startup and static assets are verified, including selected demonstration routes.
 - [ ] Unexecuted checks are explicitly reported as NOT RUN or BLOCKED; no generated output or temporary fixtures are tracked.
+
+## References
+
+- [Next.js app icons](https://nextjs.org/docs/app/api-reference/file-conventions/metadata/app-icons)
+- [Next.js metadata icons](https://nextjs.org/docs/app/api-reference/functions/generate-metadata#icons)
+- [MDN: link relations](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/rel)
