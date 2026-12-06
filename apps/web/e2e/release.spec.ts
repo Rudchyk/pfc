@@ -13,6 +13,10 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
     if (new URL(route.request().url()).origin !== origin) await route.abort();
     else await route.continue();
   });
+  // Keep product lifecycle checks independent of optional analytics consent.
+  await page.route('**/api/analytics/config', (route) =>
+    route.fulfill({ json: { mode: 'disabled' } }),
+  );
   // Streamed content may temporarily exist outside the active main landmark.
   const main = page.getByRole('main');
   const banner = page.getByRole('banner');
