@@ -1,6 +1,13 @@
 export const globalErrorDemoPath = '/demo/global-error';
 
-export const demoNavigation = [
+type DemoNavigationItem = {
+  href: string;
+  label: string;
+  description: string;
+  document?: boolean;
+};
+
+export const demoNavigation: readonly DemoNavigationItem[] = [
   {
     href: '/demo/envs',
     label: 'Змінні середовища',
@@ -51,4 +58,16 @@ export const demoNavigation = [
     label: 'PWA',
     description: 'Встановлення застосунку та відновлення після втрати мережі.',
   },
-] as const;
+  {
+    href: '/robots.txt',
+    label: 'robots.txt',
+    description: 'Правила сканування сайту пошуковими роботами.',
+    document: true,
+  },
+  {
+    href: '/sitemap.xml',
+    label: 'sitemap.xml',
+    description: 'XML-карта дозволених до індексації сторінок.',
+    document: true,
+  },
+];

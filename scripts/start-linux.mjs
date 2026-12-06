@@ -139,6 +139,7 @@ export async function startLinux(
   const name = options.release ?? latestRelease(root, releasesDir, app.name);
   const release = await verifyRelease(root, name, releasesDir, app.name);
   const runtime = runtimeEnvironment(root, options.env, app.name);
+  const profile = options.env === undefined ? 'smoke' : 'explicit';
   const env = { ...process.env };
   delete env.DATABASE_URL;
   delete env.SMOKE_MODE;
@@ -162,7 +163,7 @@ export async function startLinux(
     '--label',
     'pfc.release.sha256=' + release.digest,
     '--label',
-    'pfc.release.profile=' + (options.env === undefined ? 'smoke' : 'explicit'),
+    'pfc.release.profile=' + profile,
     '--label',
     'pfc.release.port=' + options.port,
     '--publish',
@@ -194,11 +195,7 @@ export async function startLinux(
   ];
   console.log('[PASS] Release verified: ' + release.revision + ' (' + app.name + '/' + name + ')');
   console.log(
-    'Starting http://127.0.0.1:' +
-      options.port +
-      ' (runtime: ' +
-      (options.env === undefined ? 'smoke' : 'explicit env file') +
-      '). Ctrl+C to stop.',
+    'Starting http://127.0.0.1:' + options.port + ' (runtime: ' + profile + '). Ctrl+C to stop.',
   );
   run(dockerArgs, { cwd: root, env });
 }

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { parseStartOptions } from './start-linux.mjs';
+import { releaseApp } from './release-apps.mjs';
 
 const labelPrefix = 'pfc.release.';
 const labelKeys = ['app', 'name', 'revision', 'sha256', 'profile', 'port'];
@@ -77,4 +78,34 @@ export function findRuntime(options, run = docker, env = process.env, profile = 
   // Untrusted container labels must never select a path outside canonical release storage.
   parseStartOptions(['--app=' + options.app, '--release=' + data.name]);
   return { id, name: data.name, revision: data.revision, digest: data.sha256 };
+}
+
+// Include absent keys so an unexpected configuration cannot match the selected file.
+export function expectedRuntimeEnvironment(appName, config) {
+  return Object.fromEntries(
+    [...releaseApp(appName).runtimeKeys, 'SMOKE_MODE'].map((key) => [key, config[key] ?? null]),
+  );
+}
+
+// Compare selected runtime keys inside the container; never return values or put secrets in argv.
+export function assertRuntimeEnvironment(id, expected, run = spawnSync) {
+  const result = run(
+    'docker',
+    [
+      'exec',
+      '-i',
+      id,
+      'node',
+      '-e',
+      'const expected=JSON.parse(require("node:fs").readFileSync(0,"utf8"));process.exit(Object.entries(expected).every(([key,value])=>(process.env[key]??null)===value)?0:1)',
+    ],
+    {
+      input: JSON.stringify(expected),
+      shell: false,
+      timeout: 15000,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    },
+  );
+  if (result.error || result.status !== 0)
+    throw new Error('Running runtime configuration does not match the selected test file.');
 }
