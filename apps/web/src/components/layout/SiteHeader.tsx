@@ -119,12 +119,11 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
           Усі демонстрації
         </MenuItem>
         <Divider component="li" />
-        {demoNavigation.map(({ href, label }) => (
+        {demoNavigation.map(({ href, label, document }) => (
           <MenuItem
             key={href}
-            component={Link}
+            {...(document ? { component: 'a' as const } : { component: Link, prefetch: false })}
             href={href}
-            prefetch={false}
             selected={pathname === href}
             aria-current={pathname === href ? 'page' : undefined}
             onClick={closeMenu}
@@ -186,12 +185,13 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
           </List>
           <Divider />
           <List aria-label="Демонстрації">
-            {demoNavigation.map(({ href, label }) => (
+            {demoNavigation.map(({ href, label, document }) => (
               <ListItem key={href} disablePadding>
                 <ListItemButton
-                  component={Link}
+                  {...(document
+                    ? { component: 'a' as const }
+                    : { component: Link, prefetch: false })}
                   href={href}
-                  prefetch={false}
                   selected={pathname === href}
                   aria-current={pathname === href ? 'page' : undefined}
                   onClick={closeDrawer}

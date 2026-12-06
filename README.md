@@ -304,6 +304,8 @@ Unit-, component-, інтеграційні тести, локальні Lightho
 | [/demo/layout](http://localhost:3000/demo/layout)                 | Footer на коротких і довгих сторінках.                   |
 | [/demo/theme](http://localhost:3000/demo/theme)                   | Темізація, кольори та типографіка.                       |
 | [/demo/pwa](http://localhost:3000/demo/pwa)                       | Встановлення PWA, offline fallback та повторна спроба.   |
+| [/robots.txt](http://localhost:3000/robots.txt)                   | Правила сканування пошуковими роботами.                  |
+| [/sitemap.xml](http://localhost:3000/sitemap.xml)                 | XML-карта дозволених до індексації сторінок.             |
 
 Демонстрації PFC призначені для development і production. Навмисні помилки та затримки виконуються лише під час відповідного запиту або дії користувача. Production-перевірку виконуємо окремо перед розгортанням. У реальних продуктах демонстраційні маршрути слід видалити або обмежити доступ до них перед публічним запуском.
 
@@ -637,6 +639,6 @@ pnpm test:linux:lighthouse --seo-preview --port=9999
 
 Опція доступна лише для DB-free loopback-перевірки; використовує той самий артефакт та синтетичний origin, несумісна з `--env`. Аудит перевіряє `/about` та `/about/foundation` у mobile/desktop по три вимірювання. SEO ≥95 — PASS, 90–94 — WARN, <90 — FAIL; невідповідність очікуваної crawlability — FAIL незалежно від оцінки. У звичайному smoke noindex обов'язковий, SEO-оцінка діагностична. Чинні performance/accessibility бюджети не змінюються; для нових SEO-маршрутів окремі бюджети потребують погодження.
 
-`pnpm check` перевіряє fail-closed конфігурацію, узгодженість metadata/JSON-LD/sitemap, безпечну серіалізацію та social image. Для Playwright застосуйте існуючу процедуру staging-test і виконайте E2E з вимкненою індексацією, потім із тими самими явно погодженими тестовими credentials і двома синтетичними SEO-змінними вище у `runtime-env/web.env.e2e`. Зупиняйте runtime перед зміною конфігурації; runner дозволяє позитивний сценарій лише для `pfc_staging_test` і точного `https://pfc.example`. Перевіряються initial HTML, heading, canonical, соціальні метадані, JSON-LD, robots, sitemap, 308/404 та зображення. Після тесту поверніть змінні до вимкненого стану.
+`pnpm check` перевіряє fail-closed конфігурацію, узгодженість metadata/JSON-LD/sitemap, безпечну серіалізацію та social image. Для Playwright застосуйте існуючу процедуру staging-test і виконайте E2E з вимкненою індексацією, потім із тими самими явно погодженими тестовими credentials і двома синтетичними SEO-змінними вище у `runtime-env/web.env.e2e`. Зупиняйте runtime перед зміною конфігурації; runner дозволяє позитивний сценарій лише для `pfc_staging_test` і точного `https://pfc.example`. Перевіряються initial HTML, heading, canonical, соціальні метадані, JSON-LD, robots, sitemap, посилання на SEO-документи в каталозі та адаптивному меню демонстрацій, 308/404 та зображення. Після тесту поверніть змінні до вимкненого стану.
 
 Schema Markup Validator, Rich Results Test (для підтримуваних типів) та Google Search Console застосовуйте лише після окремого погодження; вони не є частиною локальної автоматизованої перевірки.

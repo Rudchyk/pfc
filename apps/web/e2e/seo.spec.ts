@@ -21,7 +21,7 @@ test('SEO metadata, semantic content, JSON-LD, sitemap and response policy', asy
   context,
   baseURL,
   request,
-}) => {
+}, testInfo) => {
   const preview = process.env.PFC_E2E_SEO_PREVIEW;
   expect(['0', '1']).toContain(preview);
   const enabled = preview === '1';
@@ -116,6 +116,43 @@ test('SEO metadata, semantic content, JSON-LD, sitemap and response policy', asy
     await expect(page.locator('head link[rel="canonical"]')).toHaveCount(0);
     await expect(page.locator('script[type="application/ld+json"]')).toHaveCount(0);
   }
+
+  await test.step('SEO documents are reachable from the demo catalog and responsive menu', async () => {
+    for (const [path, label, contentType] of [
+      ['/robots.txt', 'robots.txt', 'text/plain'],
+      ['/sitemap.xml', 'sitemap.xml', 'xml'],
+    ]) {
+      await page.goto('/demo');
+      const catalogLink = page.getByRole('main').getByRole('link', {
+        name: new RegExp('^' + label.replace('.', '\\.') + ' '),
+      });
+      await expect(catalogLink).toBeVisible();
+      await expect(catalogLink).toHaveAttribute('href', path);
+      const mobile = testInfo.project.name === 'mobile';
+      await page
+        .getByRole('banner')
+        .getByRole('button', {
+          name: mobile ? 'Відкрити меню' : 'Демонстрації',
+          exact: true,
+        })
+        .click();
+      const menuLink = mobile
+        ? page
+            .getByRole('navigation', { name: 'Мобільна навігація' })
+            .getByRole('link', { name: label, exact: true })
+        : page.getByRole('menuitem', { name: label, exact: true });
+      await expect(menuLink).toHaveAttribute('href', path);
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (response) => response.url() === local + path && response.request().isNavigationRequest(),
+        ),
+        menuLink.click(),
+      ]);
+      await expect(page).toHaveURL(local + path);
+      expect(response.status()).toBe(200);
+      expect(response.headers()['content-type']).toContain(contentType);
+    }
+  });
 
   const robots = await request.get('/robots.txt', { maxRedirects: 0 });
   expect(robots.status()).toBe(200);
