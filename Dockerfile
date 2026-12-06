@@ -11,6 +11,12 @@ ARG APP_PACKAGE=@pfc/web
 ARG APP_OUTPUT=apps/web/.next/standalone
 ARG APP_ARTIFACT=web-standalone.tar.gz
 RUN --network=none pnpm check && pnpm exec turbo run build --filter="$APP_PACKAGE"
+# Identity is generated only while packaging the exact committed build, not at runtime.
+ARG APP_NAME
+ARG APP_ENTRYPOINT
+ARG SOURCE_REVISION
+ARG RELEASE_ID
+RUN node scripts/write-release-identity.mjs "$APP_OUTPUT" "$APP_ENTRYPOINT" "$APP_NAME" "$SOURCE_REVISION" "$RELEASE_ID"
 RUN mkdir /artifact && tar -czf "/artifact/$APP_ARTIFACT" -C "$APP_OUTPUT" .
 
 # Export one portable tar archive; this is not a production runtime image.

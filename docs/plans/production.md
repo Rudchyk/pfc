@@ -25,3 +25,12 @@ This optional blueprint extends the [Linux build plan](linux-build.md). Adopt co
 Use deterministic isolated checks and target-compatible runtime validation. Test normal and failure behavior, including incorrect configuration, a failed startup, binding, intentional stop, restart policy, journal visibility, and drift. A syntax check is not proof that a service actually starts. Verify that a process runs as its intended account from the intended artifact; health checks must match the app and not access an unapproved database. Confirm application operations requiring writes under the chosen hardening. Record evidence in each issue, not the operator instructions. Keep production operations, real database access and merge/closure subject to separate owner approval.
 
 The PFC reference currently implements the Web unit, its configuration guard and initial host bootstrap; full deployment/infra revision tooling is separate work. See the repository README for concrete prerequisites and operator commands and the [deployment runbook](../runbooks/production-deploy.md) for initial host provisioning and verification.
+
+## HTTP health and artifact identity (#57)
+
+An HTTP application exposes separate process liveness, dependency readiness and immutable release identity endpoints. The deployment workflow checks all three against the intended loopback port and compares the running identity to the selected release before accepting activation. Do not use dependency readiness as a process restart trigger. A non-HTTP worker requires its own explicit health contract.
+
+- Liveness is cheap and independent of database or network dependencies.
+- Readiness fails closed on unavailable or unverified critical dependencies, with a bounded check, bounded concurrency and sanitized responses. DB-free smoke is never deployment-ready. Schema/migration acceptance remains a separate deployment gate.
+- Build-time packaging embeds the application name, full committed source revision and release ID beside the runtime entrypoint, inside the checksummed artifact. Runtime never infers identity from the checkout, environment variables or the active release pointer. Missing or malformed identity is unavailable.
+- Technical endpoints are non-cacheable, contain no secrets or diagnostic internals, and remain private by default. Reverse proxy enforcement belongs to #38; deployment integration belongs to #54; metrics belong to #41. No separate startup probe is needed unless an application introduces a prolonged initialization phase.

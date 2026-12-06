@@ -675,3 +675,27 @@ GA4_MEASUREMENT_ID=G-PFCDEMO01
 Перевірки: `pnpm check` (unit/component); погоджений Linux release та `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999` (ізольована staging-test БД). E2E використовує синтетичну конфігурацію, перехоплює тег та блокує зовнішні запити. Реальні Google-запити не є частиною автоматизованих перевірок.
 
 Перевірка #36 (2026-12-06): `pnpm check` — PASS (142 unit, 13 component); `pnpm build:web` — PASS (native Linux build), smoke HTTP-перевірка standalone output з порожнім, невалідним і dummy ID — PASS. Власник зібрав та запустив канонічний Linux-реліз `7b3a6ffe3e161b2bf21ab29eb62cbdd01cb0dbb7`. Release E2E за наданим логом — PASS (2 desktop, 2 mobile; schema-only baseline відновлено в обох профілях). Lighthouse для вказаної ревізії — WARN (3 desktop PASS, 3 mobile WARN; усі обов’язкові бюджети та цільові оцінки витримано). Медіани mobile TBT для `/`, `/demo`, `/demo/theme`: 255, 289.5, 249.5 мс при діагностичній межі 200 мс. Performance mobile 94–95, desktop 100; accessibility 96–100, CLS 0. Реальні Google-запити та перевірка live property — NOT RUN, потребують окремого погодження.
+
+## HTTP health та ідентичність Web-релізу
+
+Внутрішні маршрути (loopback; публічний доступ має закрити reverse proxy у #38):
+
+| Метод і маршрут       | Успіх | Відмова | Призначення                              |
+| --------------------- | ----- | ------- | ---------------------------------------- |
+| GET /api/health/live  | 200   | —       | HTTP-процес відповідає, незалежно від БД |
+| GET /api/health/ready | 200   | 503     | Доступна й перевірена критична БД        |
+| GET /api/version      | 200   | 503     | Вбудовані app, revision та release       |
+
+Усі відповіді мають `Cache-Control: no-store`. Readiness використовує окреме read-only підключення з лімітом 750 мс на connect і query, один активний probe на процес, внутрішній TTL 1 с і HTTP deadline 2 с. Помилка БД не є причиною рестарту служби. Smoke без БД повертає 503 на readiness; readiness не замінює перевірку міграцій.
+
+`pnpm build:linux` пакує `apps/web/release.json` всередині standalone-архіву з повним Git SHA та ID директорії релізу. Файл не потребує Git або runtime-конфігурації. Звичайний native build не містить production identity, тому version закономірно повертає 503.
+
+Після запуску погодженого DB-free Linux-релізу локально (`pnpm start:linux`):
+
+```bash
+curl -i http://127.0.0.1:3017/api/health/live
+curl -i http://127.0.0.1:3017/api/health/ready
+curl -i http://127.0.0.1:3017/api/version
+```
+
+Очікування: 200, 503, 200 відповідно; `revision` має точно збігатися з `revision.txt`, а `release` — з назвою запущеної директорії релізу. Для перевірки readiness=200 та поведінки при недоступній БД потрібен окремо погоджений ізольований тестовий runtime. Metrics реалізуються в #41, а не тут.

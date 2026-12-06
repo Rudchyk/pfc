@@ -39,13 +39,21 @@ function fixture(t, { dirty = false, tracked = false, failure = false, empty = f
     assert.equal(command, 'docker');
     assert.deepEqual(args.slice(0, 4), ['buildx', 'build', '--platform', 'linux/amd64']);
     assert.equal(args.at(-1), '-');
-    assert.deepEqual(args.slice(4, 10), [
+    assert.deepEqual(args.slice(4, 18), [
       '--build-arg',
       'APP_PACKAGE=@pfc/web',
       '--build-arg',
       'APP_OUTPUT=apps/web/.next/standalone',
       '--build-arg',
       'APP_ARTIFACT=web-standalone.tar.gz',
+      '--build-arg',
+      'APP_NAME=web',
+      '--build-arg',
+      'APP_ENTRYPOINT=apps/web/server.js',
+      '--build-arg',
+      'SOURCE_REVISION=' + revision,
+      '--build-arg',
+      'RELEASE_ID=2026-12-04T12-34-56-789Z_aaaaaaaaaaaa',
     ]);
     assert.equal(typeof options.stdio[0], 'number');
     const output = args[args.indexOf('--output') + 1];
