@@ -10,8 +10,12 @@ import {
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseStartOptions, verifyRelease } from './start-linux.mjs';
-import { findRuntime } from './release-runtime.mjs';
+import { parseStartOptions, runtimeEnvironment, verifyRelease } from './start-linux.mjs';
+import {
+  assertRuntimeEnvironment,
+  expectedRuntimeEnvironment,
+  findRuntime,
+} from './release-runtime.mjs';
 export { findRuntime } from './release-runtime.mjs';
 import {
   diagnosticLimits,
@@ -25,11 +29,7 @@ import {
 } from './lighthouse-policy.mjs';
 
 export function parseAuditOptions(args) {
-  const options = parseStartOptions(args);
-  if (options.env !== undefined) {
-    throw new Error('Only DB-free smoke is supported; --release and --port are optional.');
-  }
-  return options;
+  return parseStartOptions(args);
 }
 
 export function readMeasurement(report, url, profile) {
@@ -199,7 +199,9 @@ export async function auditLinux(
   {
     releasesDir = process.env.RELEASES_DIR,
     runtime = (options) =>
-      findRuntime(options, undefined, undefined, options.seoPreview ? 'seo-preview' : 'smoke'),
+      findRuntime(options, undefined, undefined, options.env === undefined ? 'smoke' : 'explicit'),
+    loadRuntime = runtimeEnvironment,
+    compareEnvironment = assertRuntimeEnvironment,
     gather = collect,
     preflight = async (url) => {
       const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
@@ -210,6 +212,17 @@ export async function auditLinux(
   } = {},
 ) {
   const options = parseAuditOptions(args);
+  const explicit = options.env !== undefined;
+  const config = explicit ? loadRuntime(root, options.env, options.app) : {};
+  if (explicit) {
+    // The explicit audit visits only the public, database-independent pages.
+    // Never accept the working staging or production database.
+    const target = new URL(config.DATABASE_URL ?? 'invalid:');
+    if (target.pathname !== '/pfc_staging_test' || target.hostname !== 'host.docker.internal')
+      throw new Error('Explicit Lighthouse audit requires the isolated staging-test runtime.');
+  }
+  const expected = explicit ? expectedRuntimeEnvironment(options.app, config) : null;
+  const indexable = config.SEO_INDEXABLE === 'true';
   const container = runtime(options);
   const name = options.release ?? container.name;
   const release = await verifyRelease(root, name, releasesDir, options.app);
@@ -230,6 +243,7 @@ export async function auditLinux(
       current.digest !== release.digest
     )
       throw new Error('Running release changed during audit.');
+    if (expected) compareEnvironment(current.id, expected);
   };
   checkRuntime();
   console.log(
@@ -241,7 +255,7 @@ export async function auditLinux(
     revision: release.revision,
     sha256: release.digest,
     app: options.app,
-    runtimeProfile: options.seoPreview ? 'seo-preview' : 'smoke',
+    runtimeProfile: explicit ? 'explicit' : 'smoke',
     target: 'http://127.0.0.1:' + options.port,
     measurement: 'lab',
     host: { node: process.version, platform: process.platform, arch: process.arch },
@@ -250,7 +264,7 @@ export async function auditLinux(
     results: [],
   };
   try {
-    for (const route of options.seoPreview ? seoRoutes : routes) {
+    for (const route of explicit ? seoRoutes : routes) {
       const url = summary.target + route;
       checkRuntime();
       await preflight(url);
@@ -277,7 +291,7 @@ export async function auditLinux(
           });
         }
         // New SEO routes have no approved transfer/performance baseline; do not invent budgets.
-        const seoOnly = options.seoPreview ? summarizeSeo(measurements, true) : null;
+        const seoOnly = explicit ? summarizeSeo(measurements, indexable) : null;
         summary.results.push({
           route,
           profile,

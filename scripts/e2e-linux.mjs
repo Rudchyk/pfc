@@ -14,7 +14,11 @@ import { registerTodoModel } from '../packages/db/src/models/todo.ts';
 import { withVerifiedDatabase } from '../packages/db/src/operations.ts';
 import { runSeed } from '../packages/db/src/seeds.ts';
 import { resolveLocalTarget } from '../packages/db/src/target.ts';
-import { findRuntime } from './release-runtime.mjs';
+import {
+  assertRuntimeEnvironment,
+  expectedRuntimeEnvironment,
+  findRuntime,
+} from './release-runtime.mjs';
 import { parseStartOptions, runtimeEnvironment, verifyRelease } from './start-linux.mjs';
 
 const dbName = 'pfc_staging_test';
@@ -38,24 +42,6 @@ export function resolveE2eTarget(runtime) {
     throw new Error('E2E requires the exact local staging-test database.');
   url.hostname = '127.0.0.1';
   return resolveLocalTarget(dbName, { DATABASE_URL: url.href });
-}
-
-// Compare in the container, with the expected secret via stdin, never argv or output.
-export function assertContainerEnvironment(id, expected, run = spawnSync) {
-  const result = run(
-    'docker',
-    [
-      'exec',
-      '-i',
-      id,
-      'node',
-      '-e',
-      'const expected=require("node:fs").readFileSync(0,"utf8");process.exit(process.env.DATABASE_URL===expected&&!process.env.SMOKE_MODE?0:1)',
-    ],
-    { input: expected, shell: false, timeout: 15000, stdio: ['pipe', 'ignore', 'ignore'] },
-  );
-  if (result.error || result.status !== 0)
-    throw new Error('Running runtime configuration does not match the selected test file.');
 }
 
 async function baseline(database, todos, categories) {
@@ -143,7 +129,7 @@ function reportDirectory(root) {
   return mkdtempSync(join(parent, new Date().toISOString().replaceAll(':', '-') + '_'));
 }
 
-function runBrowser({ root, directory, profile, url, marker, titles, seoPreview }) {
+function runBrowser({ root, directory, profile, url, marker, titles, seoIndexable }) {
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('@playwright/test/package.json')), 'cli.js');
   const env = Object.fromEntries(
@@ -168,7 +154,7 @@ function runBrowser({ root, directory, profile, url, marker, titles, seoPreview 
         PFC_E2E_ORIGINAL: titles[0],
         PFC_E2E_EDITED: titles[1],
         PFC_E2E_REPORT: join(directory, profile),
-        PFC_E2E_SEO_PREVIEW: seoPreview ? '1' : '0',
+        PFC_E2E_SEO_INDEXABLE: seoIndexable ? '1' : '0',
       },
     },
   );
@@ -183,7 +169,7 @@ export async function e2eLinux(
     releasesDir = process.env.RELEASES_DIR,
     runtime = (options) => findRuntime(options, undefined, undefined, 'explicit'),
     loadRuntime = runtimeEnvironment,
-    compareEnvironment = assertContainerEnvironment,
+    compareEnvironment = assertRuntimeEnvironment,
     databaseRun = withVerifiedDatabase,
     browser = runBrowser,
   } = {},
@@ -191,6 +177,7 @@ export async function e2eLinux(
   const options = parseE2eOptions(args);
   const config = loadRuntime(root, options.env, options.app);
   const target = resolveE2eTarget(config);
+  const expected = expectedRuntimeEnvironment(options.app, config);
   const container = runtime(options);
   const name = options.release ?? container.name;
   const release = await verifyRelease(root, name, releasesDir, options.app);
@@ -204,7 +191,7 @@ export async function e2eLinux(
   const checkRuntime = () => {
     if (!isDeepStrictEqual(runtime(options), container))
       throw new Error('Running runtime changed during E2E.');
-    compareEnvironment(container.id, config.DATABASE_URL);
+    compareEnvironment(container.id, expected);
   };
   checkRuntime();
   const url = 'http://127.0.0.1:' + options.port;
@@ -232,7 +219,7 @@ export async function e2eLinux(
             directory,
             profile,
             url,
-            seoPreview: config.SEO_INDEXABLE === 'true',
+            seoIndexable: config.SEO_INDEXABLE === 'true',
           });
           Object.assign(summary.results.at(-1), { status: 'PASS', baseline: 'PASS' });
           console.log('[PASS] ' + profile + ' E2E and schema-only baseline');

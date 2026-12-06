@@ -1,7 +1,7 @@
 import { resolveRuntimeDatabase } from '../packages/db/src/runtime-target.ts';
 
 // Reserved origin for isolated loopback verification; never a live deployment.
-export const seoPreviewEnv = {
+const seoPreviewEnv = {
   SEO_PUBLIC_ORIGIN: 'https://pfc.example',
   SEO_INDEXABLE: 'true',
 };

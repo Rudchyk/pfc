@@ -61,6 +61,7 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
           <Typography
             component={Link}
             href="/"
+            prefetch={false}
             variant="h6"
             color="text.primary"
             sx={{ textDecoration: 'none', fontWeight: 700, flexShrink: 0 }}
@@ -76,6 +77,7 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
             <Button
               component={Link}
               href="/"
+              prefetch={false}
               color={pathname === '/' ? 'primary' : 'inherit'}
               aria-current={pathname === '/' ? 'page' : undefined}
             >
@@ -164,6 +166,7 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
               <ListItemButton
                 component={Link}
                 href="/"
+                prefetch={false}
                 selected={pathname === '/'}
                 aria-current={pathname === '/' ? 'page' : undefined}
                 onClick={closeDrawer}

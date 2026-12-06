@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { assertRuntimeEnvironment } from './release-runtime.mjs';
 import { transferBudgets } from './lighthouse-policy.mjs';
 import {
   auditLinux,
@@ -77,12 +78,13 @@ function fixture(t) {
   return root;
 }
 
-test('accepts optional release and refuses arbitrary URLs, env and unsupported options', () => {
+test('accepts optional release and accepts explicit env and refuses arbitrary URLs and unsupported options', () => {
   assert.deepEqual(parseAuditOptions(args), { app: 'web', release, port: 9999 });
   assert.deepEqual(parseAuditOptions([]), { app: 'web', port: 3017 });
   assert.deepEqual(parseAuditOptions(['--port=9999']), { app: 'web', port: 9999 });
+  assert.equal(parseAuditOptions(['--env=runtime.env']).env, 'runtime.env');
   for (const invalid of [
-    [...args, '--env=staging'],
+    [...args, '--seo-preview'],
     [...args, '--url=https://example.org'],
     [...args, '--app=api'],
     [...args, '--port=9999'],
@@ -306,28 +308,88 @@ test('SEO threshold gates only indexable routes; every crawlability mismatch fai
   assert.equal(summarizeSeo(Array(3).fill(sample(100, 0)), true).status, 'FAIL');
 });
 
-test('SEO preview separately audits two public routes and both profiles', async (t) => {
+const stagingTestUrl = 'postgresql://qa:synthetic@host.docker.internal/pfc_staging_test';
+
+test('explicit environment audits only public routes with the configured indexability', async (t) => {
   const root = fixture(t);
-  let calls = 0;
-  const summary = await auditLinux(root, ['--seo-preview', '--port=9999'], {
-    runtime: (options) => {
-      assert.equal(options.seoPreview, true);
-      return container;
-    },
-    preflight: async () => {},
-    gather: (target, profile) => {
-      calls++;
-      const result = report(target, profile);
-      result.audits['is-crawlable'].score = 1;
-      result.categories.seo.score = 0.95;
-      return result;
-    },
+  for (const enabled of [false, true]) {
+    let calls = 0;
+    let comparisons = 0;
+    const config = {
+      DATABASE_URL: stagingTestUrl,
+      ...(enabled ? { SEO_PUBLIC_ORIGIN: 'https://pfc.example', SEO_INDEXABLE: 'true' } : {}),
+    };
+    const summary = await auditLinux(root, ['--env=runtime.env', '--port=9999'], {
+      loadRuntime: () => config,
+      runtime: (options) => {
+        assert.equal(options.env, 'runtime.env');
+        return container;
+      },
+      compareEnvironment: (containerId, expected) => {
+        comparisons++;
+        assert.equal(containerId, id);
+        assert.equal(expected.DATABASE_URL, stagingTestUrl);
+        assert.equal(expected.SEO_INDEXABLE, enabled ? 'true' : null);
+        assert.equal(expected.SMOKE_MODE, null);
+      },
+      preflight: async () => {},
+      gather: (target, profile) => {
+        calls++;
+        const result = report(target, profile);
+        result.audits['is-crawlable'].score = Number(enabled);
+        result.categories.seo.score = enabled ? 0.95 : 0.63;
+        return result;
+      },
+    });
+    assert.equal(calls, 12);
+    assert.ok(comparisons > calls);
+    assert.equal(summary.status, 'PASS');
+    assert.equal(summary.runtimeProfile, 'explicit');
+    assert.deepEqual(
+      summary.results.map((r) => r.route),
+      ['/about', '/about', '/about/foundation', '/about/foundation'],
+    );
+  }
+});
+
+test('explicit audits refuse other database targets and configuration mismatch before requests', async (t) => {
+  const root = fixture(t);
+  const deps = {
+    runtime: () => container,
+    preflight: () => assert.fail('must not fetch'),
+    gather: () => assert.fail('must not audit'),
+  };
+  await assert.rejects(
+    auditLinux(root, ['--env=runtime.env'], {
+      ...deps,
+      loadRuntime: () => ({ DATABASE_URL: stagingTestUrl.replace('staging_test', 'staging') }),
+    }),
+    /staging-test/,
+  );
+  await assert.rejects(
+    auditLinux(root, ['--env=runtime.env'], {
+      ...deps,
+      loadRuntime: () => ({ DATABASE_URL: stagingTestUrl }),
+      compareEnvironment: () => {
+        throw new Error('mismatch');
+      },
+    }),
+    /mismatch/,
+  );
+});
+
+test('runtime comparison transmits configuration only on stdin, including missing keys', () => {
+  const expected = { DATABASE_URL: stagingTestUrl, SEO_INDEXABLE: null, SMOKE_MODE: null };
+  assertRuntimeEnvironment(id, expected, (cmd, argv, options) => {
+    assert.equal(cmd, 'docker');
+    assert.equal(argv[2], id);
+    assert.ok(!argv.join(' ').includes(stagingTestUrl));
+    assert.deepEqual(JSON.parse(options.input), expected);
+    assert.deepEqual(options.stdio, ['pipe', 'ignore', 'ignore']);
+    return { status: 0 };
   });
-  assert.equal(calls, 12);
-  assert.equal(summary.status, 'PASS');
-  assert.equal(summary.runtimeProfile, 'seo-preview');
-  assert.deepEqual(
-    summary.results.map((r) => r.route),
-    ['/about', '/about', '/about/foundation', '/about/foundation'],
+  assert.throws(
+    () => assertRuntimeEnvironment(id, expected, () => ({ status: 1 })),
+    /does not match/,
   );
 });

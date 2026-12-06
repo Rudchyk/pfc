@@ -22,9 +22,9 @@ test('SEO metadata, semantic content, JSON-LD, sitemap and response policy', asy
   baseURL,
   request,
 }, testInfo) => {
-  const preview = process.env.PFC_E2E_SEO_PREVIEW;
-  expect(['0', '1']).toContain(preview);
-  const enabled = preview === '1';
+  const indexable = process.env.PFC_E2E_SEO_INDEXABLE;
+  expect(['0', '1']).toContain(indexable);
+  const enabled = indexable === '1';
   const local = new URL(baseURL!).origin;
   await context.route('**/*', (route) =>
     new URL(route.request().url()).origin === local ? route.continue() : route.abort(),
