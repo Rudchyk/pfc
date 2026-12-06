@@ -13,6 +13,8 @@ const applications = {
     defaultPort: 3017,
     prepareRuntime: (env) => {
       const target = resolveRuntimeDatabase(env, true);
+      if (env.GA4_MEASUREMENT_ID && env.GA4_MEASUREMENT_ID !== 'G-PFCDEMO01')
+        throw new Error('Only the dummy GA4 ID is permitted in local release runners.');
       if (!target) throw new Error('Explicit runtime configuration requires DATABASE_URL.');
       return { ...env, DATABASE_URL: target.url };
     },
@@ -21,6 +23,7 @@ const applications = {
       'TEST_ROOT_RUNTIME_VAR',
       'TEST_WEB_RUNTIME_VAR',
       'NEXT_TEST_WEB_VAR',
+      'GA4_MEASUREMENT_ID',
     ],
     smokeEnv: {
       SMOKE_MODE: '1',

@@ -590,3 +590,21 @@ Runner вимагає явно вибраний файл з точним `DATABA
 Послідовні Chromium Desktop Chrome / Pixel 7 сценарії перевіряють CRUD із reload, навігацію, тему, layout, 404 та error recovery. Runner тримає спільний DB advisory lock, перевіряє migration ledger і schema-only baseline перед/після кожного профілю, застосовує довідник у контрольованому setup, створює унікальну синтетичну категорію та перевіряє її у браузері до запису. Після тесту видаляє лише TODO з точними власними назвами та категорією, власну категорію і контрольовані сіди. Невідповідність або помилка cleanup блокує подальші тести. Не перезапускайте після аварійного завершення, поки власник не перевірить залишкові fixtures; заборонено blanket cleanup.
 
 Результати: `tmp/e2e/<run>/summary.json`, `desktop/` та `mobile/` з HTML/JSON, traces і screenshots для невдалих тестів. Не комітьте й не публікуйте звіти. `pnpm check` не звертається до БД або браузера. Прямий запуск Playwright config без параметрів перевіреного runner відхиляється.
+
+## Опційна аналітика та згода
+
+План: [`docs/plans/analytics-consent.md`](docs/plans/analytics-consent.md) (#36). GA4 використовує Basic Consent Mode v2: без явної згоди Google tag не завантажується. Рекламні категорії завжди вимкнені. Налаштування доступні у footer; вибір зберігається на 180 днів окремо для кожного measurement ID.
+
+Аналітика вимкнена, якщо ID відсутній, порожній або невалідний. Для демонстрації додайте до `apps/web/.env.local` (dev) або в погоджений приватний runtime env файл ізольованого Linux-релізу:
+
+```dotenv
+GA4_MEASUREMENT_ID=G-PFCDEMO01
+```
+
+Це dummy ID, який використовує той самий Google tag, що і справжня GA4 property. Google endpoint реальний: після згоди браузер може надсилати запити, але приймання даних dummy property не підтверджено. Окремий режим не потрібен. Після успішного створення TODO надсилається один `todo_created` із порожніми параметрами, без назви, категорії та ID задачі. Редагування, виконання, видалення й неуспішні створення не генерують цю подію. Також доступні звичайні `page_view`. `/api/analytics/config` повертає лише перевірений публічний measurement ID або null з runtime-конфігурації без кешування. Один білд підтримує різні ID; `.env.local` та runtime env файли не додаються у Git.
+
+Для вимкнення приберіть змінну або залиште її порожньою. Реальний ID потребує окремого погодження property, privacy/CSP та фактичної мережевої перевірки; локальні Linux runner-команди дозволяють лише dummy ID або вимкнену аналітику. У реальній property потрібно також вимкнути автоматичні history page views та зайве Enhanced Measurement; деталі у плані.
+
+Перевірки: `pnpm check` (unit/component); погоджений Linux release та `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999` (ізольована staging-test БД). E2E використовує синтетичну конфігурацію, перехоплює тег та блокує зовнішні запити. Реальні Google-запити не є частиною автоматизованих перевірок.
+
+Перевірка #36 (2026-12-06): `pnpm check` — PASS (142 unit, 13 component); `pnpm build:web` — PASS (native Linux build), smoke HTTP-перевірка standalone output з порожнім, невалідним і dummy ID — PASS. Власник зібрав та запустив канонічний Linux-реліз `7b3a6ffe3e161b2bf21ab29eb62cbdd01cb0dbb7`. Release E2E за наданим логом — PASS (2 desktop, 2 mobile; schema-only baseline відновлено в обох профілях). Lighthouse для вказаної ревізії — WARN (3 desktop PASS, 3 mobile WARN; усі обов’язкові бюджети та цільові оцінки витримано). Медіани mobile TBT для `/`, `/demo`, `/demo/theme`: 255, 289.5, 249.5 мс при діагностичній межі 200 мс. Performance mobile 94–95, desktop 100; accessibility 96–100, CLS 0. Реальні Google-запити та перевірка live property — NOT RUN, потребують окремого погодження.

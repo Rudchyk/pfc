@@ -13,19 +13,36 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
     if (new URL(route.request().url()).origin !== origin) await route.abort();
     else await route.continue();
   });
+  // Intercept the dummy tag; no real vendor requests are made by this test.
+  await page.route('https://www.googletagmanager.com/gtag/js?id=G-PFCDEMO01', (route) =>
+    route.fulfill({ contentType: 'application/javascript', body: '/* synthetic tag */' }),
+  );
+  await page.route('**/api/analytics/config', (route) =>
+    route.fulfill({ json: { measurementId: 'G-PFCDEMO01' } }),
+  );
+  const createdEvents = () =>
+    page.evaluate(() => {
+      const layer = (window as Window & { dataLayer?: ArrayLike<unknown>[] }).dataLayer ?? [];
+      return layer
+        .map((entry) => Array.from(entry))
+        .filter((entry) => entry[0] === 'event' && entry[1] === 'todo_created');
+    });
   // Streamed content may temporarily exist outside the active main landmark.
   const main = page.getByRole('main');
   const banner = page.getByRole('banner');
   const heading = main.getByRole('heading', { name: 'Project Foundation Canon', exact: true });
   const emptyState = main.getByText('Задач поки немає. Додайте першу.', { exact: true });
   const taskList = main.getByRole('list', { name: 'Список задач', exact: true });
-  const home = async () => {
+  await test.step('verify synthetic target marker before any browser write and create TODO', async () => {
     await page.goto('/');
+    // The consent modal hides the background landmarks from the accessibility tree.
+    // Resolve consent before asserting the main content, regardless of hydration timing.
+    const consent = page.getByRole('dialog', { name: 'Згода на аналітику' });
+    await expect(consent).toBeVisible();
+    await consent.getByRole('button', { name: 'Дозволити аналітику' }).click();
+    await expect(consent).toBeHidden();
     await expect(heading).toBeVisible();
     await expect(main.getByRole('heading', { name: 'Мої задачі', exact: true })).toBeVisible();
-  };
-  await test.step('verify synthetic target marker before any browser write and create TODO', async () => {
-    await home();
     await expect(emptyState).toBeVisible();
     await main.getByRole('button', { name: 'Додати задачу', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Нова задача' });
@@ -34,6 +51,7 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
     await page.getByRole('option', { name: marker, exact: true }).click();
     await dialog.getByRole('button', { name: 'Зберегти' }).click();
     await expect(taskList.getByText(title, { exact: true })).toBeVisible();
+    await expect.poll(createdEvents).toEqual([['event', 'todo_created', {}]]);
     await page.reload();
     await expect(taskList.getByText(title, { exact: true })).toBeVisible();
   });
@@ -43,6 +61,7 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
     await dialog.getByRole('textbox', { name: 'Назва задачі' }).fill(edited);
     await dialog.getByRole('button', { name: 'Зберегти' }).click();
     await expect(taskList.getByText(edited, { exact: true })).toBeVisible();
+    expect(await createdEvents()).toEqual([]);
     await page.reload();
     await expect(taskList.getByText(edited, { exact: true })).toBeVisible();
     const checkbox = taskList.getByRole('checkbox', {
@@ -64,6 +83,7 @@ test('verified release: TODO lifecycle, navigation, theme and recovery', async (
       .getByRole('button', { name: 'Видалити', exact: true })
       .click();
     await expect(emptyState).toBeVisible();
+    expect(await createdEvents()).toEqual([]);
     await page.reload();
     await expect(emptyState).toBeVisible();
   });

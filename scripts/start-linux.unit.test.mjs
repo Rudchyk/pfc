@@ -167,7 +167,7 @@ test('explicit runtime env selects only its own keys and never turns into smoke'
     path,
     'TEST_ROOT_RUNTIME_VAR=staging-root\nTEST_WEB_RUNTIME_VAR=staging-web\nDATABASE_URL=' +
       database +
-      '\nSMOKE_MODE=1\nNODE_ENV=development\n',
+      '\nSMOKE_MODE=1\nNODE_ENV=development\nGA4_MEASUREMENT_ID=G-PFCDEMO01\n',
   );
   writeFileSync(join(root, '.env.local'), 'NEXT_TEST_WEB_VAR=local-next\n');
   writeFileSync(join(root, 'runtime-env', 'arbitrary-name'), 'NEXT_TEST_WEB_VAR=custom-next\n');
@@ -175,9 +175,13 @@ test('explicit runtime env selects only its own keys and never turns into smoke'
     DATABASE_URL: database.replace('127.0.0.1', 'host.docker.internal'),
     TEST_ROOT_RUNTIME_VAR: 'staging-root',
     TEST_WEB_RUNTIME_VAR: 'staging-web',
+    GA4_MEASUREMENT_ID: 'G-PFCDEMO01',
   };
   assert.deepEqual(runtimeEnvironment(root, 'runtime-env/web.env.staging'), expected);
   assert.deepEqual(runtimeEnvironment(root, path), expected);
+  writeFileSync(path, 'DATABASE_URL=' + database + '\nGA4_MEASUREMENT_ID=G-SYNTHETIC123\n');
+  assert.throws(() => runtimeEnvironment(root, path), /Only the dummy GA4 ID is permitted/);
+  writeFileSync(path, 'DATABASE_URL=' + database + '\n');
   assert.ok(readFileSync(path, 'utf8').includes('DATABASE_URL=' + database + '\n'));
   assert.throws(() => runtimeEnvironment(root, 'runtime-env/arbitrary-name'));
   assert.deepEqual(runtimeEnvironment(root), {
