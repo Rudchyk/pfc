@@ -2,6 +2,7 @@ import Box from '@mui/material/Box';
 import Container from '@mui/material/Container';
 import Typography from '@mui/material/Typography';
 
+import { InstallApp } from '@/features/pwa/InstallApp';
 import { ConsentSettings } from '@/features/analytics/ConsentSettings';
 
 export function SiteFooter() {
@@ -12,6 +13,7 @@ export function SiteFooter() {
           © {new Date().getUTCFullYear()} PFC. Усі права захищено.
         </Typography>
         <ConsentSettings />
+        <InstallApp />
       </Container>
     </Box>
   );
