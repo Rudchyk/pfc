@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../infra/bootstrap.sh', import.meta.url));
 const linux = { skip: process.platform !== 'linux' && 'Bootstrap targets Linux only' };
-const args = ['--app=web', '--port=7100', '--check'];
+const args = ['--environment=production', '--app=web', '--port=7100', '--check'];
 
 function shell(code, ...parameters) {
   return spawnSync('bash', ['-c', `source "$1"; shift; ${code}`, 'bash', script, ...parameters], {
@@ -27,14 +27,17 @@ test('bootstrap has an explicit approved app, target port and mode', linux, () =
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, 'web 7100 --check');
   for (const options of [
-    ['--app=admin', '--port=7100', '--check'],
-    ['--app=web', '--port=1023', '--apply'],
-    ['--app=web', '--port=65536', '--apply'],
-    ['--app=web', '--port=07100', '--apply'],
-    ['--app=web', '--port=7e3', '--apply'],
-    ['--app=web', '--port=7100'],
+    ['--environment=production', '--app=admin', '--port=7100', '--check'],
+    ['--environment=production', '--app=web', '--port=1023', '--apply'],
+    ['--environment=production', '--app=web', '--port=65536', '--apply'],
+    ['--environment=production', '--app=web', '--port=07100', '--apply'],
+    ['--environment=production', '--app=web', '--port=7e3', '--apply'],
+    ['--environment=production', '--app=web', '--port=7100'],
     ['--app=', ...args],
     [...args, '--apply'],
+    [...args, '--environment=staging'],
+    ['--app=web', '--port=7100', '--check'],
+    ['--environment=unknown', '--app=web', '--port=7100', '--check'],
     [...args, '--port=7101'],
     [...args, '--root=/tmp'],
   ]) {
@@ -161,3 +164,30 @@ test(
     }
   },
 );
+
+test('bootstrap refuses a port allocated to a stopped peer environment', linux, () => {
+  const base = mkdtempSync(join(tmpdir(), 'pfc-peer-port-'));
+  try {
+    const { status, stderr } = shell(
+      'parse_args "$@"',
+      '--environment=staging',
+      '--app=web',
+      '--port=7101',
+      '--check',
+    );
+    assert.equal(status, 0, stderr);
+    const command =
+      'project_base=$1; environment=staging; app=web; port=$2; check_path() { :; }; check_peer_port';
+    const setup = shell(
+      'mkdir -p "$1/production/shared/config"; printf "PORT=7100\nDATABASE_URL=fixture-secret\n" > "$1/production/shared/config/web.env"',
+      base,
+    );
+    assert.equal(setup.status, 0, setup.stderr);
+    assert.equal(shell(command, base, '7101').status, 0);
+    const conflict = shell(command, base, '7100');
+    assertFailure(conflict, /allocated to the other environment/);
+    assert.doesNotMatch(conflict.stderr, /fixture-secret/);
+  } finally {
+    rmSync(base, { recursive: true });
+  }
+});

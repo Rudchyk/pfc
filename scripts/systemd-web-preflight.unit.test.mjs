@@ -12,10 +12,10 @@ const safe = {
   DATABASE_URL: 'postgresql://synthetic:fixture-secret@127.0.0.1:5432/pfc_prod',
 };
 
-function run(overrides = {}) {
+function run(overrides = {}, target = 'production') {
   const env = { ...safe, ...overrides };
   for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key];
-  return spawnSync(process.execPath, [script], { env, encoding: 'utf8' });
+  return spawnSync(process.execPath, [script, target], { env, encoding: 'utf8' });
 }
 
 test('production preflight accepts explicit loopback configuration without accessing a database', () => {
@@ -51,3 +51,16 @@ for (const overrides of [
     assert.equal(result.stdout, '');
   });
 }
+
+test('staging accepts only its own database and refuses production, working and test targets', () => {
+  assert.equal(
+    run({ DATABASE_URL: safe.DATABASE_URL.replace('pfc_prod', 'pfc_staging') }, 'staging').status,
+    0,
+  );
+  for (const name of ['pfc_prod', 'pfc', 'pfc_staging_test']) {
+    const result = run({ DATABASE_URL: safe.DATABASE_URL.replace('pfc_prod', name) }, 'staging');
+    assert.equal(result.status, 78);
+    assert.doesNotMatch(result.stderr, /fixture-secret/);
+  }
+  assert.equal(run({}, 'unknown').status, 78);
+});

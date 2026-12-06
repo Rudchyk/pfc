@@ -9,22 +9,24 @@ umask 077
 fail() { printf 'PFC bootstrap: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-  printf '%s\n' 'Usage: sudo bash infra/bootstrap.sh --app=web --port=<1024-65535> --check|--apply'
+  printf '%s\n' 'Usage: sudo bash infra/bootstrap.sh --environment=staging|production --app=web --port=<1024-65535> --check|--apply'
   printf '%s\n' 'Checks or creates the initial project layout, account and service files. Never starts a service.'
 }
 
 parse_args() {
   local arg
-  app= port= mode=
+  app= port= mode= environment=
   for arg in "$@"; do
     case "$arg" in
       --help) usage; exit 0 ;;
+      --environment=*) [[ -z "$environment" ]] || fail 'Duplicate environment.'; environment=${arg#*=}; [[ -n "$environment" ]] || fail 'Empty environment.' ;;
       --app=*) [[ -z "$app" ]] || fail 'Duplicate app.'; app=${arg#*=}; [[ -n "$app" ]] || fail 'Empty app.' ;;
       --port=*) [[ -z "$port" ]] || fail 'Duplicate port.'; port=${arg#*=}; [[ -n "$port" ]] || fail 'Empty port.' ;;
       --check|--apply) [[ -z "$mode" ]] || fail 'Duplicate mode.'; mode=$arg ;;
       *) fail 'Unknown argument.' ;;
     esac
   done
+  [[ "$environment" == staging || "$environment" == production ]] || fail 'Select an explicit environment (staging or production).'
   [[ "$app" == web ]] || fail 'Select an approved app (--app=web).'
   [[ "$port" =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 )) || fail 'Select an explicit unprivileged TCP port.'
   [[ -n "$mode" ]] || fail 'Select --check or --apply.'
@@ -98,17 +100,34 @@ check_environment_file() {
   fi
 }
 
+# A stopped peer environment still owns its configured port. Do not inspect secrets.
+check_peer_port() {
+  local other path peer_file peer_port
+  if [[ "$environment" == staging ]]; then other=production; else other=staging; fi
+  for path in "$project_base/$other" "$project_base/$other/shared"; do check_path "$path" dir 755; done
+  check_path "$project_base/$other/shared/config" dir 700
+  peer_file=$project_base/$other/shared/config/$app.env
+  check_path "$peer_file" file 600
+  [[ -e "$peer_file" ]] || return 0
+  peer_port=$(awk '
+    /^[[:space:]]*PORT[[:space:]]*=/ { count++; if ($0 ~ /^PORT=[1-9][0-9]*$/) value=substr($0,6); else bad=1 }
+    END { if (count != 1 || bad || value+0 < 1024 || value+0 > 65535) exit 1; print value }
+  ' "$peer_file") || fail 'Peer environment has invalid PORT configuration.'
+  [[ "$peer_port" != "$port" ]] || fail 'Port is already allocated to the other environment.'
+}
+
 check_layout() {
   local path
   for path in /srv /usr /usr/local /etc /etc/systemd /etc/systemd/system; do check_host_dir "$path"; done
   if [[ -e /usr/local/libexec || -L /usr/local/libexec ]]; then check_host_dir /usr/local/libexec; fi
-  for path in "$project_root" "$project_root/apps" "$app_root" "$app_root/releases" "$project_root/infra" "$project_root/infra/revisions" "$project_root/shared" "$project_root/shared/data" "$project_root/shared/data/$app" /usr/local/libexec/pfc; do
+  for path in "$project_base" "$project_root" "$project_root/apps" "$app_root" "$app_root/releases" "$project_root/infra" "$project_root/infra/revisions" "$project_root/shared" "$project_root/shared/data" "$project_root/shared/data/$app" /usr/local/libexec/pfc "/usr/local/libexec/pfc/$environment"; do
     check_path "$path" dir 755
   done
   check_path "$project_root/shared/config" dir 700
   # The release pointer belongs exclusively to the subsequent deployment workflow.
   [[ ! -e "$app_root/current" && ! -L "$app_root/current" ]] || fail 'Application already has a current release; bootstrap is for initial provisioning only.'
   check_environment_file
+  check_peer_port
   check_copy "$unit_source" "$unit_target"
   check_copy "$guard_source" "$guard_target"
 }
@@ -163,10 +182,11 @@ apply_bootstrap() {
   getent group "$runtime_user" >/dev/null || groupadd --system "$runtime_user"
   getent passwd "$runtime_user" >/dev/null || useradd --system --gid "$runtime_user" --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$runtime_user"
   check_identity
-  for path in "$project_root" "$project_root/apps" "$app_root" "$app_root/releases" "$project_root/infra" "$project_root/infra/revisions" "$project_root/shared" "$project_root/shared/data" "$project_root/shared/data/$app"; do create_dir "$path" 755; done
+  for path in "$project_base" "$project_root" "$project_root/apps" "$app_root" "$app_root/releases" "$project_root/infra" "$project_root/infra/revisions" "$project_root/shared" "$project_root/shared/data" "$project_root/shared/data/$app"; do create_dir "$path" 755; done
   create_dir "$project_root/shared/config" 700
   if [[ ! -d /usr/local/libexec ]]; then create_dir /usr/local/libexec 755; fi
   create_dir /usr/local/libexec/pfc 755
+  create_dir "/usr/local/libexec/pfc/$environment" 755
   check_environment_file
   if [[ ! -e "$env_file" ]]; then
     (set -o noclobber; printf 'PORT=%s\n' "$port" > "$env_file")
@@ -189,17 +209,18 @@ main() {
   source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   expected_node=$(cat "$source_dir/../.nvmrc")
   [[ -x /usr/bin/node && $(/usr/bin/node --version) == "v$expected_node" ]] || fail "Requires Node v$expected_node at /usr/bin/node; installer does not change the shared runtime."
-  project_root=/srv/pfc
+  project_base=/srv/pfc
+  project_root=$project_base/$environment
   app_root=$project_root/apps/$app
-  runtime_user=pfc-$app
+  runtime_user=pfc-$app-$environment
   service=$runtime_user.service
   env_file=$project_root/shared/config/$app.env
   unit_source=$source_dir/systemd/$service
   unit_target=/etc/systemd/system/$service
   guard_source=$source_dir/systemd/$app-preflight.mjs
-  guard_target=/usr/local/libexec/pfc/$app-preflight.mjs
+  guard_target=/usr/local/libexec/pfc/$environment/$app-preflight.mjs
   check_all
-  printf 'App=%s service=%s port=%s root=%s mode=%s\n' "$app" "$service" "$port" "$project_root" "$mode"
+  printf 'Environment=%s app=%s service=%s port=%s root=%s mode=%s\n' "$environment" "$app" "$service" "$port" "$project_root" "$mode"
   if [[ "$mode" == --apply ]]; then apply_bootstrap; else printf '%s\n' 'Preflight passed; no changes made.'; fi
 }
 

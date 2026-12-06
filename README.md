@@ -194,66 +194,70 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 
 Це не деплой і не CI/CD. Загальний план: [Linux Build Implementation Plan](docs/plans/linux-build.md).
 
-### Production: systemd service Web
+### Серверні середовища: systemd service Web
 
-План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний production unit; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #55).
+План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #55).
 
-Передумови на погодженому Linux/amd64-сервері: сумісні системні бібліотеки, systemd як PID 1, Node версії з `.nvmrc` за шляхом `/usr/bin/node` та погоджений вільний TCP-порт. Bootstrap створює непривілейованого користувача і групу `pfc-web` без інтерактивного входу та окремі root-owned каталоги. Обліковий запис застосунку має лише читацький доступ до артефакту, його батьківських каталогів, unit і preflight; не може змінювати `current`, інфраструктуру або env-файл. Не надавайте йому sudo. Операції з БД та production-сервером погоджуються окремо.
+Передумови на погодженому Linux/amd64-сервері: сумісні системні бібліотеки, systemd як PID 1, Node версії з `.nvmrc` за шляхом `/usr/bin/node` та погоджений вільний TCP-порт. Bootstrap створює непривілейованого користувача і групу `pfc-web-staging` або `pfc-web-production` без інтерактивного входу та окремі root-owned каталоги. Обліковий запис застосунку має лише читацький доступ до артефакту, його батьківських каталогів, unit і preflight; не може змінювати `current`, інфраструктуру або env-файл. Не надавайте йому sudo. Операції з БД та production-сервером погоджуються окремо.
 
-| Призначення                                                 | Шлях                                       |
-| ----------------------------------------------------------- | ------------------------------------------ |
-| Незмінні розпаковані релізи Web                             | `/srv/pfc/apps/web/releases/<release-id>/` |
-| Активний реліз (symlink, керований deployment-користувачем) | `/srv/pfc/apps/web/current`                |
-| Майбутнє сховище infra-ревізій (незалежне від релізів)      | `/srv/pfc/infra/revisions/<revision-id>/`  |
-| Приватна конфігурація (root-owned, mode `0600`)             | `/srv/pfc/shared/config/web.env`           |
-| Встановлений unit (root-owned, mode `0644`)                 | `/etc/systemd/system/pfc-web.service`      |
-| Встановлений preflight (root-owned, mode `0644`)            | `/usr/local/libexec/pfc/web-preflight.mjs` |
+| Призначення                                                 | Шлях                                                     |
+| ----------------------------------------------------------- | -------------------------------------------------------- |
+| Незмінні розпаковані релізи Web                             | `/srv/pfc/<environment>/apps/web/releases/<release-id>/` |
+| Активний реліз (symlink, керований deployment-користувачем) | `/srv/pfc/<environment>/apps/web/current`                |
+| Майбутнє сховище infra-ревізій (незалежне від релізів)      | `/srv/pfc/<environment>/infra/revisions/<revision-id>/`  |
+| Приватна конфігурація (root-owned, mode `0600`)             | `/srv/pfc/<environment>/shared/config/web.env`           |
+| Встановлений unit (root-owned, mode `0644`)                 | `/etc/systemd/system/pfc-web-<environment>.service`      |
+| Встановлений preflight (root-owned, mode `0644`)            | `/usr/local/libexec/pfc/<environment>/web-preflight.mjs` |
 
-Зберігайте обидва Git-керовані файли з `infra/systemd/` однієї погодженої infra-ревізії. Встановлюйте їх разом через bootstrap, не редагуйте встановлені копії вручну. Для кожного іншого застосунку додається власний unit, runtime-конфігурація та release/entrypoint контракт; не копіюйте Web-specific перевірку PostgreSQL до сервісів без БД. Bootstrap підтримує явний `--app=web`; непідтримувані застосунки відхиляються.
+Серверні staging і production мають незалежні release pointers, infra revision, env-файли, бази та service accounts. Використовується той самий Linux-артефакт і `NODE_ENV=production` в обох середовищах. Staging — спрощене середовище без регулярного production backup та відповідних alert rules; перевірки безпечності міграцій і відокремлення БД залишаються чинними. Ні staging, ні production не використовують локальні dev/QA credentials.
+
+Зберігайте unit обраного середовища та preflight з `infra/systemd/` однієї погодженої infra-ревізії. Встановлюйте їх разом через bootstrap, не редагуйте встановлені копії вручну. Для кожного іншого застосунку додається власний unit, runtime-конфігурація та release/entrypoint контракт; не копіюйте Web-specific перевірку PostgreSQL до сервісів без БД. Bootstrap підтримує явні `--environment=staging|production` і `--app=web`; непідтримувані застосунки відхиляються.
 
 #### Перший bootstrap сервера
 
-Погодьте порт із власником shared host (не лише за відсутністю активного listener: перевірте зарезервовані для інших сервісів порти). Приклад read-only інвентаризації: `sudo ss -ltnp`, `sudo systemctl list-sockets --all --no-pager`, `cat /proc/sys/net/ipv4/ip_local_port_range`. Порт 7100 нижче — приклад, не призначення порту на Shared.
+Погодьте порт із власником shared host (не лише за відсутністю активного listener: перевірте зарезервовані для інших сервісів порти). Приклад read-only інвентаризації: `sudo ss -ltnp`, `sudo systemctl list-sockets --all --no-pager`, `cat /proc/sys/net/ipv4/ip_local_port_range`. Приклади портів: production 7100, staging 7101. На конкретному сервері погодьте allocation окремо.
 
 Доставте перевірену Git-ревізію `infra/` разом із `.nvmrc` (наприклад, через `git archive` та SSH/SCP) у приватний staging-каталог адміністратора. Виконуйте лише перевірений власником код із довіреної ревізії, не запускайте завантажені з неперевірених джерел скрипти через sudo. З кореня доставленої структури спочатку виконайте read-only перевірку:
 
 ```bash
-sudo bash infra/bootstrap.sh --app=web --port=7100 --check
+sudo bash infra/bootstrap.sh --environment=staging --app=web --port=7101 --check
 ```
 
 Після приймання результату та явного погодження встановлення:
 
 ```bash
-sudo bash infra/bootstrap.sh --app=web --port=7100 --apply
+sudo bash infra/bootstrap.sh --environment=staging --app=web --port=7101 --apply
 ```
+
+Для production замініть `--environment=staging --port=7101` на погоджені `--environment=production --port=7100`. Bootstrap перевіряє також порт, зарезервований конфігурацією іншого середовища, навіть якщо його служба зупинена.
 
 Bootstrap створює лише початкові project-owned каталоги, локального runtime-користувача/групу, `web.env` з одним рядком `PORT`, unit та preflight. Він перевіряє Node, зайнятість TCP-порту, права й наявну конфігурацію; не перезаписує наявні файли, не змінює права існуючих каталогів, не створює `current`, не розпаковує реліз, не створює БД, не виконує `daemon-reload`, `enable` або `start`. Повторний запуск до першої активації можливий за ідентичної конфігурації; існуючий `current` або drift — відмова, а не мовчазне виправлення. У разі часткової помилки перевірте стан та повторіть з тією ж ревізією після погодження; installer не видаляє вже створені ресурси. Подальші app та infra оновлення належать #54 і #55.
 
 Після окремого погодження конфігурації, доповніть створений `web.env` на сервері (не передавайте credentials через CLI або Git). Зберігайте один простий `PORT=<ціле число>` без повторів та погоджені runtime-ключі. Нижче синтетичний приклад, не готові credentials:
 
 ```dotenv
-PORT=7100
-DATABASE_URL=postgresql://<runtime-role>:<encoded-password>@127.0.0.1:5432/pfc_prod
+PORT=7101
+DATABASE_URL=postgresql://<staging-runtime-role>:<encoded-password>@127.0.0.1:5432/pfc_staging
 ```
 
-Unit встановлює `NODE_ENV=production` та `HOSTNAME=127.0.0.1`; preflight відхиляє перевизначення цих значень, відсутній/неправильний порт, `SMOKE_MODE` та URL іншої БД. Він не підключається до PostgreSQL та не виводить значення env. systemd завантажує приватний файл перед стартом непривілейованого процесу. Перевірка URL не створює і не мігрує БД. Сервіс перезапускається після збою з паузою 5 секунд і обмеженням частоти; ручний stop залишається зупинкою. Вивід — journal. Реліз доступний лише для читання; якщо функціонал потребує runtime-cache або uploads, погодьте конкретний зовнішній writable path та перевірте його під hardening, не відкривайте запис до всього релізу.
+Для production використовуйте окрему роль, `pfc_prod` та погоджений production-порт. Unit встановлює `NODE_ENV=production` та `HOSTNAME=127.0.0.1`; preflight відхиляє перевизначення цих значень, відсутній/неправильний порт, `SMOKE_MODE` та URL іншої БД, зокрема production у staging і навпаки. Він не підключається до PostgreSQL та не виводить значення env. systemd завантажує приватний файл перед стартом непривілейованого процесу. Перевірка URL не створює і не мігрує БД. Сервіс перезапускається після збою з паузою 5 секунд і обмеженням частоти; ручний stop залишається зупинкою. Вивід — journal. Реліз доступний лише для читання; якщо функціонал потребує runtime-cache або uploads, погодьте конкретний зовнішній writable path та перевірте його під hardening, не відкривайте запис до всього релізу.
 
 #### Активація та перевірка служби
 
-Після bootstrap у погодженому середовищі перевірте checksum і revision готового артефакту, розпакуйте в новий каталог, перевірте права, entrypoint і assets, створіть `current` на цей реліз через погоджену процедуру доставки. Перевірте встановлений unit: `sudo systemd-analyze verify /etc/systemd/system/pfc-web.service`.
+Після bootstrap у погодженому середовищі перевірте checksum і revision готового артефакту, розпакуйте в новий каталог, перевірте права, entrypoint і assets, створіть `current` на цей реліз через погоджену процедуру доставки. Перевірте встановлений unit: `sudo systemd-analyze verify /etc/systemd/system/pfc-web-staging.service` для staging (для production — відповідний unit).
 
 Лише після успішної валідації і окремого погодження старту:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl start pfc-web.service
-systemctl is-active pfc-web.service
-systemctl show pfc-web.service -p MainPID -p User -p WorkingDirectory -p Restart
-sudo journalctl -u pfc-web.service -n 50 --no-pager
-curl --fail --max-time 10 http://127.0.0.1:7100/demo
+sudo systemctl start pfc-web-staging.service
+systemctl is-active pfc-web-staging.service
+systemctl show pfc-web-staging.service -p MainPID -p User -p WorkingDirectory -p Restart
+sudo journalctl -u pfc-web-staging.service -n 50 --no-pager
+curl --fail --max-time 10 http://127.0.0.1:7101/demo
 ```
 
-У curl використайте фактично погоджений порт. Перевірте loopback bind через `ss -ltnp` та фактичний шлях процесу через `/proc/<MainPID>/cwd` (Next.js може змінити cwd на каталог `apps/web` усередині артефакту); порівняйте з розв'язаним `current`. HTTP-відповідь `/demo` перевіряє лише Web runtime, а не готовність БД. Не публікуйте журнал із приватними даними. Для погодженої перевірки життєвого циклу використовуйте `sudo systemctl stop pfc-web.service`, `start` і `restart` та перевіряйте статус/HTTP після кожного запуску. `sudo systemctl enable pfc-web.service` застосовуйте лише після приймання автоматичного старту. Не змінюйте `current` або unit під час роботи без погодженої процедури активації та відновлення.
+У прикладі перевіряється staging; для production замініть назву unit та порт на погоджені. Перевірте loopback bind через `ss -ltnp` та фактичний шлях процесу через `/proc/<MainPID>/cwd` (Next.js може змінити cwd на каталог `apps/web` усередині артефакту); порівняйте з розв'язаним `current`. HTTP-відповідь `/demo` перевіряє лише Web runtime, а не готовність БД. Не публікуйте журнал із приватними даними. Для погодженої перевірки життєвого циклу використовуйте `sudo systemctl stop pfc-web-staging.service`, `start` і `restart` та перевіряйте статус/HTTP після кожного запуску. `sudo systemctl enable pfc-web-staging.service` застосовуйте лише після приймання автоматичного старту. Не змінюйте `current` або unit під час роботи без погодженої процедури активації та відновлення.
 
 ### Середовища застосунку та локальна staging БД
 
