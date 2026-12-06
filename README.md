@@ -170,10 +170,10 @@ pnpm start:linux --app=web
 Команда використовує той самий `RELEASES_DIR`, перевіряє SHA-256 та ревізію, запускає Linux/amd64 контейнер з Node 24.20.0 і розпаковує архів у тимчасовий каталог контейнера. Вихідний реліз монтується лише для читання. Повторна збірка, встановлення залежностей і підключення робочої копії не потрібні; smoke не потребує доступу до БД. Найновіший реліз визначається за UTC timestamp у назві каталогу, а не за датою зміни файлів. Пошкоджений найновіший реліз блокує запуск — автоматичного переходу до старішого немає. Для явного вибору іншого релізу, навіть якщо поточна Git-ревізія змінилася:
 
 ```bash
-pnpm start:linux --release=2026-12-04T10-47-51-438Z_57b99f5ceda3
+pnpm start:linux --release="<timestamp>_<commit>"
 ```
 
-Відкрийте http://127.0.0.1:3017. Зупинка — Ctrl+C; Docker видаляє завершений тимчасовий контейнер, а реліз залишається. Інший локальний порт можна задати через `--port=9999`. Порт 3000 залишається внутрішнім портом контейнера.
+Підставте фактичну назву каталогу релізу замість `<timestamp>_<commit>`. Відкрийте http://127.0.0.1:3017. Зупинка — Ctrl+C; Docker видаляє завершений тимчасовий контейнер, а реліз залишається. Інший локальний порт можна задати через `--port=9999`. Порт 3000 залишається внутрішнім портом контейнера.
 
 Runtime-конфігурація: без `--env` використовуються синтетичні smoke-значення. Для ручних перевірок, QA або staging вкажіть шлях до одного конкретного env-файлу, без фіксованих аліасів:
 
@@ -260,7 +260,7 @@ NEXT_TEST_WEB_VAR=staging-next
 
 Окремий файл `runtime-env/web.env.e2e` задає власний `DATABASE_URL` із точною назвою `pfc_staging_test`. За необхідності для DB CLI можна явно вибрати той самий файл через `--env=<path>`. `start:linux` валідує точну staging-ціль і замінює лише localhost/127.0.0.1 на `host.docker.internal` у переданому контейнеру URL, зберігаючи порт, БД та credentials; файл не редагується. Старий Docker-specific URL працює у runner, але для спільного файлу змініть хост на `127.0.0.1`. Для серверного deployment або за потреби різних прав адміністратора й застосунку використовуйте окремі credentials та явні файли з тим самим ключем. Наявність мережевого доступу та правил PostgreSQL не гарантована; перевіряйте окремо, не змінюйте firewall/pg_hba.conf без GO.
 
-Після першої збірки ревізії з цим runtime-контрактом (старі артефакти мають старий функціонал):
+Для збірки та запуску Linux-релізу з явною staging-конфігурацією:
 
 ```bash
 pnpm build:linux --app=web
@@ -269,7 +269,7 @@ pnpm start:linux --app=web --env=runtime-env/web.env.staging --port=9999
 
 Для тестового запуску оберіть файл E2E та інший порт. Не запускайте інтеграційні тести одночасно з веб-застосунком на тій самій тестовій БД. Відсутній або невірний runtime URL не підмінюється development URL; runtime перед роботою з моделями перевіряє фактичну назву БД, користувача та порт. Без `--env` залишається DB-free smoke.
 
-Production: той самий артефакт на погодженому Linux-сервері приймає `DATABASE_URL` з точною назвою `pfc_prod` (у поточному контракті — локальний PostgreSQL). Локальний DB CLI та Docker runner навмисно **не** приймають production-цілі. Серверне provisioning, backup/migrate, seeds/content, credentials, авторизація/обмеження доступу до демонстрацій та деплой — окремі погоджені процедури, не частина цього етапу. Ніяка БД не створюється або мігрується автоматично при запуску.
+Production: той самий артефакт на погодженому Linux-сервері приймає `DATABASE_URL` з точною назвою `pfc_prod` (у поточному контракті — локальний PostgreSQL). Локальний DB CLI та Docker runner навмисно **не** приймають production-цілі. Серверне provisioning, backup/migrate, seeds/content, credentials, авторизація/обмеження доступу до демонстрацій та деплой — окремі погоджені процедури. Ніяка БД не створюється або мігрується автоматично при запуску.
 
 ### Базовий UI
 
@@ -560,28 +560,15 @@ pnpm test:linux:lighthouse --port=9999
 
 Весь цикл завершується ненульовим кодом за FAIL або неповного/невалідного вимірювання. WARN не блокує. Звіти HTML/JSON і `summary.json` зберігаються в окремому каталозі `tmp/lighthouse/` (ігнорується Git). Не завантажуйте їх публічно. У summary також є медіани переданих байтів JavaScript, CSS та всього трафіку. Погоджені бюджети ресурсів наведено нижче; їх перевищення також є FAIL. Лабораторний TBT не є польовим INP; автоматичний accessibility score не гарантує повної доступності.
 
-### Початковий baseline та бюджети
+### Бюджети ресурсів
 
-Baseline прийнято власником за результатами 18 лабораторних вимірювань 2026-12-05: Linux web smoke release `2026-12-05T14-47-40-132Z_c7f323c1150a` (revision `c7f323c1150a347768df832de3c97fb06a2b2ab7`, SHA-256 `e4f7a8a9a82765b8415a46417b98dd45a43c6a97ec3d085537e2ddd7d1ccca80`), Windows x64 host, Node 24.20.0, Lighthouse 13.7.0, HeadlessChrome 159.0.0.0, стандартні simulated throttling presets. Локальний звіт: `tmp/lighthouse/2026-12-05T15-01-22.023Z_tKcLOa/summary.json`.
+| Маршрут       | JS budget, KiB | CSS budget, KiB | Total budget, KiB |
+| ------------- | -------------- | --------------- | ----------------- |
+| `/`           | 300            | 5               | 320               |
+| `/demo`       | 275            | 5               | 300               |
+| `/demo/theme` | 275            | 5               | 300               |
 
-| Маршрут       | Профіль | Performance | Accessibility | LCP, мс | TBT, мс | CLS | Статус |
-| ------------- | ------- | ----------- | ------------- | ------- | ------- | --- | ------ |
-| `/`           | Mobile  | 100         | 100           | 770     | 87      | 0   | PASS   |
-| `/`           | Desktop | 100         | 96            | 217     | 0       | 0   | PASS   |
-| `/demo`       | Mobile  | 95          | 100           | 764     | 271     | 0   | WARN   |
-| `/demo`       | Desktop | 100         | 96            | 226     | 21      | 0   | PASS   |
-| `/demo/theme` | Mobile  | 90          | 96            | 768     | 417     | 0   | WARN   |
-| `/demo/theme` | Desktop | 100         | 96            | 221     | 9,5     | 0   | PASS   |
-
-Часові метрики округлено лише для таблиці. WARN спричинені TBT; поріг 200 мс не змінено. Окремі вимірювання TBT та CPU benchmark суттєво варіювалися, тому порівнюйте медіани за однакових умов; точну причину блокувань цей summary не встановлює.
-
-| Маршрут       | JS baseline, байт | CSS baseline, байт | Total baseline, байт | JS budget, KiB | CSS budget, KiB | Total budget, KiB |
-| ------------- | ----------------- | ------------------ | -------------------- | -------------- | --------------- | ----------------- |
-| `/`           | 254609            | 411                | 267806               | 300            | 5               | 320               |
-| `/demo`       | 236504            | 411                | 252661               | 275            | 5               | 300               |
-| `/demo/theme` | 235063            | 411                | 250045               | 275            | 5               | 300               |
-
-Однакові бюджети застосовуються окремо до mobile та desktop; baseline медіани переданих байтів збігаються між профілями. 1 KiB = 1024 байти. Бюджети у `scripts/lighthouse-policy.mjs` перевіряються за медіаною трьох вимірювань кожного типу ресурсу: рівність ліміту — PASS, перевищення — FAIL (ненульовий код завершення). В `summary.json` вказано фактичні значення, медіани, ліміти та статуси. Це мережевий transferSize Lighthouse, а не розпакований bundle; CSS-in-JS та inline CSS не обліковуються окремо як stylesheet. Зміна бюджету потребує нового погодження власника.
+Однакові бюджети застосовуються окремо до mobile та desktop. 1 KiB = 1024 байти. Бюджети у `scripts/lighthouse-policy.mjs` перевіряються за медіаною трьох вимірювань кожного типу ресурсу: рівність ліміту — PASS, перевищення — FAIL (ненульовий код завершення). У `summary.json` вказано фактичні значення, медіани, ліміти та статуси. Це мережевий transferSize Lighthouse, а не розпакований bundle; CSS-in-JS та inline CSS не обліковуються окремо як stylesheet. Зміна бюджету потребує нового погодження власника.
 
 ## Playwright: E2E Linux-релізу
 
@@ -602,7 +589,7 @@ Runner вимагає явно вибраний файл з точним `DATABA
 
 ## Опційна аналітика та згода
 
-План: [`docs/plans/analytics-consent.md`](docs/plans/analytics-consent.md) (#36). GA4 використовує Basic Consent Mode v2: без явної згоди Google tag не завантажується. Рекламні категорії завжди вимкнені. Налаштування доступні у footer; вибір зберігається на 180 днів окремо для кожного measurement ID.
+План: [`docs/plans/analytics-consent.md`](docs/plans/analytics-consent.md). GA4 використовує Basic Consent Mode v2: без явної згоди Google tag не завантажується. Рекламні категорії завжди вимкнені. Налаштування доступні у footer; вибір зберігається на 180 днів окремо для кожного measurement ID.
 
 Аналітика вимкнена, якщо ID відсутній, порожній або невалідний. Для демонстрації додайте до `apps/web/.env.local` (dev) або в погоджений приватний runtime env файл ізольованого Linux-релізу:
 
@@ -616,14 +603,10 @@ GA4_MEASUREMENT_ID=G-PFCDEMO01
 
 Перевірки: `pnpm check` (unit/component); погоджений Linux release та `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999` (ізольована staging-test БД). E2E використовує синтетичну конфігурацію, перехоплює тег та блокує зовнішні запити. Реальні Google-запити не є частиною автоматизованих перевірок.
 
-Перевірка #36 (2026-12-06): `pnpm check` — PASS (142 unit, 13 component); `pnpm build:web` — PASS (native Linux build), smoke HTTP-перевірка standalone output з порожнім, невалідним і dummy ID — PASS. Власник зібрав та запустив канонічний Linux-реліз `7b3a6ffe3e161b2bf21ab29eb62cbdd01cb0dbb7`. Release E2E за наданим логом — PASS (2 desktop, 2 mobile; schema-only baseline відновлено в обох профілях). Lighthouse для вказаної ревізії — WARN (3 desktop PASS, 3 mobile WARN; усі обов’язкові бюджети та цільові оцінки витримано). Медіани mobile TBT для `/`, `/demo`, `/demo/theme`: 255, 289.5, 249.5 мс при діагностичній межі 200 мс. Performance mobile 94–95, desktop 100; accessibility 96–100, CLS 0. Реальні Google-запити та перевірка live property — NOT RUN, потребують окремого погодження.
-
 ## Опційний фундамент PWA
 
-План: [`docs/plans/pwa-foundation.md`](docs/plans/pwa-foundation.md) (#43). У PFC використано наявний знак `mark.svg`, manifest `/manifest.webmanifest`, PNG 192/512 px та окремий maskable 512 px у `public/pwa/`. Apple touch icon і favicon належать базовому Web Foundation та залишаються в `public/`. Дія «Встановити застосунок» у footer відкриває нативний install prompt, якщо браузер його надає, або інструкції; у standalone-режимі дія прихована. Демо: `/demo/pwa`. Android — через меню встановлення Chrome; iPhone/iPad — Safari → Поділитися → На початковий екран → Відкрити як вебзастосунок (якщо доступно) → Додати. На desktop використовуйте підтримуваний браузер.
+План: [`docs/plans/pwa-foundation.md`](docs/plans/pwa-foundation.md). У PFC використано наявний знак `mark.svg`, manifest `/manifest.webmanifest`, PNG 192/512 px та окремий maskable 512 px у `public/pwa/`. Apple touch icon і favicon належать базовому Web Foundation та залишаються в `public/`. Дія «Встановити застосунок» у footer відкриває нативний install prompt, якщо браузер його надає, або інструкції; у standalone-режимі дія прихована. Демо: `/demo/pwa`. Android — через меню встановлення Chrome; iPhone/iPad — Safari → Поділитися → На початковий екран → Відкрити як вебзастосунок (якщо доступно) → Додати. На desktop використовуйте підтримуваний браузер.
 
 Service worker `/sw.js` реєструється в production mode на secure context, не в dev. Для dev і release використовуйте різні локальні origins/порти, оскільки вже встановлений worker може залишитися активним на тому самому origin. HTTPS потрібен на реальному пристрої; localhost/127.0.0.1 є локальним винятком, звичайний HTTP LAN IP — ні. Він зберігає лише статичний `/pwa/offline.html`, не кешує TODO/HTML застосунку/RSC/API, не чергує записи або push. Після успішної активації при недоступній мережі та повному перезавантаженні сторінки показує offline fallback; після повернення мережі «Спробувати знову» повторює навігацію. Відсутність мережі не означає доступ до даних задач. При зміні worker або offline HTML збільшуйте версію `pfc-pwa-offline-v1` у worker; нова версія чекає закриття старих контрольованих вікон і очищає тільки власні застарілі кеші. Проксі має зберігати no-store для `/sw.js`.
 
 Перевірка: `pnpm check`, `pnpm build:linux`, `pnpm start:linux --port=9999` та `pnpm test:linux:lighthouse --port=9999`. Для E2E окремо запустіть погоджений ізольований staging-test runtime з `--env=runtime-env/web.env.e2e`, потім `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999`; окремі сценарії перевіряють базові іконки (заблокований worker) та PWA manifest, PNG, guide, worker, offline/online і єдиний дозволений cache. `manifest.unit.test.ts` перевіряє PWA-контракт і PNG ще до build. Для приймання вручну перевірте встановлення і standalone запуск Android/iOS на HTTPS та оновлення між ревізіями за планом. Автоматизована Chromium-емуляція не замінює системне встановлення на реальному пристрої.
-
-Перевірка #43 (2026-12-06): `pnpm check` — PASS (151 unit, 17 component); `pnpm build:web` — PASS (native standalone); HTTP smoke — PASS (manifest, SVG, три кадри ICO, розміри/MIME чотирьох PNG, worker MIME/no-store, offline HTML, metadata та install action). Канонічний Linux-реліз `e49bf7084e5b3d70b6f27bcb9aa907c140f97ffc` підтверджено логом Lighthouse власника. Release E2E за наданим логом — PASS (4 desktop, 4 mobile; schema-only baseline відновлено в обох профілях). Перший Lighthouse для цієї ревізії — FAIL (performance mobile 74/75 для `/demo` та `/demo/theme`); повторний без зміни ревізії — WARN (3 desktop PASS, 3 mobile WARN; усі обов’язкові бюджети та цільові оцінки витримано). Performance mobile 93/91/94 для `/`, `/demo`, `/demo/theme`, desktop 100; accessibility 96–100, CLS 0. Медіани mobile TBT — 319/386.5/286 мс при діагностичній межі 200 мс. Пороги не змінено. Реальне встановлення та standalone запуск Android/iOS на HTTPS, оновлення між ревізіями — NOT RUN; потребують ручного приймання.
