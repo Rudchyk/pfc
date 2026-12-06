@@ -1,7 +1,5 @@
-import type { AnalyticsConfig } from './config';
-
-export function consentKey(config: Exclude<AnalyticsConfig, { mode: 'disabled' }>) {
-  return `pfc-analytics-consent:${config.mode}:${config.measurementId}`;
+export function consentKey(measurementId: string) {
+  return `pfc-analytics-consent:${measurementId}`;
 }
 export const CONSENT_TTL = 180 * 24 * 60 * 60 * 1000;
 const VERSION = 1;

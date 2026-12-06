@@ -593,19 +593,18 @@ Runner вимагає явно вибраний файл з точним `DATABA
 
 ## Опційна аналітика та згода
 
-План: [`docs/plans/analytics-consent.md`](docs/plans/analytics-consent.md) (#36). GA4 використовує Basic Consent Mode v2: без явної згоди аналітика не завантажує Google tag і не передає даних. Рекламні категорії завжди вимкнені. Налаштування доступні у footer; вибір зберігається на 180 днів, окремо для кожного режиму та measurement ID.
+План: [`docs/plans/analytics-consent.md`](docs/plans/analytics-consent.md) (#36). GA4 використовує Basic Consent Mode v2: без явної згоди Google tag не завантажується. Рекламні категорії завжди вимкнені. Налаштування доступні у footer; вибір зберігається на 180 днів окремо для кожного measurement ID.
 
-За замовчуванням аналітика вимкнена. Для демонстрації додайте до `apps/web/.env.local` (dev) або в погоджений приватний runtime env файл ізольованого Linux-релізу:
+Аналітика вимкнена, якщо ID відсутній, порожній або невалідний. Для демонстрації додайте до `apps/web/.env.local` (dev) або в погоджений приватний runtime env файл ізольованого Linux-релізу:
 
 ```dotenv
-GA4_MODE=demo
 GA4_MEASUREMENT_ID=G-PFCDEMO01
 ```
 
-Це dummy ID, а `demo` не завантажує Google tag і не надсилає даних Google. Відкрийте налаштування, відхиліть або надайте згоду, перевірте перезавантаження, навігацію та кнопку «Тестова подія аналітики». Локальні команди в `window.dataLayer` демонструють `page_view` та `pfc_demo_interaction` без реальних запитів. `/api/analytics/config` повертає лише перевірений режим і публічний measurement ID з runtime-конфігурації, без кешування. Один білд підтримує різні конфігурації; `.env.local` або runtime env файли не додаються у Git.
+Це dummy ID, який використовує той самий Google tag, що і справжня GA4 property. Google endpoint реальний: після згоди браузер може надсилати запити, але приймання даних dummy property не підтверджено. Окремий режим не потрібен. Після успішного створення TODO надсилається один `todo_created` із порожніми параметрами, без назви, категорії та ID задачі. Редагування, виконання, видалення й неуспішні створення не генерують цю подію. Також доступні звичайні `page_view`. `/api/analytics/config` повертає лише перевірений публічний measurement ID або null з runtime-конфігурації без кешування. Один білд підтримує різні ID; `.env.local` та runtime env файли не додаються у Git.
 
-Для вимкнення задайте `GA4_MODE=disabled` або не задавайте змінні. `live` потребує реального ID і окремого погодження property, privacy/CSP та фактичної мережевої перевірки; локальні Linux runner-команди відхиляють live mode. Не використовуйте production property в тестах. Для ручних page views у live property потрібно також вимкнути автоматичні history page views та зайве Enhanced Measurement; деталі у плані.
+Для вимкнення приберіть змінну або залиште її порожньою. Реальний ID потребує окремого погодження property, privacy/CSP та фактичної мережевої перевірки; локальні Linux runner-команди дозволяють лише dummy ID або вимкнену аналітику. У реальній property потрібно також вимкнути автоматичні history page views та зайве Enhanced Measurement; деталі у плані.
 
-Перевірки: `pnpm check` (unit/component); погоджений Linux release та `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999` (ізольована staging-test БД). E2E використовує синтетичні конфігурації та блокує зовнішні запити. Реальні Google-запити не є частиною автоматизованих перевірок.
+Перевірки: `pnpm check` (unit/component); погоджений Linux release та `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999` (ізольована staging-test БД). E2E використовує синтетичну конфігурацію, перехоплює тег та блокує зовнішні запити. Реальні Google-запити не є частиною автоматизованих перевірок.
 
-Поточна перевірка #36: `pnpm check` — PASS (142 unit, 13 component); `pnpm build:web` — PASS (native Linux build), smoke HTTP-перевірка того самого standalone output з `GA4_MODE=disabled` і `GA4_MODE=demo` — PASS. Канонічний Docker Linux build/runtime, Lighthouse і release E2E — BLOCKED/NOT RUN у середовищі без Docker; браузерну діагностику заблоковано завантаженням Playwright Chromium. Live GA4 — NOT RUN (не погоджено). Native smoke не замінює приймання Linux-релізу.
+Поточна перевірка #36: `pnpm check` — PASS (142 unit, 13 component); `pnpm build:web` — PASS (native Linux build), smoke HTTP-перевірка того самого standalone output з порожнім, невалідним і dummy ID — PASS. Канонічний Docker Linux build/runtime, Lighthouse та release E2E — BLOCKED/NOT RUN у середовищі без Docker; браузерну діагностику заблоковано завантаженням Playwright Chromium (HTTP 403). Реальні Google-запити — NOT RUN. Native smoke не замінює приймання Linux-релізу.

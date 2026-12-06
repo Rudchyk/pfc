@@ -6,12 +6,12 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
-import Stack from '@mui/material/Stack';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
-import { AnalyticsClient } from './client';
-import { resolveAnalyticsConfig, type AnalyticsConfig } from './config';
+import { AnalyticsClient, reloadAnalyticsDocument } from './client';
+import { resolveMeasurementId } from './config';
+import { TODO_CREATED_EVENT } from './events';
 import { consentKey, consentRecord, parseConsent, type ConsentChoice } from './consent';
 
 function storedConsent(key: string) {
@@ -44,7 +44,7 @@ function persistConsent(key: string, choice: ConsentChoice) {
 
 export function ConsentSettings() {
   const pathname = usePathname();
-  const [config, setConfig] = useState<AnalyticsConfig>({ mode: 'disabled' });
+  const [measurementId, setMeasurementId] = useState<string | null>(null);
   const [choice, setChoice] = useState<ConsentChoice | null>(null);
   const [open, setOpen] = useState(false);
   const client = useRef<AnalyticsClient | null>(null);
@@ -56,10 +56,10 @@ export function ConsentSettings() {
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
         if (controller.signal.aborted) return;
-        const resolved = resolveAnalyticsConfig(payload?.mode, payload?.measurementId);
-        if (resolved.mode === 'disabled') return;
+        const resolved = resolveMeasurementId(payload?.measurementId);
+        if (!resolved) return;
         const saved = storedConsent(consentKey(resolved));
-        setConfig(resolved);
+        setMeasurementId(resolved);
         setChoice(saved);
         setOpen(saved === null);
       })
@@ -68,43 +68,50 @@ export function ConsentSettings() {
   }, []);
 
   useEffect(() => {
-    if (config.mode === 'disabled' || choice !== 'granted') return;
-    if (storedConsent(consentKey(config)) !== 'granted') {
-      if (client.current?.withdraw()) window.location.reload();
+    if (!measurementId || choice !== 'granted') return;
+    if (storedConsent(consentKey(measurementId)) !== 'granted') {
+      if (client.current?.withdraw()) reloadAnalyticsDocument();
       return;
     }
-    client.current ??= new AnalyticsClient(config);
+    client.current ??= new AnalyticsClient(measurementId);
     client.current.visit(pathname);
-  }, [config, choice, pathname]);
+  }, [measurementId, choice, pathname]);
 
   useEffect(() => {
-    if (config.mode === 'disabled') return;
+    if (!measurementId) return;
     const synchronize = () => {
-      const saved = storedConsent(consentKey(config));
+      const saved = storedConsent(consentKey(measurementId));
       // Honor expired, unavailable or removed consent and changes from other tabs.
       if (saved !== 'granted' && choice === 'granted') {
         const reload = client.current?.withdraw();
         setChoice(saved);
         if (saved === null) setOpen(true);
-        if (reload) window.location.reload();
+        if (reload) reloadAnalyticsDocument();
       } else if (saved !== choice && saved !== null) {
         setChoice(saved);
       }
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === consentKey(config) || event.key === null) {
+      if (event.key === consentKey(measurementId) || event.key === null) {
         synchronize();
       }
     };
+    const onTodoCreated = () => {
+      if (choice === 'granted' && storedConsent(consentKey(measurementId)) === 'granted') {
+        client.current?.todoCreated();
+      }
+    };
+    window.addEventListener(TODO_CREATED_EVENT, onTodoCreated);
     window.addEventListener('storage', onStorage);
     window.addEventListener('focus', synchronize);
     const timer = window.setInterval(synchronize, 60_000);
     return () => {
+      window.removeEventListener(TODO_CREATED_EVENT, onTodoCreated);
       window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', synchronize);
       window.clearInterval(timer);
     };
-  }, [config, choice]);
+  }, [measurementId, choice]);
 
   useEffect(
     () => () => {
@@ -114,35 +121,22 @@ export function ConsentSettings() {
   );
 
   const decide = (next: ConsentChoice) => {
-    if (config.mode === 'disabled') return;
-    const persisted = persistConsent(consentKey(config), next);
+    if (!measurementId) return;
+    const persisted = persistConsent(consentKey(measurementId), next);
     const effective = persisted ? next : 'denied';
     const reload = effective === 'denied' && client.current?.withdraw();
     setChoice(effective);
     setStorageError(!persisted);
     setOpen(!persisted);
-    if (reload && persisted) window.location.reload();
+    if (reload && persisted) reloadAnalyticsDocument();
   };
 
-  if (config.mode === 'disabled') return null;
+  if (!measurementId) return null;
   return (
     <>
-      <Stack direction="row" spacing={1} sx={{ justifyContent: 'center', flexWrap: 'wrap' }}>
-        <Button size="small" onClick={() => setOpen(true)}>
-          Налаштування аналітики
-        </Button>
-        {config.mode === 'demo' && choice === 'granted' && (
-          <Button
-            size="small"
-            onClick={() => {
-              if (storedConsent(consentKey(config)) === 'granted')
-                client.current?.demoInteraction();
-            }}
-          >
-            Тестова подія аналітики
-          </Button>
-        )}
-      </Stack>
+      <Button size="small" onClick={() => setOpen(true)} sx={{ display: 'block', mx: 'auto' }}>
+        Налаштування аналітики
+      </Button>
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
@@ -153,17 +147,13 @@ export function ConsentSettings() {
         <DialogTitle id="analytics-consent-title">Згода на аналітику</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            За вашою згодою ми можемо вимірювати відвідування сторінок для покращення сайту.
-            Рекламне відстеження вимкнено. Ви можете змінити вибір у налаштуваннях аналітики.
+            За вашою згодою Google Analytics може вимірювати відвідування сторінок та створення
+            задач для покращення сайту. Рекламне відстеження вимкнено. Ви можете змінити вибір у
+            налаштуваннях аналітики.
           </DialogContentText>
           {storageError && (
             <DialogContentText role="alert" color="error">
               Не вдалося зберегти вибір. Аналітика вимкнена.
-            </DialogContentText>
-          )}
-          {config.mode === 'demo' && (
-            <DialogContentText sx={{ mt: 1 }}>
-              Демонстраційний режим: дані не надсилаються до Google.
             </DialogContentText>
           )}
           <DialogContentText sx={{ mt: 1 }}>

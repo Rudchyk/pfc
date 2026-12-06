@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 
+import { recordTodoCreated } from '@/features/analytics/events';
 import { LoadingProvider } from '@/providers/LoadingProvider';
 import { NotificationProvider } from '@/providers/NotificationProvider';
 
@@ -10,6 +11,7 @@ import { TodoList } from './TodoList';
 import type { TodoItem } from './types';
 
 vi.mock('./actions', () => ({ mutateTodo: vi.fn() }));
+vi.mock('@/features/analytics/events', () => ({ recordTodoCreated: vi.fn() }));
 
 const action = vi.mocked(mutateTodo);
 const categories = [
@@ -25,6 +27,7 @@ const item: TodoItem = {
 
 beforeEach(() => {
   action.mockReset();
+  vi.mocked(recordTodoCreated).mockClear();
   action.mockResolvedValue({ ok: true });
 });
 
@@ -64,6 +67,7 @@ test('renders empty state and creates a trimmed title with default category', as
     categoryCode: 'other',
   });
   expect(await screen.findByText('Задачу створено.')).toBeInTheDocument();
+  expect(recordTodoCreated).toHaveBeenCalledExactlyOnceWith();
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });
 
@@ -89,6 +93,7 @@ test('renders categories and edits an existing task through the real select', as
     categoryCode: 'other',
   });
   expect(await screen.findByText('Задачу оновлено.')).toBeInTheDocument();
+  expect(recordTodoCreated).not.toHaveBeenCalled();
 });
 
 test('completion sends the intended mutation for the selected task', async () => {
@@ -102,6 +107,7 @@ test('completion sends the intended mutation for the selected task', async () =>
     completed: true,
   });
   expect(await screen.findByText('Задачу виконано.')).toBeInTheDocument();
+  expect(recordTodoCreated).not.toHaveBeenCalled();
 });
 
 test('delete requires confirmation and cancellation sends no mutation', async () => {
@@ -118,6 +124,7 @@ test('delete requires confirmation and cancellation sends no mutation', async ()
   await user.click(within(dialog).getByRole('button', { name: 'Видалити' }));
   expect(action).toHaveBeenCalledExactlyOnceWith({ type: 'delete', id: item.id });
   expect(await screen.findByText('Задачу видалено.')).toBeInTheDocument();
+  expect(recordTodoCreated).not.toHaveBeenCalled();
 });
 
 test('missing categories block create and edit but leave complete and delete available', () => {
@@ -140,6 +147,7 @@ test('failed mutation reports error, keeps input and allows retry', async () => 
   const save = within(dialog).getByRole('button', { name: 'Зберегти' });
   await user.click(save);
   expect(await screen.findByText('Тестова помилка.')).toBeInTheDocument();
+  expect(recordTodoCreated).not.toHaveBeenCalled();
   expect(title).toHaveValue('Тестова задача');
   await waitFor(() => expect(save).toBeEnabled());
   expect(action).toHaveBeenCalledTimes(1);

@@ -1,31 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { DUMMY_MEASUREMENT_ID, resolveAnalyticsConfig } from './config.ts';
+import { resolveMeasurementId } from './config.ts';
 import { CONSENT_TTL, consentKey, consentRecord, consentSignals, parseConsent } from './consent.ts';
 
+const DUMMY_MEASUREMENT_ID = 'G-PFCDEMO01';
 const now = 1_800_000_000_000;
 
-test('analytics is opt-in and the dummy ID can only select network-free demo mode', () => {
-  const disabled = { mode: 'disabled' };
-  for (const [mode, id] of [
-    [undefined, undefined],
-    ['disabled', DUMMY_MEASUREMENT_ID],
-    ['demo', 'G-UNKNOWN123'],
-    ['live', DUMMY_MEASUREMENT_ID],
-    ['live', 'javascript:bad'],
-    ['unknown', DUMMY_MEASUREMENT_ID],
-    ['live', undefined],
-  ])
-    assert.deepEqual(resolveAnalyticsConfig(mode, id), disabled);
-  assert.deepEqual(resolveAnalyticsConfig('demo', DUMMY_MEASUREMENT_ID), {
-    mode: 'demo',
-    measurementId: DUMMY_MEASUREMENT_ID,
-  });
-  assert.deepEqual(resolveAnalyticsConfig('live', 'G-SYNTHETIC123'), {
-    mode: 'live',
-    measurementId: 'G-SYNTHETIC123',
-  });
+test('one runtime ID controls analytics; missing or malformed values disable it', () => {
+  for (const id of [undefined, null, '', ' ', 'javascript:bad', 'UA-123456', 'G-123', 'G-abc123'])
+    assert.equal(resolveMeasurementId(id), null);
+  assert.equal(resolveMeasurementId(DUMMY_MEASUREMENT_ID), DUMMY_MEASUREMENT_ID);
+  assert.equal(resolveMeasurementId('G-SYNTHETIC123'), 'G-SYNTHETIC123');
 });
 
 test('consent persists for exactly 180 days and rejects invalid, old or future records', () => {
@@ -48,10 +34,10 @@ test('consent persists for exactly 180 days and rejects invalid, old or future r
 });
 
 test('the storage namespace separates demo consent and live properties; advertising always denied', () => {
-  const demo = { mode: 'demo', measurementId: DUMMY_MEASUREMENT_ID } as const;
-  const live = { mode: 'live', measurementId: 'G-SYNTHETIC123' } as const;
+  const demo = DUMMY_MEASUREMENT_ID;
+  const live = 'G-SYNTHETIC123';
   assert.notEqual(consentKey(demo), consentKey(live));
-  assert.notEqual(consentKey(live), consentKey({ ...live, measurementId: 'G-OTHER123' }));
+  assert.notEqual(consentKey(live), consentKey('G-OTHER123'));
   for (const choice of ['granted', 'denied'] as const) {
     assert.deepEqual(consentSignals(choice), {
       analytics_storage: choice,

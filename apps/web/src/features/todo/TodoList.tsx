@@ -22,6 +22,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useRef, useState, type FormEvent } from 'react';
 
+import { recordTodoCreated } from '@/features/analytics/events';
 import { useGlobalLoading } from '@/providers/LoadingProvider';
 import { useNotifier } from '@/providers/NotificationProvider';
 
@@ -65,6 +66,7 @@ export function TodoList({
         notify(result.message, 'error');
         return;
       }
+      if (mutation.type === 'create') recordTodoCreated();
       onSuccess?.();
       notify(message, 'success');
     } catch {

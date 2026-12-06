@@ -3,13 +3,15 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
 
 import { ConsentSettings } from './ConsentSettings';
-import { DUMMY_MEASUREMENT_ID } from './config';
+import * as analyticsClient from './client';
+import { recordTodoCreated } from './events';
 import { consentKey, consentRecord } from './consent';
 
 const route = vi.hoisted(() => ({ path: '/' }));
 vi.mock('next/navigation', () => ({ usePathname: () => route.path }));
-const demo = { mode: 'demo', measurementId: DUMMY_MEASUREMENT_ID } as const;
-const key = consentKey(demo);
+const DUMMY_MEASUREMENT_ID = 'G-PFCDEMO01';
+const demo = { measurementId: DUMMY_MEASUREMENT_ID };
+const key = consentKey(DUMMY_MEASUREMENT_ID);
 const testWindow = window as Window & { dataLayer?: ArrayLike<unknown>[]; gtag?: unknown };
 const commands = () => (testWindow.dataLayer ?? []).map((item) => Array.from(item));
 const pageViews = () => commands().filter((cmd) => cmd[0] === 'event' && cmd[1] === 'page_view');
@@ -24,6 +26,7 @@ beforeEach(() => {
   localStorage.clear();
   delete testWindow.dataLayer;
   delete testWindow.gtag;
+  vi.spyOn(analyticsClient, 'reloadAnalyticsDocument').mockImplementation(() => {});
   configure(demo);
 });
 afterEach(() => {
@@ -31,7 +34,7 @@ afterEach(() => {
 });
 
 test('disabled or invalid configuration renders no settings or third-party tag', async () => {
-  configure({ mode: 'live', measurementId: DUMMY_MEASUREMENT_ID });
+  configure({ measurementId: 'invalid' });
   render(<ConsentSettings />);
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole('button', { name: 'Налаштування аналітики' })).not.toBeInTheDocument();
@@ -39,11 +42,13 @@ test('disabled or invalid configuration renders no settings or third-party tag',
   expect(document.querySelector('script[src*="googletagmanager"]')).toBeNull();
 });
 
-test('opt in, deduplicate routes, demo event, withdraw and decline remain network-free', async () => {
+test('opt in, deduplicate routes, send a fixed TODO event and withdraw (mocked network)', async () => {
   const view = render(<ConsentSettings />);
   await screen.findByRole('dialog');
   expect(commands()).toHaveLength(0);
   expect(document.cookie).not.toContain('pfc_analytics');
+  recordTodoCreated();
+  expect(commands()).toHaveLength(0);
   await choose('Дозволити аналітику');
   await waitFor(() => expect(pageViews()).toHaveLength(1));
   expect(commands()[0]).toEqual([
@@ -71,6 +76,13 @@ test('opt in, deduplicate routes, demo event, withdraw and decline remain networ
     page_location: window.location.origin + '/',
     page_referrer: '',
   });
+  expect(document.querySelector('script[src*="googletagmanager"]')?.getAttribute('src')).toContain(
+    DUMMY_MEASUREMENT_ID,
+  );
+  recordTodoCreated();
+  expect(commands().filter((cmd) => cmd[1] === 'todo_created')).toEqual([
+    ['event', 'todo_created', {}],
+  ]);
   view.rerender(<ConsentSettings />);
   expect(pageViews()).toHaveLength(1);
   route.path = '/demo/theme';
@@ -83,18 +95,17 @@ test('opt in, deduplicate routes, demo event, withdraw and decline remain networ
   view.rerender(<ConsentSettings />);
   await waitFor(() => expect(pageViews()).toHaveLength(3));
   expect(JSON.stringify(commands())).not.toContain('/private/secret');
-  await userEvent.click(await screen.findByRole('button', { name: 'Тестова подія аналітики' }));
-  expect(commands()).toContainEqual([
-    'event',
-    'pfc_demo_interaction',
-    { demo_action: 'button_click' },
-  ]);
-  await userEvent.click(screen.getByRole('button', { name: 'Налаштування аналітики' }));
+  recordTodoCreated();
+  expect(commands().filter((cmd) => cmd[1] === 'todo_created')).toHaveLength(1);
+  await userEvent.click(await screen.findByRole('button', { name: 'Налаштування аналітики' }));
   await choose('Відхилити аналітику');
   expect(JSON.parse(localStorage.getItem(key)!).choice).toBe('denied');
   route.path = '/';
   view.rerender(<ConsentSettings />);
   expect(pageViews()).toHaveLength(3);
+  recordTodoCreated();
+  expect(commands().filter((cmd) => cmd[1] === 'todo_created')).toHaveLength(1);
+  expect(analyticsClient.reloadAnalyticsDocument).toHaveBeenCalledTimes(1);
   expect(document.querySelector('script[src*="googletagmanager"]')).toBeNull();
   expect(document.cookie).not.toContain('pfc_analytics');
   expect(fetch).toHaveBeenCalledTimes(1);
@@ -138,7 +149,7 @@ test('a storage failure cannot enable analytics', async () => {
 });
 
 test('live tag insertion is gated by a positive grant (DOM-only, no network)', async () => {
-  configure({ mode: 'live', measurementId: 'G-SYNTHETIC123' });
+  configure({ measurementId: 'G-SYNTHETIC123' });
   render(<ConsentSettings />);
   await screen.findByRole('dialog');
   expect(document.querySelector('script[src*="googletagmanager"]')).toBeNull();

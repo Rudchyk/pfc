@@ -1,4 +1,3 @@
-import type { AnalyticsConfig } from './config';
 import { consentSignals } from './consent';
 
 const COOKIE_PREFIX = 'pfc_analytics';
@@ -28,7 +27,7 @@ export class AnalyticsClient {
   private enabled = false;
   private script: HTMLScriptElement | null = null;
 
-  constructor(private readonly config: Exclude<AnalyticsConfig, { mode: 'disabled' }>) {}
+  constructor(private readonly measurementId: string) {}
 
   private get browser() {
     return window as GoogleWindow;
@@ -39,7 +38,7 @@ export class AnalyticsClient {
   }
 
   private disable(disabled: boolean) {
-    Reflect.set(this.browser, `ga-disable-${this.config.measurementId}`, disabled);
+    Reflect.set(this.browser, `ga-disable-${this.measurementId}`, disabled);
   }
 
   visit(path: string) {
@@ -65,7 +64,7 @@ export class AnalyticsClient {
       this.send('consent', 'update', consentSignals('granted'));
       this.send('js', new Date());
       this.send('set', { ...page, page_referrer: '' });
-      this.send('config', this.config.measurementId, {
+      this.send('config', this.measurementId, {
         send_page_view: false,
         allow_google_signals: false,
         allow_ad_personalization_signals: false,
@@ -73,13 +72,11 @@ export class AnalyticsClient {
         cookie_domain: 'none',
         cookie_path: '/',
       });
-      if (this.config.mode === 'live') {
-        const script = document.createElement('script');
-        script.async = true;
-        script.src = 'https://www.googletagmanager.com/gtag/js?id=' + this.config.measurementId;
-        document.head.append(script);
-        this.script = script;
-      }
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = 'https://www.googletagmanager.com/gtag/js?id=' + this.measurementId;
+      document.head.append(script);
+      this.script = script;
       this.initialized = true;
     }
     this.send('set', { ...page, page_referrer: this.previousLocation });
@@ -89,9 +86,9 @@ export class AnalyticsClient {
     this.enabled = true;
   }
 
-  demoInteraction() {
-    if (this.enabled && this.config.mode === 'demo') {
-      this.send('event', 'pfc_demo_interaction', { demo_action: 'button_click' });
+  todoCreated() {
+    if (this.enabled && this.currentPath === '/') {
+      this.send('event', 'todo_created', {});
     }
   }
 
@@ -103,10 +100,7 @@ export class AnalyticsClient {
     this.send('consent', 'update', consentSignals('denied'));
     this.script?.remove();
     this.script = null;
-    const names = [
-      COOKIE_PREFIX + '_ga',
-      COOKIE_PREFIX + '_ga_' + this.config.measurementId.slice(2),
-    ];
+    const names = [COOKIE_PREFIX + '_ga', COOKIE_PREFIX + '_ga_' + this.measurementId.slice(2)];
     for (const name of names) {
       document.cookie = name + '=; Max-Age=0; Path=/; SameSite=Lax';
     }
@@ -114,6 +108,10 @@ export class AnalyticsClient {
     this.currentPath = null;
     this.previousLocation = '';
     this.initialized = false;
-    return this.config.mode === 'live';
+    return true;
   }
+}
+
+export function reloadAnalyticsDocument() {
+  window.location.reload();
 }
