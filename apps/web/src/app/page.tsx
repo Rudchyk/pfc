@@ -1,11 +1,17 @@
 import Alert from '@mui/material/Alert';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import type { Metadata } from 'next';
 import { connection } from 'next/server';
 
 import { TodoList } from '@/features/todo/TodoList';
 import { categoriesReady, listCategories, listTodos, todoEnabled } from '@/features/todo/database';
 import type { TodoCategory, TodoItem } from '@/features/todo/types';
+
+export const metadata: Metadata = {
+  title: 'Мої задачі | PFC',
+  description: 'Демонстраційний модуль TODO у Project Foundation Canon.',
+};
 
 export default async function Home() {
   await connection();

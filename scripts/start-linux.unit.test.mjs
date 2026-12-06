@@ -324,3 +324,39 @@ test('explicit staging runtime forwards only its own validated target and never 
     );
   }
 });
+
+test('SEO preview is opt-in, DB-free and uses only a reserved synthetic origin', async (t) => {
+  const { root } = fixture(t);
+  assert.throws(() => parseStartOptions(['--seo-preview', '--env=staging']));
+  assert.throws(() => parseStartOptions(['--seo-preview', '--seo-preview']));
+  await startLinux(root, ['--seo-preview'], {
+    releasesDir: '',
+    run: (args, options) => {
+      assert.ok(args.includes('pfc.release.profile=seo-preview'));
+      assert.equal(options.env.SMOKE_MODE, '1');
+      assert.equal(options.env.DATABASE_URL, undefined);
+      assert.equal(options.env.SEO_PUBLIC_ORIGIN, 'https://pfc.example');
+      assert.equal(options.env.SEO_INDEXABLE, 'true');
+    },
+  });
+  const path = join(root, 'runtime.env');
+  for (const [db, origin] of [
+    ['pfc_staging', 'https://pfc.example'],
+    ['pfc_staging_test', 'https://live.example'],
+  ]) {
+    writeFileSync(
+      path,
+      'DATABASE_URL=postgresql://stage:synthetic@localhost/' +
+        db +
+        '\nSEO_PUBLIC_ORIGIN=' +
+        origin +
+        '\nSEO_INDEXABLE=true\n',
+    );
+    assert.throws(() => runtimeEnvironment(root, path), /reserved SEO preview/);
+  }
+  writeFileSync(
+    path,
+    'DATABASE_URL=postgresql://stage:synthetic@localhost/pfc_staging_test\nSEO_PUBLIC_ORIGIN=https://pfc.example\nSEO_INDEXABLE=true\n',
+  );
+  assert.equal(runtimeEnvironment(root, path).SEO_INDEXABLE, 'true');
+});

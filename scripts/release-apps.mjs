@@ -1,5 +1,11 @@
 import { resolveRuntimeDatabase } from '../packages/db/src/runtime-target.ts';
 
+// Reserved origin for isolated loopback verification; never a live deployment.
+export const seoPreviewEnv = {
+  SEO_PUBLIC_ORIGIN: 'https://pfc.example',
+  SEO_INDEXABLE: 'true',
+};
+
 // Only applications with an approved build and runtime artifact contract belong here.
 const applications = {
   web: {
@@ -16,6 +22,16 @@ const applications = {
       if (env.GA4_MEASUREMENT_ID && env.GA4_MEASUREMENT_ID !== 'G-PFCDEMO01')
         throw new Error('Only the dummy GA4 ID is permitted in local release runners.');
       if (!target) throw new Error('Explicit runtime configuration requires DATABASE_URL.');
+      const seoDisabled =
+        !env.SEO_PUBLIC_ORIGIN && ['', 'false', undefined].includes(env.SEO_INDEXABLE);
+      const seoPreview =
+        target.name === 'pfc_staging_test' &&
+        env.SEO_PUBLIC_ORIGIN === seoPreviewEnv.SEO_PUBLIC_ORIGIN &&
+        env.SEO_INDEXABLE === seoPreviewEnv.SEO_INDEXABLE;
+      if (!seoDisabled && !seoPreview)
+        throw new Error(
+          'Only disabled SEO or the reserved SEO preview in staging-test is permitted locally.',
+        );
       return { ...env, DATABASE_URL: target.url };
     },
     runtimeKeys: [
@@ -24,6 +40,8 @@ const applications = {
       'TEST_WEB_RUNTIME_VAR',
       'NEXT_TEST_WEB_VAR',
       'GA4_MEASUREMENT_ID',
+      'SEO_PUBLIC_ORIGIN',
+      'SEO_INDEXABLE',
     ],
     smokeEnv: {
       SMOKE_MODE: '1',

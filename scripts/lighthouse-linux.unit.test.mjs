@@ -11,6 +11,7 @@ import {
   parseAuditOptions,
   readMeasurement,
   summarize,
+  summarizeSeo,
 } from './lighthouse-linux.mjs';
 
 const revision = 'a'.repeat(40);
@@ -37,9 +38,14 @@ function report(target = url, profile = 'mobile', performance = 0.92, accessibil
     requestedUrl: target,
     finalDisplayedUrl: target,
     configSettings: { formFactor: profile },
-    categories: { performance: { score: performance }, accessibility: { score: accessibility } },
+    categories: {
+      performance: { score: performance },
+      accessibility: { score: accessibility },
+      seo: { score: 0.91 },
+    },
     audits: {
       'http-status-code': { score: 1 },
+      'is-crawlable': { score: 0 },
       'largest-contentful-paint': { numericValue: 2400 },
       'total-blocking-time': { numericValue: 150 },
       'cumulative-layout-shift': { numericValue: 0.05 },
@@ -143,6 +149,8 @@ test('uses median of three and enforces score boundaries without gating diagnost
   const measurement = (p, a, lcp = 2400) => ({
     performance: p,
     accessibility: a,
+    seo: 90,
+    crawlable: 0,
     'largest-contentful-paint': lcp,
     'total-blocking-time': 200,
     'cumulative-layout-shift': 0.1,
@@ -282,5 +290,44 @@ test('discovered runtime must match verified archive, revision, and any explicit
       gather: () => assert.fail('must not audit'),
     }),
     /Invalid release directory name/,
+  );
+});
+
+test('SEO threshold gates only indexable routes; every crawlability mismatch fails', () => {
+  const sample = (seo, crawlable) => ({ seo, crawlable });
+  assert.equal(summarizeSeo(Array(3).fill(sample(20, 0)), false).status, 'PASS');
+  assert.equal(
+    summarizeSeo([sample(100, 0), sample(100, 1), sample(100, 0)], false).status,
+    'FAIL',
+  );
+  assert.equal(summarizeSeo(Array(3).fill(sample(95, 1)), true).status, 'PASS');
+  assert.equal(summarizeSeo(Array(3).fill(sample(94, 1)), true).status, 'WARN');
+  assert.equal(summarizeSeo(Array(3).fill(sample(89, 1)), true).status, 'FAIL');
+  assert.equal(summarizeSeo(Array(3).fill(sample(100, 0)), true).status, 'FAIL');
+});
+
+test('SEO preview separately audits two public routes and both profiles', async (t) => {
+  const root = fixture(t);
+  let calls = 0;
+  const summary = await auditLinux(root, ['--seo-preview', '--port=9999'], {
+    runtime: (options) => {
+      assert.equal(options.seoPreview, true);
+      return container;
+    },
+    preflight: async () => {},
+    gather: (target, profile) => {
+      calls++;
+      const result = report(target, profile);
+      result.audits['is-crawlable'].score = 1;
+      result.categories.seo.score = 0.95;
+      return result;
+    },
+  });
+  assert.equal(calls, 12);
+  assert.equal(summary.status, 'PASS');
+  assert.equal(summary.runtimeProfile, 'seo-preview');
+  assert.deepEqual(
+    summary.results.map((r) => r.route),
+    ['/about', '/about', '/about/foundation', '/about/foundation'],
   );
 });

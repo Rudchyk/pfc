@@ -2,6 +2,12 @@ import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import type { Metadata } from 'next';
+
+export const metadata: Metadata = {
+  title: 'Демонстрація теми | PFC',
+  description: 'Світла, темна та системна тема, кольори й типографіка PFC.',
+};
 
 const colors = ['primary', 'secondary', 'success', 'info', 'warning', 'error'] as const;
 

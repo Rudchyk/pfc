@@ -3,7 +3,7 @@ import { accessSync, constants, lstatSync, readFileSync, readdirSync } from 'nod
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { releaseApp } from './release-apps.mjs';
+import { releaseApp, seoPreviewEnv } from './release-apps.mjs';
 import {
   checksum,
   csvField,
@@ -18,6 +18,11 @@ export function parseStartOptions(args) {
   const options = { app: 'web' };
   const seen = new Set();
   for (const argument of args) {
+    if (argument === '--seo-preview' && !seen.has('seo-preview')) {
+      seen.add('seo-preview');
+      options.seoPreview = true;
+      continue;
+    }
     const match = /^--(app|release|port|env)=(.+)$/.exec(argument);
     if (!match || seen.has(match[1])) throw new Error('Invalid or repeated start option.');
     const [, key, value] = match;
@@ -25,6 +30,10 @@ export function parseStartOptions(args) {
     options[key] = value;
   }
   const app = releaseApp(options.app);
+  if (options.seoPreview && options.env !== undefined)
+    throw new Error('SEO preview is an isolated DB-free smoke run; do not supply --env.');
+  if (options.seoPreview && options.app !== 'web')
+    throw new Error('SEO preview is supported only for web.');
   options.port ??= app.defaultPort;
   if (options.release !== undefined && !releasePattern.test(options.release)) {
     throw new Error(
@@ -139,6 +148,12 @@ export async function startLinux(
   const name = options.release ?? latestRelease(root, releasesDir, app.name);
   const release = await verifyRelease(root, name, releasesDir, app.name);
   const runtime = runtimeEnvironment(root, options.env, app.name);
+  if (options.seoPreview) Object.assign(runtime, seoPreviewEnv);
+  const profile = options.seoPreview
+    ? 'seo-preview'
+    : options.env === undefined
+      ? 'smoke'
+      : 'explicit';
   const env = { ...process.env };
   delete env.DATABASE_URL;
   delete env.SMOKE_MODE;
@@ -162,7 +177,7 @@ export async function startLinux(
     '--label',
     'pfc.release.sha256=' + release.digest,
     '--label',
-    'pfc.release.profile=' + (options.env === undefined ? 'smoke' : 'explicit'),
+    'pfc.release.profile=' + profile,
     '--label',
     'pfc.release.port=' + options.port,
     '--publish',
@@ -194,11 +209,7 @@ export async function startLinux(
   ];
   console.log('[PASS] Release verified: ' + release.revision + ' (' + app.name + '/' + name + ')');
   console.log(
-    'Starting http://127.0.0.1:' +
-      options.port +
-      ' (runtime: ' +
-      (options.env === undefined ? 'smoke' : 'explicit env file') +
-      '). Ctrl+C to stop.',
+    'Starting http://127.0.0.1:' + options.port + ' (runtime: ' + profile + '). Ctrl+C to stop.',
   );
   run(dockerArgs, { cwd: root, env });
 }

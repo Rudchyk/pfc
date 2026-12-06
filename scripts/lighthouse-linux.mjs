@@ -19,6 +19,8 @@ import {
   repetitions,
   routes,
   scores,
+  seoScores,
+  seoRoutes,
   transferBudgets,
 } from './lighthouse-policy.mjs';
 
@@ -41,6 +43,12 @@ export function readMeasurement(report, url, profile) {
     throw new Error('Lighthouse did not complete the expected route/profile successfully.');
   }
   const results = {};
+  const seo = report.categories?.seo?.score;
+  const crawlable = report.audits?.['is-crawlable']?.score;
+  if (!Number.isFinite(seo) || seo < 0 || seo > 1 || ![0, 1].includes(crawlable))
+    throw new Error('Missing or invalid Lighthouse SEO result.');
+  results.seo = Math.round(seo * 100);
+  results.crawlable = crawlable;
   for (const category of Object.keys(scores)) {
     const value = report.categories?.[category]?.score;
     if (!Number.isFinite(value) || value < 0 || value > 1)
@@ -61,6 +69,29 @@ export function readMeasurement(report, url, profile) {
     results[type + '-transfer-bytes'] = value;
   }
   return results;
+}
+
+export function summarizeSeo(measurements, indexable) {
+  if (measurements.length !== repetitions) throw new Error('Incomplete SEO measurements.');
+  if (
+    measurements.some(
+      (m) => !Number.isFinite(m.seo) || m.seo < 0 || m.seo > 100 || ![0, 1].includes(m.crawlable),
+    )
+  )
+    throw new Error('Invalid SEO measurements.');
+  const scores = measurements.map((m) => m.seo);
+  const median = scores.toSorted((a, b) => a - b)[1];
+  const crawlable = measurements.map((m) => m.crawlable);
+  const status = crawlable.some((value) => value !== Number(indexable))
+    ? 'FAIL'
+    : !indexable
+      ? 'PASS'
+      : median < seoScores.minimum
+        ? 'FAIL'
+        : median < seoScores.target
+          ? 'WARN'
+          : 'PASS';
+  return { median, values: scores, crawlable, indexable, status };
 }
 
 export function summarize(measurements, route) {
@@ -96,14 +127,16 @@ export function summarize(measurements, route) {
       return [type, { median, limit, status: median <= limit ? 'PASS' : 'FAIL', values }];
     }),
   );
+  const seo = summarizeSeo(measurements, false);
   return {
     metrics,
     transfers,
-    status: [...Object.values(metrics), ...Object.values(transfers)].some(
+    seo,
+    status: [...Object.values(metrics), ...Object.values(transfers), seo].some(
       (m) => m.status === 'FAIL',
     )
       ? 'FAIL'
-      : Object.values(metrics).some((m) => m.status === 'WARN')
+      : [...Object.values(metrics), seo].some((m) => m.status === 'WARN')
         ? 'WARN'
         : 'PASS',
   };
@@ -165,7 +198,8 @@ export async function auditLinux(
   args,
   {
     releasesDir = process.env.RELEASES_DIR,
-    runtime = findRuntime,
+    runtime = (options) =>
+      findRuntime(options, undefined, undefined, options.seoPreview ? 'seo-preview' : 'smoke'),
     gather = collect,
     preflight = async (url) => {
       const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
@@ -207,16 +241,16 @@ export async function auditLinux(
     revision: release.revision,
     sha256: release.digest,
     app: options.app,
-    runtimeProfile: 'smoke',
+    runtimeProfile: options.seoPreview ? 'seo-preview' : 'smoke',
     target: 'http://127.0.0.1:' + options.port,
     measurement: 'lab',
     host: { node: process.version, platform: process.platform, arch: process.arch },
-    policy: { scores, diagnosticLimits, transferBudgets, repetitions },
+    policy: { scores, diagnosticLimits, transferBudgets, repetitions, seoScores, seoRoutes },
     status: 'INCOMPLETE',
     results: [],
   };
   try {
-    for (const route of routes) {
+    for (const route of options.seoPreview ? seoRoutes : routes) {
       const url = summary.target + route;
       checkRuntime();
       await preflight(url);
@@ -242,9 +276,27 @@ export async function auditLinux(
             settings: report.configSettings,
           });
         }
-        summary.results.push({ route, profile, ...summarize(measurements, route), reports });
+        // New SEO routes have no approved transfer/performance baseline; do not invent budgets.
+        const seoOnly = options.seoPreview ? summarizeSeo(measurements, true) : null;
+        summary.results.push({
+          route,
+          profile,
+          ...(seoOnly
+            ? { seo: seoOnly, status: seoOnly.status, transfers: {} }
+            : summarize(measurements, route)),
+          reports,
+        });
         const result = summary.results.at(-1);
         console.log('[' + result.status + '] ' + route + ' ' + profile);
+        console.log(
+          '  [' +
+            result.seo.status +
+            '] SEO ' +
+            result.seo.median +
+            ' (expected ' +
+            (result.seo.indexable ? 'indexable' : 'noindex') +
+            ')',
+        );
         for (const [type, transfer] of Object.entries(result.transfers)) {
           if (transfer.status === 'FAIL')
             console.log(

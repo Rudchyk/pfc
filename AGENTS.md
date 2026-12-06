@@ -49,6 +49,10 @@
 
 - Before adding, changing or running tests, follow [Testing](docs/agents/testing.md).
 
+## Technical SEO
+
+- Before implementing or changing public-page semantics, metadata, structured data, canonical URLs or indexing policy, follow [Technical SEO and Structured Data](docs/agents/seo.md).
+
 ## Package Scripts
 
 - Keep `package.json` scripts minimal, stable and reusable. Add scripts only for canonical recurring workflows that provide a meaningful repository-wide or workspace-level entry point.

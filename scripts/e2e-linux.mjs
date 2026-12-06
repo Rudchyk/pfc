@@ -143,7 +143,7 @@ function reportDirectory(root) {
   return mkdtempSync(join(parent, new Date().toISOString().replaceAll(':', '-') + '_'));
 }
 
-function runBrowser({ root, directory, profile, url, marker, titles }) {
+function runBrowser({ root, directory, profile, url, marker, titles, seoPreview }) {
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('@playwright/test/package.json')), 'cli.js');
   const env = Object.fromEntries(
@@ -168,6 +168,7 @@ function runBrowser({ root, directory, profile, url, marker, titles }) {
         PFC_E2E_ORIGINAL: titles[0],
         PFC_E2E_EDITED: titles[1],
         PFC_E2E_REPORT: join(directory, profile),
+        PFC_E2E_SEO_PREVIEW: seoPreview ? '1' : '0',
       },
     },
   );
@@ -231,6 +232,7 @@ export async function e2eLinux(
             directory,
             profile,
             url,
+            seoPreview: config.SEO_INDEXABLE === 'true',
           });
           Object.assign(summary.results.at(-1), { status: 'PASS', baseline: 'PASS' });
           console.log('[PASS] ' + profile + ' E2E and schema-only baseline');
