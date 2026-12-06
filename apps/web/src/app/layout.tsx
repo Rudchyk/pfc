@@ -1,6 +1,6 @@
 import Container from '@mui/material/Container';
 import InitColorSchemeScript from '@mui/material/InitColorSchemeScript';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
 import { SiteFooter } from '@/components/layout/SiteFooter';
@@ -13,8 +13,10 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'PFC',
   description: 'Project Foundation Canon',
-  icons: { icon: '/mark.svg' },
+  icons: { icon: '/mark.svg', apple: '/pwa/apple-touch-icon.png' },
 };
+
+export const viewport: Viewport = { themeColor: '#1976d2' };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

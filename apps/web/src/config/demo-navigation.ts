@@ -46,4 +46,9 @@ export const demoNavigation = [
     label: 'Тема',
     description: 'Світла, темна та системна тема, кольори й типографіка.',
   },
+  {
+    href: '/demo/pwa',
+    label: 'PWA',
+    description: 'Встановлення застосунку та відновлення після втрати мережі.',
+  },
 ] as const;

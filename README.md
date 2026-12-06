@@ -303,6 +303,7 @@ Unit-, component-, інтеграційні тести, локальні Lightho
 | [/demo/notifications](http://localhost:3000/demo/notifications)   | Чотири типи сповіщень і черга.                           |
 | [/demo/layout](http://localhost:3000/demo/layout)                 | Footer на коротких і довгих сторінках.                   |
 | [/demo/theme](http://localhost:3000/demo/theme)                   | Темізація, кольори та типографіка.                       |
+| [/demo/pwa](http://localhost:3000/demo/pwa)                       | Встановлення PWA, offline fallback та повторна спроба.   |
 
 Демонстрації PFC призначені для development і production. Навмисні помилки та затримки виконуються лише під час відповідного запиту або дії користувача. Production-перевірку виконуємо окремо перед розгортанням. У реальних продуктах демонстраційні маршрути слід видалити або обмежити доступ до них перед публічним запуском.
 
@@ -312,6 +313,12 @@ Unit-, component-, інтеграційні тести, локальні Lightho
 
 ```text
 Implement the web application foundation according to docs/plans/web-foundation.md
+```
+
+[PWA Foundation](docs/plans/pwa-foundation.md) — опційний план встановлення та контрольованої offline-поведінки.
+
+```text
+Implement the PWA foundation according to docs/plans/pwa-foundation.md
 ```
 
 ## Змінні середовища
@@ -608,3 +615,13 @@ GA4_MEASUREMENT_ID=G-PFCDEMO01
 Перевірки: `pnpm check` (unit/component); погоджений Linux release та `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999` (ізольована staging-test БД). E2E використовує синтетичну конфігурацію, перехоплює тег та блокує зовнішні запити. Реальні Google-запити не є частиною автоматизованих перевірок.
 
 Перевірка #36 (2026-12-06): `pnpm check` — PASS (142 unit, 13 component); `pnpm build:web` — PASS (native Linux build), smoke HTTP-перевірка standalone output з порожнім, невалідним і dummy ID — PASS. Власник зібрав та запустив канонічний Linux-реліз `7b3a6ffe3e161b2bf21ab29eb62cbdd01cb0dbb7`. Release E2E за наданим логом — PASS (2 desktop, 2 mobile; schema-only baseline відновлено в обох профілях). Lighthouse для вказаної ревізії — WARN (3 desktop PASS, 3 mobile WARN; усі обов’язкові бюджети та цільові оцінки витримано). Медіани mobile TBT для `/`, `/demo`, `/demo/theme`: 255, 289.5, 249.5 мс при діагностичній межі 200 мс. Performance mobile 94–95, desktop 100; accessibility 96–100, CLS 0. Реальні Google-запити та перевірка live property — NOT RUN, потребують окремого погодження.
+
+## Опційний фундамент PWA
+
+План: [`docs/plans/pwa-foundation.md`](docs/plans/pwa-foundation.md) (#43). У PFC використано наявний знак `mark.svg`, manifest `/manifest.webmanifest`, PNG 192/512 px, окремий maskable 512 px та Apple touch icon 180 px у `public/pwa/`. Дія «Встановити застосунок» у footer відкриває нативний install prompt, якщо браузер його надає, або інструкції; у standalone-режимі дія прихована. Демо: `/demo/pwa`. Android — через меню встановлення Chrome; iPhone/iPad — Safari → Поділитися → На початковий екран → Відкрити як вебзастосунок (якщо доступно) → Додати. На desktop використовуйте підтримуваний браузер.
+
+Service worker `/sw.js` реєструється в production mode на secure context, не в dev. Для dev і release використовуйте різні локальні origins/порти, оскільки вже встановлений worker може залишитися активним на тому самому origin. HTTPS потрібен на реальному пристрої; localhost/127.0.0.1 є локальним винятком, звичайний HTTP LAN IP — ні. Він зберігає лише статичний `/pwa/offline.html`, не кешує TODO/HTML застосунку/RSC/API, не чергує записи або push. Після успішної активації при недоступній мережі та повному перезавантаженні сторінки показує offline fallback; після повернення мережі «Спробувати знову» повторює навігацію. Відсутність мережі не означає доступ до даних задач. При зміні worker або offline HTML збільшуйте версію `pfc-pwa-offline-v1` у worker; нова версія чекає закриття старих контрольованих вікон і очищає тільки власні застарілі кеші. Проксі має зберігати no-store для `/sw.js`.
+
+Перевірка: `pnpm check`, `pnpm build:linux`, `pnpm start:linux --port=9999` та `pnpm test:linux:lighthouse --port=9999`. Для E2E окремо запустіть погоджений ізольований staging-test runtime з `--env=runtime-env/web.env.e2e`, потім `pnpm test:linux:e2e --env=runtime-env/web.env.e2e --port=9999`; сценарій PWA перевіряє manifest, PNG, guide, worker, offline/online та єдиний дозволений cache. Для приймання вручну перевірте встановлення і standalone запуск Android/iOS на HTTPS та оновлення між ревізіями за планом. Автоматизована Chromium-емуляція не замінює системне встановлення на реальному пристрої.
+
+Перевірка #43 (2026-12-06): `pnpm check` — PASS (146 unit, 17 component); `pnpm build:web` — PASS (native standalone); HTTP smoke — PASS (manifest, розміри/MIME чотирьох PNG, worker MIME/no-store, offline HTML, metadata та install action). Docker Linux release, Playwright desktop/mobile, Lighthouse, реальне встановлення Android/iOS та оновлення між двома ревізіями — NOT RUN; потрібні результати приймання власником.
