@@ -320,6 +320,7 @@ Production: той самий артефакт на погодженому Linux
 | [Analytics & Consent](docs/plans/analytics-consent.md) | Опційна аналітика GA4 та керування згодою.                                    |
 | [PWA Foundation](docs/plans/pwa-foundation.md)         | Опційне встановлення та контрольована offline-поведінка.                      |
 | [SEO Foundation](docs/plans/seo-foundation.md)         | Впровадження SEO для публічних сторінок відповідно до правил SEO.             |
+| [Google Authentication](docs/plans/auth-google.md)     | Опційний Google OAuth через Auth.js, ідентичність, сесії та безпечний доступ. |
 
 Приклад завдання агенту після погодження відповідного плану:
 
