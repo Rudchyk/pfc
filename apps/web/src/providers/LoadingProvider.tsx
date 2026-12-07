@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, use, useState, type ReactNode } from 'react';
 
 import { GlobalLoader } from '@/components/feedback/GlobalLoader';
 
@@ -24,15 +24,15 @@ export function LoadingProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <LoadingContext.Provider value={beginLoading}>
+    <LoadingContext value={beginLoading}>
       {children}
       {pending > 0 && <GlobalLoader />}
-    </LoadingContext.Provider>
+    </LoadingContext>
   );
 }
 
 export function useGlobalLoading() {
-  const beginLoading = useContext(LoadingContext);
+  const beginLoading = use(LoadingContext);
 
   if (!beginLoading) {
     throw new Error('useGlobalLoading must be used inside LoadingProvider');

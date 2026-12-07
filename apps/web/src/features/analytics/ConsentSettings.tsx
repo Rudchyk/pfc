@@ -47,7 +47,7 @@ export function ConsentSettings() {
   const [measurementId, setMeasurementId] = useState<string | null>(null);
   const [choice, setChoice] = useState<ConsentChoice | null>(null);
   const [open, setOpen] = useState(false);
-  const client = useRef<AnalyticsClient | null>(null);
+  const clientRef = useRef<AnalyticsClient | null>(null);
   const [storageError, setStorageError] = useState(false);
 
   useEffect(() => {
@@ -70,11 +70,11 @@ export function ConsentSettings() {
   useEffect(() => {
     if (!measurementId || choice !== 'granted') return;
     if (storedConsent(consentKey(measurementId)) !== 'granted') {
-      if (client.current?.withdraw()) reloadAnalyticsDocument();
+      if (clientRef.current?.withdraw()) reloadAnalyticsDocument();
       return;
     }
-    client.current ??= new AnalyticsClient(measurementId);
-    client.current.visit(pathname);
+    clientRef.current ??= new AnalyticsClient(measurementId);
+    clientRef.current.visit(pathname);
   }, [measurementId, choice, pathname]);
 
   useEffect(() => {
@@ -83,7 +83,7 @@ export function ConsentSettings() {
       const saved = storedConsent(consentKey(measurementId));
       // Honor expired, unavailable or removed consent and changes from other tabs.
       if (saved !== 'granted' && choice === 'granted') {
-        const reload = client.current?.withdraw();
+        const reload = clientRef.current?.withdraw();
         setChoice(saved);
         if (saved === null) setOpen(true);
         if (reload) reloadAnalyticsDocument();
@@ -98,7 +98,7 @@ export function ConsentSettings() {
     };
     const onTodoCreated = () => {
       if (choice === 'granted' && storedConsent(consentKey(measurementId)) === 'granted') {
-        client.current?.todoCreated();
+        clientRef.current?.todoCreated();
       }
     };
     window.addEventListener(TODO_CREATED_EVENT, onTodoCreated);
@@ -115,7 +115,7 @@ export function ConsentSettings() {
 
   useEffect(
     () => () => {
-      client.current?.withdraw();
+      clientRef.current?.withdraw();
     },
     [],
   );
@@ -124,7 +124,7 @@ export function ConsentSettings() {
     if (!measurementId) return;
     const persisted = persistConsent(consentKey(measurementId), next);
     const effective = persisted ? next : 'denied';
-    const reload = effective === 'denied' && client.current?.withdraw();
+    const reload = effective === 'denied' && clientRef.current?.withdraw();
     setChoice(effective);
     setStorageError(!persisted);
     setOpen(!persisted);
