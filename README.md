@@ -194,6 +194,30 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 
 Це не деплой і не CI/CD. Загальний план: [Linux Build Implementation Plan](docs/plans/linux-build.md).
 
+### HTTP health та ідентичність Web-релізу
+
+Внутрішні маршрути (loopback; публічний доступ має закрити reverse proxy у #38):
+
+| Метод і маршрут       | Успіх | Відмова | Призначення                              |
+| --------------------- | ----- | ------- | ---------------------------------------- |
+| GET /api/health/live  | 200   | —       | HTTP-процес відповідає, незалежно від БД |
+| GET /api/health/ready | 200   | 503     | Доступна й перевірена критична БД        |
+| GET /api/version      | 200   | 503     | Вбудовані app, revision та release       |
+
+Усі відповіді мають `Cache-Control: no-store`. Readiness використовує окреме read-only підключення з лімітом 750 мс на connect і query, один активний probe на процес, внутрішній TTL 1 с і HTTP deadline 2 с. Помилка БД не є причиною рестарту служби. Smoke без БД повертає 503 на readiness; readiness не замінює перевірку міграцій.
+
+`pnpm build:linux` пакує `apps/web/release.json` всередині standalone-архіву з повним Git SHA та ID директорії релізу. Файл не потребує Git або runtime-конфігурації. Звичайний native build не містить production identity, тому version закономірно повертає 503.
+
+Після запуску погодженого DB-free Linux-релізу локально (`pnpm start:linux`):
+
+```bash
+curl -i http://127.0.0.1:3017/api/health/live
+curl -i http://127.0.0.1:3017/api/health/ready
+curl -i http://127.0.0.1:3017/api/version
+```
+
+Очікування: 200, 503, 200 відповідно; `revision` має точно збігатися з `revision.txt`, а `release` — з назвою запущеної директорії релізу. Для перевірки readiness=200 та поведінки при недоступній БД потрібен окремо погоджений ізольований тестовий runtime. Metrics реалізуються в #41, а не тут.
+
 ### Серверні середовища: systemd service Web
 
 План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #55).
