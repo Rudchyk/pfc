@@ -270,20 +270,9 @@ DATABASE_URL=postgresql://<staging-runtime-role>:<encoded-password>@127.0.0.1:54
 
 #### Активація та перевірка служби
 
-Після bootstrap у погодженому середовищі перевірте checksum і revision готового артефакту, розпакуйте в новий каталог, перевірте права, entrypoint і assets, створіть `current` на цей реліз через погоджену процедуру доставки. Перевірте встановлений unit: `sudo systemd-analyze verify /etc/systemd/system/pfc-web-staging.service` для staging (для production — відповідний unit).
+Доставка та активація розділені: `scripts/deliver-linux.mjs` перевіряє та передає явно вибраний Linux-реліз через SSH; окремо встановлений root-owned `infra/deploy/release.py` приймає його через stdin, перевіряє SHA-256 та identity, безпечно розпаковує і зберігає immutable release. Операції `activate`, `status`, `rollback` і `recover` використовують явні environment/app/host, блокування та HTTP-перевірки. Активація не створює БД, не мігрує її, не змінює unit-файли і не вмикає автозапуск. Потрібні окремо погоджені runtime-конфігурація та сумісність схеми.
 
-Лише після успішної валідації і окремого погодження старту:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl start pfc-web-staging.service
-systemctl is-active pfc-web-staging.service
-systemctl show pfc-web-staging.service -p MainPID -p User -p WorkingDirectory -p Restart
-sudo journalctl -u pfc-web-staging.service -n 50 --no-pager
-curl --fail --max-time 10 http://127.0.0.1:7101/demo
-```
-
-У прикладі перевіряється staging; для production замініть назву unit та порт на погоджені. Перевірте loopback bind через `ss -ltnp` та фактичний шлях процесу через `/proc/<MainPID>/cwd` (Next.js може змінити cwd на каталог `apps/web` усередині артефакту); порівняйте з розв'язаним `current`. HTTP-відповідь `/demo` перевіряє лише Web runtime, а не готовність БД. Не публікуйте журнал із приватними даними. Для погодженої перевірки життєвого циклу використовуйте `sudo systemctl stop pfc-web-staging.service`, `start` і `restart` та перевіряйте статус/HTTP після кожного запуску. `sudo systemctl enable pfc-web-staging.service` застосовуйте лише після приймання автоматичного старту. Не змінюйте `current` або unit під час роботи без погодженої процедури активації та відновлення.
+Покрокові команди, вимоги до сервера, старт/stop/restart, перевірка фактичного PID, loopback, journal та відновлення описані в [deployment runbook](docs/runbooks/production-deploy.md#6-install-the-trusted-release-tool-54). Спочатку перевіряйте staging, потім окремо погоджуйте promotion того самого артефакту в production.
 
 ### Середовища застосунку та локальна staging БД
 
