@@ -331,6 +331,7 @@ Production: той самий артефакт на погодженому Linux
 | [Email Foundation](docs/plans/email.md)                   | Опційні транзакційні та підписні листи, шаблони, безпечна доставка й ізольовані перевірки.                       |
 | [Background Jobs](docs/plans/background-jobs.md)          | Опційні фонові задачі, планування, outbox, контроль повторів та відновлення.                                     |
 | [Application Observability](docs/plans/observability.md)  | Опційна діагностика помилок і релізів (Sentry), tracing, source maps та захист даних.                            |
+| [API & OpenAPI](docs/plans/api-foundation.md)             | Опційні HTTP-контракти, DTO, авторизація, OpenAPI та Swagger UI для розробників.                                 |
 | [User Account Lifecycle](docs/plans/account-lifecycle.md) | Опційне керування профілем, станом акаунта, сесіями, власними даними та їх видаленням.                           |
 
 Приклад завдання агенту після погодження відповідного плану:
