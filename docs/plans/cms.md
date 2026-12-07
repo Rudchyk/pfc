@@ -45,7 +45,9 @@ Choose an explicit state model: a simple product may publish directly; a richer 
 
 Reuse the approved MUI/admin forms, list/search/filter/pagination, loading/error/feedback and accessibility conventions. Present actual locale/status, saved/publication state, required field errors and unsaved changes. Preserve valid unsaved input on failure; confirm navigation or destructive operations where needed. Support keyboard, touch and responsive layouts appropriate to editorial tasks.
 
-Choose plain text, Markdown, structured blocks or an approved rich-text editor based on content requirements, renderer fidelity, accessibility, import/export needs and maintainability. Do not prescribe a particular editor or add a dependency by default.
+Choose plain text, Markdown, structured blocks or an approved rich-text editor based on content requirements, renderer fidelity, accessibility, import/export needs and maintainability. **Recommended rich-text editor: BlockNote** for React/Next.js block-based editorial workflows, based on its use in HAIOK for Blog, Wiki and Static Pages. This is a preferred option when rich editing is needed, not a required dependency or a reason to replace a suitable existing editor.
+
+When selecting BlockNote, use the compatible approved versions of `@blocknote/core` and `@blocknote/react`, with `@blocknote/mantine` as the proven HAIOK UI adapter or another supported adapter if justified. Keep it in a client-only editor boundary, dynamically imported without SSR where necessary; integrate the existing theme and media APIs without changing the surrounding MUI shell. Keep structured block JSON as the canonical editable representation when full fidelity is needed. For Markdown-owned content, restrict the supported subset and explicitly test import/export round trips: BlockNote Markdown conversion is lossy, so do not silently overwrite original content on conversion failure or unintended loss. Validate stored blocks and render the public projection through the approved safe renderer rather than trusting editor output. Verify keyboard/mobile, light/dark theme, media integration, and persisted structure before adoption.
 
 - Define a versioned format/contract where necessary; validate structure, allowed node types, marks, links, embedded content, references, character/size limits and field constraints on the server. Preserve original content when migrating formats; verify conversion and rendering before adopting a new format.
 - Treat editable content, even staff-entered content, as untrusted for rendering. Use context-appropriate escaping and safe rendering; if HTML is supported, apply an approved sanitizer and restrict dangerous markup, URL schemes, inline scripts and embeds. Do not execute MDX or arbitrary expressions/code from editorial data. CSP is defense-in-depth, not a substitute for validation and rendering safety.
@@ -122,6 +124,7 @@ Record actual verification evidence and unexecuted checks in the adopting issue/
 
 ## References
 
+- [BlockNote with Next.js](https://www.blocknotejs.org/docs/getting-started/nextjs), [Getting Started](https://www.blocknotejs.org/docs/getting-started) and [Format Interoperability](https://www.blocknotejs.org/docs/foundations/supported-formats)
 - [Next.js Draft Mode guide](https://nextjs.org/docs/app/guides/draft-mode) and [draftMode API](https://nextjs.org/docs/app/api-reference/functions/draft-mode)
 - [Next.js revalidatePath](https://nextjs.org/docs/app/api-reference/functions/revalidatePath) and [revalidateTag](https://nextjs.org/docs/app/api-reference/functions/revalidateTag)
 - [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
