@@ -77,8 +77,38 @@ test('server CLI demands target and artifact identity, and confirms mutations on
   assert.throws(() => parseServerOptions(['migrate', ...base]));
   assert.equal(parseServerOptions(['migrate', ...base, confirm]).command, 'migrate');
   assert.throws(() => parseServerOptions(['plan', ...base.slice(1)]));
+  const seed = '--set=todo-categories';
+  const targetConfirmation = '--confirm=pfc_staging';
+  assert.equal(parseServerOptions(['seed-plan', ...base, seed]).set?.name, 'todo-categories');
+  assert.equal(
+    parseServerOptions(['seed-apply', ...base, seed, targetConfirmation]).command,
+    'seed-apply',
+  );
+  assert.equal(
+    parseServerOptions(['seed-remove', ...base, seed, targetConfirmation]).command,
+    'seed-remove',
+  );
+  const content = ['--content-root=' + tmpdir(), '--package=' + join(tmpdir(), 'pkg')];
+  assert.equal(parseServerOptions(['content-plan', ...base, ...content]).command, 'content-plan');
+  assert.equal(
+    parseServerOptions(['content-apply', ...base, ...content, targetConfirmation]).command,
+    'content-apply',
+  );
+  for (const args of [
+    ['seed-plan', ...base],
+    ['seed-plan', ...base, seed, targetConfirmation],
+    ['seed-apply', ...base, seed, confirm],
+    ['seed-remove', ...base, seed],
+    ['content-plan', ...base, ...content, seed],
+    ['content-apply', ...base, ...content],
+    ['content-apply', ...base, ...content, '--confirm=pfc_prod'],
+    ['content-plan', ...base, '--content-root=relative', content[1]],
+    ['migrate', ...base, confirm, seed],
+    ['plan', ...base, ...content],
+  ])
+    assert.throws(() => parseServerOptions(args));
   assert.doesNotThrow(() =>
-    verifyArtifact(release, revision, JSON.stringify({ kind: 'db-migrations', release, revision })),
+    verifyArtifact(release, revision, JSON.stringify({ kind: 'db-toolkit', release, revision })),
   );
   assert.throws(() =>
     verifyArtifact(release, revision, JSON.stringify({ kind: 'web', release, revision })),

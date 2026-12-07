@@ -203,15 +203,17 @@ Do not overwrite an existing installed tool. Independent infra revision installa
 
 ## 7. Deliver and install an exact application release
 
-On the trusted workstation, confirm the target SSH alias and host key before starting. SSH needs noninteractive key-based authentication; delivery never invokes sudo. Manual delivery defaults to the newest published, verified web release and the SSH alias `shared`. Override app, target and release explicitly as needed; pin the release for automation. Transport is environment-neutral; staging/production are selected only at installation/activation.
+On the trusted workstation, confirm the target SSH host and host key before starting. SSH needs noninteractive key-based authentication; delivery never invokes sudo. Manual delivery defaults to the newest published, verified web release and the project-configured host in `delivery.config.json` (`shared` for PFC). Override app, target and release explicitly as needed; pin the release for automation. Transport is environment-neutral; staging/production are selected only at installation/activation.
 
 ```bash
-pnpm deliver:linux
+pnpm deliver
 # Or explicitly pin an older published release and/or override the target:
-pnpm deliver:linux --app=web --target=shared --release='<exact-release-id>'
+pnpm deliver --app=web --host=shared --release='<exact-release-id>'
+# Direct address, no SSH alias necessary:
+pnpm deliver --host=192.0.2.10 --user=deploy --port=2222
 ```
 
-Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver:linux ...`). Use `pnpm --silent deliver:linux` with explicit app, target and release for JSON-only stdout in automation. If the newest canonical release is ambiguous or invalid, delivery fails before SSH without falling back to an older release.
+Both delivery commands accept SSH aliases, DNS names and IP addresses. Optional user/port are passed directly to SSH/SCP; an overridden host does not inherit another host’s configured user/port. If omitted, OpenSSH resolves them. Keep keys and authentication in SSH configuration/agent, not project config. Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver ...`). Use `pnpm --silent deliver` with explicit app, host and release for JSON-only stdout in automation. If the newest canonical release is ambiguous or invalid, delivery fails before SSH without falling back to an older release.
 
 In Git Bash on Windows, use a consistent OpenSSH client/agent family. Check `type -a ssh scp ssh-agent ssh-add`; aliases pointing to Windows OpenSSH can conflict with the Git Bash agent. For a passphrase-protected key, use the Git Bash binaries and verify batch access before delivery (replace the key path and target with the approved values):
 
@@ -297,4 +299,4 @@ The CLI interfaces are noninteractive (except operator-managed sudo authenticati
 
 ## Separate database lifecycle (#66)
 
-Provisioning, migration artifact delivery, plan confirmation and runtime privileges are defined in [server database runbook](server-database.md). Web activation requires a separately approved compatible database; it never runs migrations itself.
+Provisioning, DB toolkit delivery, plan confirmation and runtime privileges are defined in [server database runbook](server-database.md). Web activation requires a separately approved compatible database; it never runs migrations itself.

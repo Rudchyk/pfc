@@ -1,4 +1,4 @@
-# Server database provisioning and migrations (#66)
+# Server database provisioning and data lifecycle (#66)
 
 Separate infrastructure operation, not part of web deployment. Run stages one at a time; obtain approval before provisioning, enabling login, grants or migrations. This runbook uses **staging only**. Production requires its own approval and operational backup/recovery policy. Never execute uploaded code as root; never put passwords into commands, Git, release archives, chat or runbook evidence.
 
@@ -68,29 +68,29 @@ nano "$HOME/pfc-db/staging/migrate.env"
 
 File contents: exactly one line `DATABASE_URL=postgresql://pfc_staging_migrate:<URL-encoded-password>@127.0.0.1:5432/pfc_staging`. Replace the placeholder privately; use percent encoding for special characters. Runtime password goes only into the root-owned environment file in the later activation step, never into this config. No dotenv, shell sourcing, or inherited PG routing. Migration CLI validates identity against the actual connection, owner role, host, port and release.
 
-## 3. Build and deliver migrations (Work)
+## 3. Build and deliver the DB toolkit (Work)
 
 Use clean committed revision, Docker, pinned Node/pnpm, same migration registry as the selected web release. A later tooling-only revision is acceptable only when the registry and migration files are identical to the selected application revision. No build/install on Shared.
 
 ```bash
 pnpm build:db:linux
-pnpm deliver:db:linux
+pnpm deliver:db
 # Optional exact override (recommended for automation):
-pnpm deliver:db:linux --target=shared --release='<exact-migration-release-id>'
+pnpm deliver:db --host=shared --release='<exact-db-release-id>'
 ```
 
-Defaults to the newest published migration artifact and SSH alias `shared`; refuses invalid or ambiguous newest artifacts without fallback. Transport selects no environment. Uses `releases/db-migrations/`, immutable artifact and checksum metadata. SSH delivery outputs `directory`, `archive`, `revision`, `release`, `sha256`; no remote execution. On Shared, go to the returned private upload folder. Verify expected SHA from Work before extracting as the unprivileged operator:
+Defaults to the newest published DB toolkit and the host in `delivery.config.json` (`shared` for PFC); refuses invalid or ambiguous newest artifacts without fallback. The same `--host`, `--user`, and `--port` connection options as application delivery apply (SSH port, not PostgreSQL port). Transport selects no environment. Uses `releases/db-toolkit/`, immutable artifact and checksum metadata. SSH delivery outputs `directory`, `archive`, `revision`, `release`, `sha256`; no remote execution. On Shared, go to the returned private upload folder. Verify expected SHA from Work before extracting as the unprivileged operator:
 
 ```bash
-echo '<expected-sha256>  db-migrations.tar.gz' | sha256sum -c -
+echo '<expected-sha256>  db-toolkit.tar.gz' | sha256sum -c -
 mkdir payload
-tar -xzf db-migrations.tar.gz -C payload
+tar -xzf db-toolkit.tar.gz -C payload
 ```
 
-Stop if checksum fails. Do not extract over existing files. Set actual output values (nonsecret) and use an identical target for every command:
+The toolkit contains schema migrations, versioned seed definitions, the server DB CLI and its dependencies, and content import logic. No actual content packages, credentials or local DB administration CLI are included. Old migration-only releases under `releases/db-migrations/` are not eligible for toolkit delivery. Stop if checksum fails. Do not extract over existing files. Set actual output values (nonsecret) and use an identical target for every command:
 
 ```bash
-release='<exact-migration-release-id>'
+release='<exact-db-release-id>'
 revision='<full-git-sha>'
 dbtool() {
   /usr/bin/node "$PWD/payload/packages/db/scripts/server-db.ts" "$@" \
@@ -118,7 +118,34 @@ dbtool plan
 
 The tool rechecks plan under the canonical advisory lock; current migration ledger must be contiguous; existing backups must match the database identity, ledger, registry and 30-minute age gate. A changed plan aborts. No seeds, data import, or auto-rollback. A failed or interrupted migration requires inspection before retry. Expected verification: no pending migrations, four known entries at initial #66 registry. Review the new plan and confirm its new hash for a repeated `dbtool migrate --confirm=<new-confirmation>`; expect `applied: 0` and an unchanged ledger. Do not reuse a stale confirmation.
 
-## 5. Grant and verify runtime access
+## 5. Optional seed and content operations
+
+Run only after migration verification and separate target-specific approval. Quiesce all writers and coordinate other database operations; production data changes require the separately approved recovery/backup policy. No seed or content command runs automatically during build, delivery, migration or activation.
+
+List registered sets without a connection, then plan one named set on the verified target:
+
+```bash
+/usr/bin/node "$PWD/payload/packages/db/scripts/server-db.ts" seed-list
+dbtool seed-plan --set=todo-categories
+# Only after review and explicit approval:
+dbtool seed-apply --set=todo-categories --confirm=pfc_staging
+dbtool seed-plan --set=todo-categories
+```
+
+Removal uses `dbtool seed-remove --set=todo-categories --confirm=pfc_staging` only when explicitly approved; modified, conflicting or referenced records are refused. The server CLI uses the same exact migration-owner credentials, target identity, migration registry and lifecycle lock. Seed writes require exact database confirmation and recheck the plan inside the write transaction.
+
+Real content packages are delivered separately through approved private storage, never in a Git or DB release archive. Use a dedicated operator-owned 0700 content root outside the extracted artifact, containing the selected package directory with manifest.json and data.json. First plan, then apply only after review:
+
+```bash
+content_root="$HOME/pfc-db/staging/content"
+dbtool content-plan --content-root="$content_root" --package="$content_root/<package-id>"
+dbtool content-apply --content-root="$content_root" --package="$content_root/<package-id>" --confirm=pfc_staging
+dbtool content-plan --content-root="$content_root" --package="$content_root/<package-id>"
+```
+
+The root and package paths must be absolute; the importer prevents reading outside the selected root. Package validation happens before connecting; import is insert-only and transactional, refuses conflicts and missing reference data, and never silently updates or removes existing content. Do not import real production content into staging without separate approval.
+
+## 6. Grant and verify runtime access
 
 Review the grant contract against the actual selected app and complete ledger. As migration owner (interactive password prompt, never pass in argv):
 

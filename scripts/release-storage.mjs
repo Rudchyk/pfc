@@ -29,14 +29,14 @@ function projectedRealPath(path) {
   return resolve(projectedRealPath(parent), relative(parent, path));
 }
 
-export const migrationArtifact = { name: 'db-migrations', artifactName: 'db-migrations.tar.gz' };
+export const dbArtifact = { name: 'db-toolkit', artifactName: 'db-toolkit.tar.gz' };
 
 export function resolveAppReleaseStorage(root, override, appName, options = {}) {
   return resolveArtifactStorage(root, override, releaseApp(appName).name, options);
 }
 
 export function resolveArtifactStorage(root, override, name, { create = false } = {}) {
-  if (name !== migrationArtifact.name) releaseApp(name);
+  if (name !== dbArtifact.name) releaseApp(name);
   const directory = resolve(root, override?.trim() || 'releases');
   assertReleaseLocation(root, directory);
   const canonicalRoot = realpathSync(root);

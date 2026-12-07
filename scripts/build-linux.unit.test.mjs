@@ -45,7 +45,7 @@ function fixture(
     if (migration)
       assert.deepEqual(args.slice(4, 10), [
         '--target',
-        'migration-artifact',
+        'db-toolkit-artifact',
         '--build-arg',
         'SOURCE_REVISION=' + revision,
         '--build-arg',
@@ -76,7 +76,7 @@ function fixture(
       field.startsWith('"') ? field.slice(1, -1).replaceAll('""', '"') : field
     ).slice(5);
     writeFileSync(
-      join(destination, migration ? 'db-migrations.tar.gz' : artifactName),
+      join(destination, migration ? 'db-toolkit.tar.gz' : artifactName),
       empty ? '' : payload,
     );
     if (failure) throw new Error('Docker build failed');
@@ -216,12 +216,9 @@ test('rejects an external path redirected into repository source before creating
 test('migration build uses independent target and artifact storage', async (t) => {
   assert.deepEqual(parseBuildOptions(['--migration']), { migration: true });
   assert.throws(() => parseBuildOptions(['--migration', '--app=web']));
-  assert.throws(() => parseBuildOptions(['--app=db-migrations']));
+  assert.throws(() => parseBuildOptions(['--app=db-toolkit']));
   const { root, run, payload } = fixture(t, { migration: true });
   const result = await buildLinux(root, { migration: true, run, now, releasesDir: '' });
-  assert.equal(
-    result,
-    join(root, 'releases/db-migrations', '2026-12-04T12-34-56-789Z_aaaaaaaaaaaa'),
-  );
-  assert.equal(readFileSync(join(result, 'db-migrations.tar.gz'), 'utf8'), payload);
+  assert.equal(result, join(root, 'releases/db-toolkit', '2026-12-04T12-34-56-789Z_aaaaaaaaaaaa'));
+  assert.equal(readFileSync(join(result, 'db-toolkit.tar.gz'), 'utf8'), payload);
 });

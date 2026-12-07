@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -101,4 +104,20 @@ test('content plan refuses unresolved categories and incomplete reference data',
   );
   assert.deepEqual(missing.missingReferenceCodes, ['other']);
   assert.equal(missing.blocked, true);
+});
+
+test('explicit server content root accepts a private external package and refuses sibling paths', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'pfc-content-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const root = join(tmp, 'content');
+  const pkg = join(root, 'example');
+  const outside = join(tmp, 'outside');
+  for (const directory of [pkg, outside]) {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest));
+    writeFileSync(join(directory, 'data.json'), JSON.stringify([row]));
+  }
+  assert.equal((await loadContentPackage(pkg, root)).rows.length, 1);
+  await assert.rejects(loadContentPackage(outside, root));
+  await assert.rejects(loadContentPackage(pkg));
 });

@@ -6,21 +6,21 @@ ENV NEXT_TELEMETRY_DISABLED=1 TURBO_TELEMETRY_DISABLED=1
 
 COPY . .
 RUN corepack enable && HUSKY=0 pnpm install --frozen-lockfile
-# Independent DB tool; no app build or runtime credentials.
-FROM dependencies AS migration-builder
+# Independent DB toolkit: migrations, versioned seeds, content import logic; no real content or runtime credentials.
+FROM dependencies AS db-toolkit-builder
 RUN --network=none pnpm check
-RUN pnpm --filter @pfc/db deploy --prod --frozen-lockfile /migration-payload/packages/db
-RUN rm -rf /migration-payload/packages/db/content /migration-payload/packages/db/seeds \
-    && rm /migration-payload/packages/db/scripts/db.ts /migration-payload/packages/db/scripts/seed.ts /migration-payload/packages/db/scripts/content.ts \
-    && find /migration-payload/packages/db/src -name '*.test.ts' -delete
+RUN pnpm --filter @pfc/db deploy --prod --frozen-lockfile /db-payload/packages/db
+RUN rm -rf /db-payload/packages/db/content \
+    && rm /db-payload/packages/db/scripts/db.ts /db-payload/packages/db/scripts/seed.ts /db-payload/packages/db/scripts/content.ts \
+    && find /db-payload/packages/db/src -name '*.test.ts' -delete
 ARG SOURCE_REVISION
 ARG RELEASE_ID
-RUN --network=none node --input-type=module -e 'import {writeFileSync} from "node:fs"; const [revision, release] = process.argv.slice(1); if (!/^[a-f0-9]{40}$/.test(revision) || !release.endsWith("_"+revision.slice(0,12))) throw Error("Invalid migration artifact identity"); writeFileSync("/migration-payload/packages/db/migration-release.json", JSON.stringify({kind:"db-migrations",release,revision})+"\n",{flag:"wx"});' "$SOURCE_REVISION" "$RELEASE_ID" \
-    && node --input-type=module -e 'await import("/migration-payload/packages/db/scripts/server-db.ts");'
-RUN mkdir /artifact && tar -czf /artifact/db-migrations.tar.gz -C /migration-payload .
+RUN --network=none node --input-type=module -e 'import {writeFileSync} from "node:fs"; const [revision, release] = process.argv.slice(1); if (!/^[a-f0-9]{40}$/.test(revision) || !release.endsWith("_"+revision.slice(0,12))) throw Error("Invalid DB toolkit artifact identity"); writeFileSync("/db-payload/packages/db/db-release.json", JSON.stringify({kind:"db-toolkit",release,revision})+"\n",{flag:"wx"});' "$SOURCE_REVISION" "$RELEASE_ID" \
+    && node --input-type=module -e 'await import("/db-payload/packages/db/scripts/server-db.ts"); const {seedSets}=await import("/db-payload/packages/db/src/seed-plan.ts"); if (!seedSets.length) throw Error("Missing seed definitions"); await import("/db-payload/packages/db/src/content-import.ts");'
+RUN mkdir /artifact && tar -czf /artifact/db-toolkit.tar.gz -C /db-payload .
 
-FROM scratch AS migration-artifact
-COPY --from=migration-builder /artifact/ /
+FROM scratch AS db-toolkit-artifact
+COPY --from=db-toolkit-builder /artifact/ /
 
 FROM dependencies AS builder
 # No runtime credentials or network access during checks or compilation.

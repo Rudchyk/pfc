@@ -14,12 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { releaseApp } from './release-apps.mjs';
-import {
-  checksum,
-  csvField,
-  migrationArtifact,
-  resolveArtifactStorage,
-} from './release-storage.mjs';
+import { checksum, csvField, dbArtifact, resolveArtifactStorage } from './release-storage.mjs';
 
 function execute(command, args, options) {
   const result = spawnSync(command, args, { ...options, shell: false, encoding: 'utf8' });
@@ -47,7 +42,7 @@ export async function buildLinux(
     releasesDir = process.env.RELEASES_DIR,
   } = {},
 ) {
-  const app = migration ? migrationArtifact : releaseApp(appName);
+  const app = migration ? dbArtifact : releaseApp(appName);
   const artifactName = app.artifactName;
   const capture = { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] };
   if (run('git', ['status', '--porcelain', '--untracked-files=all'], capture).trim()) {
@@ -83,7 +78,7 @@ export async function buildLinux(
           '--platform',
           'linux/amd64',
           ...(migration
-            ? ['--target', 'migration-artifact']
+            ? ['--target', 'db-toolkit-artifact']
             : [
                 '--build-arg',
                 'APP_PACKAGE=' + app.workspace,
