@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Invoke as the operator, not as root. Only psql runs as the cluster administrator.
+# Invoke through the installed operator command or as an unprivileged operator.
 set -euo pipefail
 fail() { printf 'PFC database provisioning: %s\n' "$*" >&2; exit 1; }
 # Reference deployment defaults. The exact database remains mandatory.
@@ -14,7 +14,7 @@ for arg in "$@"; do
     *) fail 'Unknown option' ;;
   esac
 done
-[[ $EUID != 0 && -n "$host" && "$host" == "$(hostname)" ]] || fail 'Matching hostname and unprivileged operator required'
+[[ -n "$host" && "$host" == "$(hostname)" ]] || fail 'Matching hostname required'
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Invalid PostgreSQL port'
 case "$db" in
   pfc_staging) environment=staging ;;

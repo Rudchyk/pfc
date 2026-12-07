@@ -68,7 +68,9 @@ export function parseServerOptions(args: string[]) {
     );
   if (
     positionals.length !== 1 ||
-    (!['plan', 'backup', 'migrate', 'runtime-check'].includes(command) && !seed && !content) ||
+    (!['plan', 'backup', 'migrate', 'runtime-check', 'runtime-grant'].includes(command) &&
+      !seed &&
+      !content) ||
     !host ||
     !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(host) ||
     !environment ||
@@ -94,7 +96,10 @@ export function parseServerOptions(args: string[]) {
     throw new DatabaseOperationError('Database does not match the explicit environment.');
   const migrationWrite = command === 'backup' || command === 'migrate';
   const dataWrite =
-    command === 'seed-apply' || command === 'seed-remove' || command === 'content-apply';
+    command === 'runtime-grant' ||
+    command === 'seed-apply' ||
+    command === 'seed-remove' ||
+    command === 'content-apply';
   if (
     migrationWrite
       ? !confirm || !/^[a-f0-9]{64}$/.test(confirm)
@@ -257,6 +262,23 @@ async function main() {
       const plan = await readPlan();
       if (plan.status.pending.length)
         throw new DatabaseOperationError('Apply and verify migrations before runtime access.');
+      if (options.command === 'runtime-grant') {
+        const { runtime } = serverDatabase(options.environment);
+        await withDatabaseOperationLock(database, async () => {
+          if ((await readPlan()).status.pending.length)
+            throw new DatabaseOperationError('Migration plan changed.');
+          await database.transaction(async (transaction) => {
+            // The role name comes exclusively from the fixed server contract.
+            await database.query(
+              `GRANT SELECT, INSERT, UPDATE, DELETE ON public.todos TO "${runtime}"`,
+              { transaction },
+            );
+            await database.query(`GRANT SELECT ON public.todo_categories TO "${runtime}"`, {
+              transaction,
+            });
+          });
+        });
+      }
       console.log(JSON.stringify(await inspectRuntimePrivileges(database, options.environment)));
     }
   });

@@ -1,5 +1,10 @@
 # Production deployment runbook
 
+> The installed operator interface in [server database runbook](server-database.md)
+> is the normal interactive path for initial deployment and updates with no pending
+> migrations. The explicit installer commands below remain the low-level
+> recovery and diagnostic interface. Do not run both workflows for one deployment.
+
 This runbook covers first-host provisioning for the PFC Web reference on an approved shared Linux/amd64 host. It is not a release installer. See the [production plan](../plans/production.md) and [operator README](../../README.md#серверні-середовища-systemd-service-web) for the runtime contract.
 
 ## 1. Preconditions and environment allocation

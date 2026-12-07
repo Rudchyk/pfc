@@ -75,11 +75,22 @@ test('default selects newest verified app artifact, explicit selection can deliv
   assert.equal(Object.hasOwn(result, 'environment'), false);
   assert.deepEqual(
     calls.map(([command]) => command),
-    ['ssh', 'scp'],
+    ['ssh', 'scp', 'ssh'],
   );
   assert.equal(calls[1][1].at(-2), './web-standalone.tar.gz');
   assert.equal(calls[1][2].cwd, latest.directory);
   assert.equal(calls[1][1].at(-1), 'shared:/home/operator/pfc-delivery.Abc123/');
+  assert.ok(
+    calls[2][1].at(-1).includes(
+      JSON.stringify({
+        kind: 'web',
+        release: newer,
+        revision,
+        sha256: latest.digest,
+      }),
+    ),
+  );
+  assert.match(calls[2][1].at(-1), /delivery\.json'$/);
   calls.length = 0;
   const pinned = await deliver(root, ['--release=' + release, '--host=other'], {
     run,

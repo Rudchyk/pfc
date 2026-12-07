@@ -287,9 +287,19 @@ pnpm deliver --host=192.0.2.10 --user=deploy --port=2222
 pnpm deliver:db --host=shared
 ```
 
-Обидві команди лише доставляють перевірений архів. Інфраструктурна доставка `pnpm deliver:infra` запланована в #55; включатиме systemd, створення/видалення БД, nginx та інші інфраструктурні скрипти, але не буде автоматично інсталювати їх.
+Обидві команди лише доставляють перевірений архів та публікують квитанцію доставки для серверних операторських команд. Інфраструктурна доставка `pnpm deliver:infra` запланована в #55; включатиме systemd, створення/видалення БД, nginx та інші інфраструктурні скрипти, але не буде автоматично інсталювати їх.
 
-Окремий серверний lifecycle БД: створення на сервері — `bash infra/database/provision.sh --db=pfc_staging` (preflight: додайте `--check`; типовий host `shared`, порт `5432`), DB-артефакт (міграції, версійовані сіди, CLI імпорту контенту без реальних пакетів даних) — `pnpm build:db:linux` та `pnpm deliver:db`. Видалення дозволене лише для початкової порожньої staging БД за явним підтвердженням: `bash infra/database/drop.sh --db=pfc_staging --confirm=pfc_staging`. Provisioning, ролі, план, міграції й перевірка прав runtime описані в [server database runbook](docs/runbooks/server-database.md).
+Серверні операторські команди після одноразової інсталяції (див. [server database runbook](docs/runbooks/server-database.md)):
+
+```bash
+sudo pfc-db-create --db=pfc_staging
+sudo pfc-db-migrate --db=pfc_staging
+sudo pfc-db-seed --db=pfc_staging --set=todo-categories
+sudo pfc-db-content --db=pfc_staging --package=todos-demo
+sudo pfc-staging-deploy
+```
+
+Додайте `--check` для перевірки; `sudo pfc-db-seed --list` показує доступні сіди. Вибір точного артефакту підтримує `--release`. Деплой використовує DB toolkit тієї самої ревізії, не імпортує дані та не вмикає автозапуск. Видалення дозволене лише для порожньої початкової staging БД через `sudo pfc-db-drop --db=pfc_staging` з інтерактивним підтвердженням. Production налаштовується окремо; його БД не можна видалити цією командою.
 
 Покрокові команди, вимоги до сервера, старт/stop/restart, перевірка фактичного PID, loopback, journal та відновлення описані в [deployment runbook](docs/runbooks/production-deploy.md#6-install-the-trusted-release-tool-54). Спочатку перевіряйте staging, потім окремо погоджуйте promotion того самого артефакту в production.
 

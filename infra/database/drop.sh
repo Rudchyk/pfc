@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Destructive only for an unused initial staging fixture, never production.
-# Invoke as the operator, not as root. Stop all other lifecycle operations.
+# Invoke through the installed operator command or as an unprivileged operator.
 set -euo pipefail
 fail() { printf 'PFC database drop: %s\n' "$*" >&2; exit 1; }
 host=shared port=5432 db= confirm= mode=--apply
@@ -15,7 +15,7 @@ for arg in "$@"; do
     *) fail 'Unknown option' ;;
   esac
 done
-[[ $EUID != 0 && -n "$host" && "$host" == "$(hostname)" ]] || fail 'Matching hostname and unprivileged operator required'
+[[ -n "$host" && "$host" == "$(hostname)" ]] || fail 'Matching hostname required'
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Invalid PostgreSQL port'
 [[ "$db" == pfc_staging ]] || fail 'Only disposable initial pfc_staging may be dropped'
 if [[ "$mode" == --check ]]; then
@@ -146,7 +146,7 @@ SELECT EXISTS (
 ) AND (
   SELECT count(*) = 2 FROM pg_authid
   WHERE rolname IN (:'migrate', :'runtime')
-    AND NOT rolcanlogin AND rolpassword IS NULL
+    AND (NOT :'apply'::boolean OR (NOT rolcanlogin AND rolpassword IS NULL))
     AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole
     AND NOT rolreplication AND NOT rolbypassrls
 ) AND NOT EXISTS (

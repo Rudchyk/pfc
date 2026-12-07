@@ -109,7 +109,7 @@ export async function deliver(
   run('scp', [...sshOptions, './' + app.artifactName, scpHost + ':' + directory + '/'], {
     cwd: release.directory,
   });
-  return {
+  const receipt = {
     ...options,
     release: name,
     directory,
@@ -117,6 +117,19 @@ export async function deliver(
     revision: release.revision,
     sha256: release.digest,
   };
+  // Publish only after the transfer completes. The receipt is not a signature.
+  const metadata = JSON.stringify({
+    kind: migration ? 'db-toolkit' : app.name,
+    release: name,
+    revision: release.revision,
+    sha256: release.digest,
+  });
+  run('ssh', [
+    ...sshOptions,
+    options.host,
+    `umask 077; set -C; printf '%s\\n' '${metadata}' > '${directory}/.delivery.json.tmp' && mv '${directory}/.delivery.json.tmp' '${directory}/delivery.json'`,
+  ]);
+  return receipt;
 }
 
 if (import.meta.main) {
