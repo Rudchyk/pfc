@@ -313,27 +313,28 @@ Production: той самий артефакт на погодженому Linux
 
 Обирайте лише плани, потрібні для конкретного проєкту. Вони не замінюють правила агентів і не зобов’язують переносити демонстраційний код PFC.
 
-| План                                                      | Призначення                                                                                                      |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| [Web Foundation](docs/plans/web-foundation.md)            | Базовий вебзастосунок, вебідентичність, UI, навігація та системні компоненти.                                    |
-| [Linux Build](docs/plans/linux-build.md)                  | Відтворювана збірка та перевірка Linux-артефакту.                                                                |
-| [Analytics & Consent](docs/plans/analytics-consent.md)    | Опційна аналітика GA4 та керування згодою.                                                                       |
-| [PWA Foundation](docs/plans/pwa-foundation.md)            | Опційне встановлення та контрольована offline-поведінка.                                                         |
-| [SEO Foundation](docs/plans/seo-foundation.md)            | Впровадження SEO для публічних сторінок відповідно до правил SEO.                                                |
-| [Google Authentication](docs/plans/auth-google.md)        | Опційний Google OAuth через Auth.js, ідентичність, сесії та безпечний доступ.                                    |
-| [Keycloak Authentication](docs/plans/auth-keycloak.md)    | Опційний централізований OIDC через Auth.js, сесії, оновлення токенів та SSO-вихід.                              |
-| [Login First](docs/plans/login-first.md)                  | Опційна політика закритого застосунку незалежно від провайдера, захищені маршрути та серверний контроль доступу. |
-| [Internationalization (i18n)](docs/plans/i18n.md)         | Опційна мультимовність Next.js, локалізовані маршрути, UI, контент і SEO.                                        |
-| [RBAC](docs/plans/rbac.md)                                | Опційна модель ролей, дозволів, ресурсних обмежень та серверного контролю доступу.                               |
-| [Admin Panel](docs/plans/admin-panel.md)                  | Опційна захищена адміністративна панель, навігація, таблиці, форми та операції з даними.                         |
-| [CMS Foundation](docs/plans/cms.md)                       | Опційний редакційний цикл контенту, чернетки, публікації, ревізії та захищений preview.                          |
-| [Media Storage](docs/plans/media-storage.md)              | Опційне завантаження, обробка, зберігання, доступ та життєвий цикл файлів і медіа.                               |
-| [Email Foundation](docs/plans/email.md)                   | Опційні транзакційні та підписні листи, шаблони, безпечна доставка й ізольовані перевірки.                       |
-| [Background Jobs](docs/plans/background-jobs.md)          | Опційні фонові задачі, планування, outbox, контроль повторів та відновлення.                                     |
-| [Application Observability](docs/plans/observability.md)  | Опційна діагностика помилок і релізів (Sentry), tracing, source maps та захист даних.                            |
-| [API & OpenAPI](docs/plans/api-foundation.md)             | Опційні HTTP-контракти, DTO, авторизація, OpenAPI та Swagger UI для розробників.                                 |
-| [Notifications Foundation](docs/plans/notifications.md)   | Опційні доменні сповіщення, inbox, налаштування та канали доставки.                                              |
-| [User Account Lifecycle](docs/plans/account-lifecycle.md) | Опційне керування профілем, станом акаунта, сесіями, власними даними та їх видаленням.                           |
+| План                                                        | Призначення                                                                                                      |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| [Web Foundation](docs/plans/web-foundation.md)              | Базовий вебзастосунок, вебідентичність, UI, навігація та системні компоненти.                                    |
+| [Linux Build](docs/plans/linux-build.md)                    | Відтворювана збірка та перевірка Linux-артефакту.                                                                |
+| [Analytics & Consent](docs/plans/analytics-consent.md)      | Опційна аналітика GA4 та керування згодою.                                                                       |
+| [PWA Foundation](docs/plans/pwa-foundation.md)              | Опційне встановлення та контрольована offline-поведінка.                                                         |
+| [SEO Foundation](docs/plans/seo-foundation.md)              | Впровадження SEO для публічних сторінок відповідно до правил SEO.                                                |
+| [Google Authentication](docs/plans/auth-google.md)          | Опційний Google OAuth через Auth.js, ідентичність, сесії та безпечний доступ.                                    |
+| [Keycloak Authentication](docs/plans/auth-keycloak.md)      | Опційний централізований OIDC через Auth.js, сесії, оновлення токенів та SSO-вихід.                              |
+| [Login First](docs/plans/login-first.md)                    | Опційна політика закритого застосунку незалежно від провайдера, захищені маршрути та серверний контроль доступу. |
+| [Internationalization (i18n)](docs/plans/i18n.md)           | Опційна мультимовність Next.js, локалізовані маршрути, UI, контент і SEO.                                        |
+| [RBAC](docs/plans/rbac.md)                                  | Опційна модель ролей, дозволів, ресурсних обмежень та серверного контролю доступу.                               |
+| [Admin Panel](docs/plans/admin-panel.md)                    | Опційна захищена адміністративна панель, навігація, таблиці, форми та операції з даними.                         |
+| [CMS Foundation](docs/plans/cms.md)                         | Опційний редакційний цикл контенту, чернетки, публікації, ревізії та захищений preview.                          |
+| [Media Storage](docs/plans/media-storage.md)                | Опційне завантаження, обробка, зберігання, доступ та життєвий цикл файлів і медіа.                               |
+| [Email Foundation](docs/plans/email.md)                     | Опційні транзакційні та підписні листи, шаблони, безпечна доставка й ізольовані перевірки.                       |
+| [Background Jobs](docs/plans/background-jobs.md)            | Опційні фонові задачі, планування, outbox, контроль повторів та відновлення.                                     |
+| [Application Observability](docs/plans/observability.md)    | Опційна діагностика помилок і релізів (Sentry), tracing, source maps та захист даних.                            |
+| [API & OpenAPI](docs/plans/api-foundation.md)               | Опційні HTTP-контракти, DTO, авторизація, OpenAPI та Swagger UI для розробників.                                 |
+| [Notifications Foundation](docs/plans/notifications.md)     | Опційні доменні сповіщення, inbox, налаштування та канали доставки.                                              |
+| [Trust & Safety Foundation](docs/plans/trust-and-safety.md) | Опційні скарги, модерація, scoped санкції, аудит та апеляції.                                                    |
+| [User Account Lifecycle](docs/plans/account-lifecycle.md)   | Опційне керування профілем, станом акаунта, сесіями, власними даними та їх видаленням.                           |
 
 Приклад завдання агенту після погодження відповідного плану:
 
