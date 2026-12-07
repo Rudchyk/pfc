@@ -330,6 +330,7 @@ Production: той самий артефакт на погодженому Linux
 | [Media Storage](docs/plans/media-storage.md)              | Опційне завантаження, обробка, зберігання, доступ та життєвий цикл файлів і медіа.                               |
 | [Email Foundation](docs/plans/email.md)                   | Опційні транзакційні та підписні листи, шаблони, безпечна доставка й ізольовані перевірки.                       |
 | [Background Jobs](docs/plans/background-jobs.md)          | Опційні фонові задачі, планування, outbox, контроль повторів та відновлення.                                     |
+| [Application Observability](docs/plans/observability.md)  | Опційна діагностика помилок і релізів (Sentry), tracing, source maps та захист даних.                            |
 | [User Account Lifecycle](docs/plans/account-lifecycle.md) | Опційне керування профілем, станом акаунта, сесіями, власними даними та їх видаленням.                           |
 
 Приклад завдання агенту після погодження відповідного плану:
