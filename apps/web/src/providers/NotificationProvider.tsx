@@ -2,7 +2,7 @@
 
 import Alert, { type AlertColor } from '@mui/material/Alert';
 import Snackbar from '@mui/material/Snackbar';
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, use, useRef, useState, type ReactNode } from 'react';
 
 type Notify = (message: string, severity?: AlertColor) => void;
 
@@ -16,10 +16,10 @@ const NotificationContext = createContext<Notify | null>(null);
 
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<Notification[]>([]);
-  const nextId = useRef(0);
+  const nextIdRef = useRef(0);
 
   const notify = useCallback<Notify>((message, severity = 'info') => {
-    const id = ++nextId.current;
+    const id = ++nextIdRef.current;
     setQueue((current) => [...current, { id, message, severity }]);
   }, []);
 
@@ -30,7 +30,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const current = queue[0];
 
   return (
-    <NotificationContext.Provider value={notify}>
+    <NotificationContext value={notify}>
       {children}
       {current && (
         <Snackbar
@@ -47,12 +47,12 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
           </Alert>
         </Snackbar>
       )}
-    </NotificationContext.Provider>
+    </NotificationContext>
   );
 }
 
 export function useNotifier() {
-  const notify = useContext(NotificationContext);
+  const notify = use(NotificationContext);
 
   if (!notify) {
     throw new Error('useNotifier must be used inside NotificationProvider');

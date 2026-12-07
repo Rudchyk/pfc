@@ -28,17 +28,17 @@ function subscribeStandalone(listener: () => void) {
 
 export function InstallApp() {
   const installedMode = useSyncExternalStore(subscribeStandalone, standalone, () => false);
-  const prompt = useRef<InstallPrompt | null>(null);
+  const promptRef = useRef<InstallPrompt | null>(null);
   const [installed, setInstalled] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
     const onPrompt = (event: Event) => {
       event.preventDefault();
-      prompt.current = event as InstallPrompt;
+      promptRef.current = event as InstallPrompt;
     };
     const onInstalled = () => {
-      prompt.current = null;
+      promptRef.current = null;
       setInstalled(true);
       setOpen(false);
     };
@@ -63,12 +63,12 @@ export function InstallApp() {
   }, []);
 
   const install = async () => {
-    const event = prompt.current;
+    const event = promptRef.current;
     if (!event) {
       setOpen(true);
       return;
     }
-    prompt.current = null; // Native prompts are single-use.
+    promptRef.current = null; // Native prompts are single-use.
     try {
       await event.prompt();
       if ((await event.userChoice).outcome === 'accepted') setInstalled(true);

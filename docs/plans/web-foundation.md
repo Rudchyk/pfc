@@ -19,7 +19,7 @@ The reference implementation uses Next.js App Router, React, TypeScript, pnpm wo
 
 Create a minimal App Router application with TypeScript, a src directory and an import alias. Integrate the existing workspace rather than nesting another repository or lockfile. Keep framework dependencies in the consuming app and shared engineering tools at the workspace root. Remove unwanted starter assets and unnecessary build-time external requests.
 
-Configure scoped development, build, start, lint, typecheck and format commands. If the monorepo uses Turborepo, define the tasks and their dependencies; enable caches only once inputs and outputs have been verified. Integrate compatible Next.js and React Hooks rules without replacing the existing formatter or forcing incompatible peer dependencies.
+Configure scoped development, build, start, lint, typecheck and format commands. If the monorepo uses Turborepo, define the tasks and their dependencies; enable caches only once inputs and outputs have been verified. Integrate compatible Next.js, React Hooks, React/JSX, JSX accessibility and import-resolution rules scoped to the web application without replacing the existing formatter or forcing incompatible peer dependencies. Resolve TypeScript aliases using the application tsconfig and verify that rules work from both the workspace root and application directory. Configure known semantic and polymorphic UI components where applicable. Static accessibility lint does not replace keyboard, focus and browser accessibility checks.
 
 ### 2. Set up the UI foundation
 
