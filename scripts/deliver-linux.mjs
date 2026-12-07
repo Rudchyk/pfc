@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { releaseApp } from './release-apps.mjs';
-import { verifyRelease } from './start-linux.mjs';
+import { verifyArtifact } from './start-linux.mjs';
+import { migrationArtifact } from './release-storage.mjs';
 
-export function parseDelivery(args) {
+export function parseDelivery(args, migration = false) {
   const options = {};
   for (const arg of args) {
     const match = /^--(environment|app|target|release)=(.+)$/.exec(arg);
@@ -12,11 +13,16 @@ export function parseDelivery(args) {
   }
   if (
     !['staging', 'production'].includes(options.environment) ||
-    !options.app ||
+    (migration ? options.app !== undefined : !options.app) ||
     !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(options.target ?? '') ||
     !options.release
   )
-    throw new Error('Specify environment, app, SSH alias and exact release.');
+    throw new Error(
+      migration
+        ? 'Specify environment, SSH alias and exact migration release.'
+        : 'Specify environment, app, SSH alias and exact release.',
+    );
+  if (migration) return { ...options, kind: migrationArtifact.name };
   releaseApp(options.app);
   return options;
 }
@@ -35,11 +41,11 @@ function transport(command, args, options = {}) {
 export async function deliverLinux(
   root,
   args,
-  { releasesDir = process.env.RELEASES_DIR, run = transport } = {},
+  { releasesDir = process.env.RELEASES_DIR, run = transport, migration = false } = {},
 ) {
-  const options = parseDelivery(args);
-  const release = await verifyRelease(root, options.release, releasesDir, options.app);
-  const app = releaseApp(options.app);
+  const options = parseDelivery(args, migration);
+  const app = migration ? migrationArtifact : releaseApp(options.app);
+  const release = await verifyArtifact(root, options.release, releasesDir, app);
   const sshOptions = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes'];
   const directory = run('ssh', [
     ...sshOptions,
@@ -65,9 +71,15 @@ export async function deliverLinux(
 
 if (import.meta.main) {
   try {
+    const args = process.argv.slice(2);
+    const migration = args[0] === '--migration';
     console.log(
       JSON.stringify(
-        await deliverLinux(fileURLToPath(new URL('../', import.meta.url)), process.argv.slice(2)),
+        await deliverLinux(
+          fileURLToPath(new URL('../', import.meta.url)),
+          migration ? args.slice(1) : args,
+          { migration },
+        ),
       ),
     );
   } catch (error) {

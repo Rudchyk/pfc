@@ -294,3 +294,7 @@ python3 -B -m unittest discover -s infra/deploy -v
 ```
 
 The CLI interfaces are noninteractive (except operator-managed sudo authentication). For automation, use an independently approved narrowly scoped privileged execution identity; no passwordless sudo or CD credentials are configured here. JSON on stdout identifies successful operation results; failure exits nonzero with an error. CLI argument errors use exit 2. Transport uses the configured SSH host alias and strict host-key checking. No environment/app is inferred; unknown apps are rejected. Extend the app registry with its own artifact, service and health contracts when a new application is implemented.
+
+## Separate database lifecycle (#66)
+
+Provisioning, migration artifact delivery, plan confirmation and runtime privileges are defined in [server database runbook](server-database.md). Web activation requires a separately approved compatible database; it never runs migrations itself.

@@ -14,7 +14,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { releaseApp } from './release-apps.mjs';
-import { checksum, csvField, resolveAppReleaseStorage } from './release-storage.mjs';
+import {
+  checksum,
+  csvField,
+  migrationArtifact,
+  resolveArtifactStorage,
+} from './release-storage.mjs';
 
 function execute(command, args, options) {
   const result = spawnSync(command, args, { ...options, shell: false, encoding: 'utf8' });
@@ -25,6 +30,7 @@ function execute(command, args, options) {
 }
 
 export function parseBuildOptions(args) {
+  if (args.length === 1 && args[0] === '--migration') return { migration: true };
   if (args.length === 0) return { app: releaseApp().name };
   const match = /^--app=(.+)$/.exec(args[0]);
   if (args.length !== 1 || !match) throw new Error('Usage: pnpm build:linux [--app=<name>]');
@@ -35,12 +41,13 @@ export async function buildLinux(
   root,
   {
     app: appName = 'web',
+    migration = false,
     run = execute,
     now = () => new Date(),
     releasesDir = process.env.RELEASES_DIR,
   } = {},
 ) {
-  const app = releaseApp(appName);
+  const app = migration ? migrationArtifact : releaseApp(appName);
   const artifactName = app.artifactName;
   const capture = { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] };
   if (run('git', ['status', '--porcelain', '--untracked-files=all'], capture).trim()) {
@@ -52,7 +59,7 @@ export async function buildLinux(
     throw new Error('Release storage must not contain tracked files.');
   }
 
-  const storage = resolveAppReleaseStorage(root, releasesDir, app.name, { create: true });
+  const storage = resolveArtifactStorage(root, releasesDir, app.name, { create: true });
   const name = `${now().toISOString().replaceAll(':', '-').replace('.', '-')}_${revision.slice(0, 12)}`;
   const destination = join(storage, name);
   if (existsSync(destination)) throw new Error('Release directory already exists.');
@@ -75,16 +82,20 @@ export async function buildLinux(
           'build',
           '--platform',
           'linux/amd64',
-          '--build-arg',
-          'APP_PACKAGE=' + app.workspace,
-          '--build-arg',
-          'APP_OUTPUT=' + app.buildOutput,
-          '--build-arg',
-          'APP_ARTIFACT=' + artifactName,
-          '--build-arg',
-          'APP_NAME=' + app.name,
-          '--build-arg',
-          'APP_ENTRYPOINT=' + app.entrypoint,
+          ...(migration
+            ? ['--target', 'migration-artifact']
+            : [
+                '--build-arg',
+                'APP_PACKAGE=' + app.workspace,
+                '--build-arg',
+                'APP_OUTPUT=' + app.buildOutput,
+                '--build-arg',
+                'APP_ARTIFACT=' + artifactName,
+                '--build-arg',
+                'APP_NAME=' + app.name,
+                '--build-arg',
+                'APP_ENTRYPOINT=' + app.entrypoint,
+              ]),
           '--build-arg',
           'SOURCE_REVISION=' + revision,
           '--build-arg',

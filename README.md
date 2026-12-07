@@ -279,6 +279,8 @@ pnpm deliver:linux --environment=staging --app=web --target=shared --release="<e
 
 Доставка не завантажує `.env.local` і не потребує runtime credentials. Типове сховище — `releases/`; для зовнішнього сховища передайте `RELEASES_DIR` явно через середовище процесу. Для автоматизації з чистим JSON stdout використовуйте `pnpm --silent deliver:linux` з тими самими параметрами. Environment, app, target і точний release залишаються обов'язковими.
 
+Окремий серверний lifecycle БД: `pnpm build:db:linux` та `pnpm deliver:db:linux --environment=staging --target=shared --release='<exact-migration-release-id>'`. Provisioning, ролі, план, міграції й перевірка прав runtime описані в [server database runbook](docs/runbooks/server-database.md).
+
 Покрокові команди, вимоги до сервера, старт/stop/restart, перевірка фактичного PID, loopback, journal та відновлення описані в [deployment runbook](docs/runbooks/production-deploy.md#6-install-the-trusted-release-tool-54). Спочатку перевіряйте staging, потім окремо погоджуйте promotion того самого артефакту в production.
 
 ### Середовища застосунку та локальна staging БД

@@ -106,9 +106,11 @@ export async function migrate(
   database: Sequelize,
   target: DatabaseTarget,
   backupDirectory?: string,
+  verifyPlan?: () => Promise<void>,
 ): Promise<number> {
-  return withDatabaseOperationLock(database, () =>
-    runMigrationFlow(target.name, {
+  return withDatabaseOperationLock(database, async () => {
+    await verifyPlan?.();
+    return runMigrationFlow(target.name, {
       status: () => migrationStatus(database),
       isPristineInitialDatabase: () => isPristineInitialDatabase(database),
       verifyBackup: (status) => verifyMigrationBackup(database, target, status, backupDirectory),
@@ -123,6 +125,6 @@ export async function migrate(
         }
         return applied;
       },
-    }),
-  );
+    });
+  });
 }

@@ -102,8 +102,10 @@ export async function createMigrationBackup(
   target: DatabaseTarget,
   readStatus: () => Promise<MigrationStatus>,
   directory?: string,
+  verifyPlan?: () => Promise<void>,
 ): Promise<string> {
   return withDatabaseOperationLock(database, async () => {
+    await verifyPlan?.();
     const before = await snapshot(database, target, await readStatus());
     if (!before.status.pending.length || before.status.unknown.length) {
       throw new DatabaseOperationError('Migration backup requires a valid pending migration plan.');

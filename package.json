@@ -18,6 +18,8 @@
     "start:web": "pnpm --filter @pfc/web start",
     "start:linux": "dotenv --no-expand -e .env.local -- node scripts/start-linux.mjs",
     "deliver:linux": "node scripts/deliver-linux.mjs",
+    "build:db:linux": "pnpm check && node scripts/build-linux.mjs --migration",
+    "deliver:db:linux": "node scripts/deliver-linux.mjs --migration",
     "lint:web": "turbo run lint --filter=@pfc/web",
     "typecheck": "turbo run typecheck",
     "typecheck:web": "turbo run typecheck --filter=@pfc/web",

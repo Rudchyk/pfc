@@ -54,3 +54,35 @@ test('delivery checks local archive before transport; copies only the artifact',
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('migration delivery uses separate artifact contract and verifies before SSH', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'pfc-deliver-db-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dbArgs = args.filter((arg) => arg !== '--app=web');
+  assert.throws(() => parseDelivery(args, true));
+  assert.throws(() => parseDelivery(dbArgs));
+  assert.equal(parseDelivery(dbArgs, true).kind, 'db-migrations');
+  const directory = join(root, 'releases', 'db-migrations', release);
+  mkdirSync(directory, { recursive: true });
+  const archive = join(directory, 'db-migrations.tar.gz');
+  writeFileSync(archive, 'migration fixture');
+  const digest = await checksum(archive);
+  writeFileSync(archive + '.sha256', digest + '  db-migrations.tar.gz\n');
+  writeFileSync(join(directory, 'revision.txt'), revision);
+  const calls = [];
+  const run = (command, argv) => {
+    calls.push([command, argv]);
+    return '/home/operator/pfc-delivery.Abc123\n';
+  };
+  const result = await deliverLinux(root, dbArgs, { run, migration: true, releasesDir: '' });
+  assert.equal(result.kind, 'db-migrations');
+  assert.equal(result.sha256, digest);
+  assert.equal(calls[1][1].at(-2), './db-migrations.tar.gz');
+  calls.length = 0;
+  writeFileSync(archive, 'corrupt');
+  await assert.rejects(
+    deliverLinux(root, dbArgs, { run, migration: true, releasesDir: '' }),
+    /checksum/,
+  );
+  assert.equal(calls.length, 0);
+});
