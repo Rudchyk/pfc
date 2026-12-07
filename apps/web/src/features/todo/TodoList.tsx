@@ -50,13 +50,15 @@ export function TodoList({
   const [editor, setEditor] = useState<Editor | null>(null);
   const [deleting, setDeleting] = useState<TodoItem | null>(null);
   const [busy, setBusy] = useState(false);
-  const active = useRef(false);
+  const activeRef = useRef(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const completed = todos.filter((todo) => todo.completed).length;
   const categoryNames = new Map(categories.map((category) => [category.code, category.name]));
 
   async function run(mutation: TodoMutation, message: string, onSuccess?: () => void) {
-    if (active.current) return;
-    active.current = true;
+    if (activeRef.current) return;
+    activeRef.current = true;
     setBusy(true);
     const finish = beginLoading();
 
@@ -72,7 +74,7 @@ export function TodoList({
     } catch {
       notify('Не вдалося виконати операцію. Спробуйте ще раз.', 'error');
     } finally {
-      active.current = false;
+      activeRef.current = false;
       setBusy(false);
       finish();
     }
@@ -205,6 +207,7 @@ export function TodoList({
         fullWidth
         maxWidth="xs"
         aria-labelledby="todo-editor-title"
+        slotProps={{ transition: { onEnter: () => titleRef.current?.focus() } }}
       >
         <Box component="form" onSubmit={save}>
           <DialogTitle id="todo-editor-title">
@@ -212,7 +215,7 @@ export function TodoList({
           </DialogTitle>
           <DialogContent>
             <TextField
-              autoFocus
+              inputRef={titleRef}
               fullWidth
               required
               margin="dense"
@@ -274,6 +277,7 @@ export function TodoList({
         maxWidth="xs"
         aria-labelledby="todo-delete-title"
         aria-describedby="todo-delete-description"
+        slotProps={{ transition: { onEnter: () => cancelDeleteRef.current?.focus() } }}
       >
         <DialogTitle id="todo-delete-title">Видалити задачу?</DialogTitle>
         <DialogContent>
@@ -282,7 +286,7 @@ export function TodoList({
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button autoFocus disabled={busy} onClick={() => setDeleting(null)}>
+          <Button ref={cancelDeleteRef} disabled={busy} onClick={() => setDeleting(null)}>
             Скасувати
           </Button>
           <Button

@@ -1,9 +1,14 @@
+import react from '@eslint-react/eslint-plugin';
 import js from '@eslint/js';
 import next from '@next/eslint-plugin-next';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import prettier from 'eslint-config-prettier';
+import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript';
+import importX from 'eslint-plugin-import-x';
+import jsxA11y from 'eslint-plugin-jsx-a11y-x';
 import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
+import { fileURLToPath } from 'node:url';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig([
@@ -47,8 +52,22 @@ export default defineConfig([
       next.configs.recommended,
       next.configs['core-web-vitals'],
       reactHooks.configs.flat.recommended,
+      react.configs.recommended,
+      jsxA11y.configs.recommended,
+      importX.flatConfigs.recommended,
+      importX.flatConfigs.typescript,
     ],
     settings: {
+      'import-x/resolver-next': [
+        createTypeScriptImportResolver({
+          project: fileURLToPath(new URL('./apps/web/tsconfig.json', import.meta.url)),
+        }),
+      ],
+      'jsx-a11y-x': {
+        components: { Link: 'a' },
+        polymorphicPropName: 'component',
+        polymorphicAllowList: ['Box', 'Typography', 'Stack', 'Paper'],
+      },
       next: {
         rootDir: 'apps/web/',
       },
