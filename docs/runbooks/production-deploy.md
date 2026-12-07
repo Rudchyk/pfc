@@ -183,3 +183,114 @@ Keep these services disabled and inactive until the separately approved database
 - #56: optional CD integration with the canonical commands.
 
 Promote the same verified release from staging to production without rebuilding on the target. Follow the operator README and the corresponding approved workflow for the next stage.
+
+## 6. Install the trusted release tool (#54)
+
+The initial bootstrap and release tool are separate. On a compatible approved Linux/amd64 host, verify Python >= 3.10, glibc >= 2.36, the exact Node pin, systemd, and iproute2 (`ss`). The first installation uses a separately reviewed committed infrastructure archive, following section 2. The application archive is not a source of privileged code.
+
+From the verified infrastructure delivery directory, install the tool once:
+
+```bash
+python3 --version
+sudo test ! -e /usr/local/libexec/pfc/release.py &&
+  sudo test ! -L /usr/local/libexec/pfc/release.py &&
+  sudo install -o root -g root -m 0644 infra/deploy/release.py /usr/local/libexec/pfc/release.py
+sudo cmp infra/deploy/release.py /usr/local/libexec/pfc/release.py
+sudo stat -c '%a %U:%G %n' /usr/local/libexec/pfc/release.py
+```
+
+Do not overwrite an existing installed tool. Independent infra revision installation/update is #55. The tool does not require Git, pnpm, Docker, pip dependencies or an infra checkout on the target.
+
+## 7. Deliver and install an exact application release
+
+On the trusted workstation, select a previously verified exact Linux release. Confirm the target SSH alias and host key before starting. SSH needs noninteractive key-based authentication; the delivery never invokes sudo.
+
+```bash
+release='<exact-release-id>'
+pnpm deliver:linux \
+  --environment=staging --app=web --target=shared --release="$release"
+```
+
+Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver:linux ...`). Use `pnpm --silent deliver:linux` with the same required options for JSON-only stdout in automation.
+
+In Git Bash on Windows, use a consistent OpenSSH client/agent family. Check `type -a ssh scp ssh-agent ssh-add`; aliases pointing to Windows OpenSSH can conflict with the Git Bash agent. For a passphrase-protected key, use the Git Bash binaries and verify batch access before delivery (replace the key path and target with the approved values):
+
+```bash
+eval "$(/usr/bin/ssh-agent -s)"
+/usr/bin/ssh-add "$HOME/.ssh/id_ed25519_shared"
+/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes shared hostname
+```
+
+Keep the private key passphrase and host-key verification enabled. The Node transport resolves executables through the process environment rather than interactive shell aliases. Use the same SSH implementation on its PATH.
+
+The command validates the local sidecar and full revision before creating a private remote delivery directory, copies only the archive and prints JSON with the exact release, revision, independently trusted SHA-256 and archive path. Record these values on the trusted workstation. No remote service or release pointer is changed.
+
+On the approved host, replace all placeholders with the values from that trusted output (do not derive the expected digest from the uploaded file):
+
+```bash
+release='<exact-release-id>'
+revision='<full-commit-sha>'
+digest='<expected-sha256>'
+archive='<private-delivery-directory>/web-standalone.tar.gz'
+
+sudo /usr/bin/python3 -I /usr/local/libexec/pfc/release.py install \
+  --host=shared --environment=staging --app=web \
+  --release="$release" --revision="$revision" --sha256="$digest" < "$archive"
+```
+
+The shell opens the upload as the operator, not root. The installed tool hashes a private copy, validates the archive paths, links, embedded identity and application layout, and publishes a root-owned read-only release atomically. A same-identity, same-digest re-delivery is idempotent; a corrupted or conflicting artifact is rejected. The archive is bounded to 512 MiB compressed, 2 GiB expanded and 100,000 entries. The tool does not prune releases or start the service. A process-level per-application/environment lock rejects overlapping operations.
+
+## 8. Activate and inspect
+
+Only after separate approval of staging database provisioning, schema compatibility (including the prior release if applicable), runtime configuration, and startup, validate the installed unit and load it:
+
+```bash
+sudo systemd-analyze verify /etc/systemd/system/pfc-web-staging.service
+sudo systemctl daemon-reload
+sudo /usr/bin/python3 -I /usr/local/libexec/pfc/release.py activate \
+  --host=shared --environment=staging --app=web --release="$release" --confirm-compatible
+```
+
+The compatibility flag attests operator approval of database/schema compatibility; it does not check, migrate, restore or provision the database. Activation checks the selected port matches the approved allocation (staging 7101, production 7100), switches only the app's relative `current` symlink, restarts its unit and waits for the intended PID, user/group, cwd, loopback socket and all three HTTP endpoints. A database outage does not restart the process by itself. A prior healthy, compatible release is automatically restored and verified when activation fails. If no such release exists or restoration fails, the tool stops the service and removes its active pointer. The failed activation returns nonzero even after successful restoration. If recovery cannot finish, the pending operation remains visible; do not manually change the pointer.
+
+```bash
+sudo /usr/bin/python3 -I /usr/local/libexec/pfc/release.py status \
+  --host=shared --environment=staging --app=web
+sudo systemctl show pfc-web-staging.service -p MainPID -p User -p Group -p WorkingDirectory -p Restart -p TimeoutStopUSec
+sudo ss -H -ltnp 'sport = :7101'
+curl --fail --max-time 5 http://127.0.0.1:7101/api/health/live
+curl --fail --max-time 5 http://127.0.0.1:7101/api/health/ready
+curl --fail --max-time 5 http://127.0.0.1:7101/api/version
+sudo journalctl -u pfc-web-staging.service -n 50 --no-pager
+```
+
+Status reports selected identity, actual process release (from cwd), reported HTTP identity, effective service state, health and any interrupted operation as JSON. Missing or unverified process/HTTP identity is reported as null. It performs live readiness checks when a release is selected, so only use against an approved environment. Success of the status command itself does not mean the service is healthy; inspect `healthy` and `pending`. Check actual stop, start and restart separately on staging, without changing the pointer. Compare process identity, cwd, listener, journal and endpoints after each start. Verify stop within the unit's configured timeout and that the port is no longer listening. Do not enable at boot without separate acceptance.
+
+## 9. Rollback and interruption recovery
+
+Select an already installed, explicitly approved compatible release:
+
+```bash
+sudo /usr/bin/python3 -I /usr/local/libexec/pfc/release.py rollback \
+  --host=shared --environment=staging --app=web \
+  --release='<previous-installed-release-id>' --confirm-compatible
+```
+
+Rollback uses the same locked activation/health checks. If a failed or interrupted operation leaves a pending record, inspect status and confirm the saved previous target remains compatible before requesting recovery:
+
+```bash
+sudo /usr/bin/python3 -I /usr/local/libexec/pfc/release.py recover \
+  --host=shared --environment=staging --app=web --confirm-compatible
+```
+
+If the previous release is not compatible, use `recover --stop` instead of `--confirm-compatible` (same explicit host/environment/app). This stops the service without restoring a release. Recovery otherwise restores the recorded previous healthy release or stops and clears the pointer; check the returned outcome and status. It never rolls back the database. No automatic pruning, no remote rebuild, no implicit production promotion. Production requires separate authorization and the same verified archive after staging acceptance. Use `--environment=production` and its own runtime credentials and service; do not reuse the staging env file.
+
+## 10. Isolated verification and interface
+
+The workstation transport and all ordinary project checks are DB-free. On Linux, the separately runnable Python suite uses temporary directories, synthetic archives and mocked systemd operations:
+
+```bash
+python3 -B -m unittest discover -s infra/deploy -v
+```
+
+The CLI interfaces are noninteractive (except operator-managed sudo authentication). For automation, use an independently approved narrowly scoped privileged execution identity; no passwordless sudo or CD credentials are configured here. JSON on stdout identifies successful operation results; failure exits nonzero with an error. CLI argument errors use exit 2. Transport uses the configured SSH host alias and strict host-key checking. No environment/app is inferred; unknown apps are rejected. Extend the app registry with its own artifact, service and health contracts when a new application is implemented.
