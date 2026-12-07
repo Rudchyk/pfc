@@ -323,6 +323,7 @@ Production: той самий артефакт на погодженому Linux
 | [Google Authentication](docs/plans/auth-google.md)     | Опційний Google OAuth через Auth.js, ідентичність, сесії та безпечний доступ.                                    |
 | [Keycloak Authentication](docs/plans/auth-keycloak.md) | Опційний централізований OIDC через Auth.js, сесії, оновлення токенів та SSO-вихід.                              |
 | [Login First](docs/plans/login-first.md)               | Опційна політика закритого застосунку незалежно від провайдера, захищені маршрути та серверний контроль доступу. |
+| [Internationalization (i18n)](docs/plans/i18n.md)      | Опційна мультимовність Next.js, локалізовані маршрути, UI, контент і SEO.                                        |
 
 Приклад завдання агенту після погодження відповідного плану:
 
