@@ -27,9 +27,13 @@ export default function DemoPage() {
           gap: 2,
         }}
       >
-        {demoNavigation.map(({ href, label, description }) => (
+        {demoNavigation.map(({ href, label, description, document }) => (
           <Card key={href} variant="outlined">
-            <CardActionArea component={Link} href={href} prefetch={false} sx={{ height: '100%' }}>
+            <CardActionArea
+              {...(document ? { component: 'a' as const } : { component: Link, prefetch: false })}
+              href={href}
+              sx={{ height: '100%' }}
+            >
               <CardContent>
                 <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
                   <Typography variant="h6" component="h2" sx={{ flex: 1 }}>

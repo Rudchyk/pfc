@@ -17,3 +17,7 @@ export const transferBudgets = {
   '/demo': { script: 275 * 1024, stylesheet: 5 * 1024, total: 300 * 1024 },
   '/demo/theme': { script: 275 * 1024, stylesheet: 5 * 1024, total: 300 * 1024 },
 };
+
+// Apply SEO score thresholds only to deliberately indexable routes.
+export const seoScores = { target: 95, minimum: 90 };
+export const seoRoutes = ['/about', '/about/foundation'];

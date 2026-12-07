@@ -61,6 +61,7 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
           <Typography
             component={Link}
             href="/"
+            prefetch={false}
             variant="h6"
             color="text.primary"
             sx={{ textDecoration: 'none', fontWeight: 700, flexShrink: 0 }}
@@ -76,6 +77,7 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
             <Button
               component={Link}
               href="/"
+              prefetch={false}
               color={pathname === '/' ? 'primary' : 'inherit'}
               aria-current={pathname === '/' ? 'page' : undefined}
             >
@@ -119,12 +121,11 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
           Усі демонстрації
         </MenuItem>
         <Divider component="li" />
-        {demoNavigation.map(({ href, label }) => (
+        {demoNavigation.map(({ href, label, document }) => (
           <MenuItem
             key={href}
-            component={Link}
+            {...(document ? { component: 'a' as const } : { component: Link, prefetch: false })}
             href={href}
-            prefetch={false}
             selected={pathname === href}
             aria-current={pathname === href ? 'page' : undefined}
             onClick={closeMenu}
@@ -165,6 +166,7 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
               <ListItemButton
                 component={Link}
                 href="/"
+                prefetch={false}
                 selected={pathname === '/'}
                 aria-current={pathname === '/' ? 'page' : undefined}
                 onClick={closeDrawer}
@@ -186,12 +188,13 @@ function HeaderContent({ desktop }: { desktop: boolean }) {
           </List>
           <Divider />
           <List aria-label="Демонстрації">
-            {demoNavigation.map(({ href, label }) => (
+            {demoNavigation.map(({ href, label, document }) => (
               <ListItem key={href} disablePadding>
                 <ListItemButton
-                  component={Link}
+                  {...(document
+                    ? { component: 'a' as const }
+                    : { component: Link, prefetch: false })}
                   href={href}
-                  prefetch={false}
                   selected={pathname === href}
                   aria-current={pathname === href ? 'page' : undefined}
                   onClick={closeDrawer}

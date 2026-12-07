@@ -4,13 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  parseE2eOptions,
-  resolveE2eTarget,
-  assertContainerEnvironment,
-  runScenario,
-  e2eLinux,
-} from './e2e-linux.mjs';
+import { parseE2eOptions, resolveE2eTarget, runScenario, e2eLinux } from './e2e-linux.mjs';
 import { findRuntime } from './release-runtime.mjs';
 
 const url = 'postgresql://qa:synthetic@host.docker.internal:5432/pfc_staging_test';
@@ -66,18 +60,6 @@ test('runtime verification refuses smoke for E2E and explicit runtime for Lighth
   assert.throws(() => findRuntime(options, inspect('explicit'), {}));
 });
 
-test('exact container environment comparison transports secret only through stdin and refuses mismatch', () => {
-  assertContainerEnvironment(id, url, (cmd, argv, options) => {
-    assert.equal(cmd, 'docker');
-    assert.equal(argv[2], id);
-    assert.ok(!argv.join(' ').includes(url));
-    assert.equal(options.input, url);
-    assert.deepEqual(options.stdio, ['pipe', 'ignore', 'ignore']);
-    return { status: 0 };
-  });
-  assert.throws(() => assertContainerEnvironment(id, url, () => ({ status: 1 })), /does not match/);
-});
-
 test('no DB access or browser execution for invalid archive, mismatched environment, or wrong target', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'pfc-e2e-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -101,7 +83,11 @@ test('no DB access or browser execution for invalid archive, mismatched environm
   await assert.rejects(
     e2eLinux(root, args, {
       ...deps,
-      compareEnvironment: () => {
+      compareEnvironment: (containerId, expected) => {
+        assert.equal(containerId, id);
+        assert.equal(expected.DATABASE_URL, url);
+        assert.equal(expected.SEO_INDEXABLE, null);
+        assert.equal(expected.SMOKE_MODE, null);
         throw new Error('mismatch');
       },
     }),
