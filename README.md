@@ -313,14 +313,15 @@ Production: той самий артефакт на погодженому Linux
 
 Обирайте лише плани, потрібні для конкретного проєкту. Вони не замінюють правила агентів і не зобов’язують переносити демонстраційний код PFC.
 
-| План                                                   | Призначення                                                                   |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| [Web Foundation](docs/plans/web-foundation.md)         | Базовий вебзастосунок, вебідентичність, UI, навігація та системні компоненти. |
-| [Linux Build](docs/plans/linux-build.md)               | Відтворювана збірка та перевірка Linux-артефакту.                             |
-| [Analytics & Consent](docs/plans/analytics-consent.md) | Опційна аналітика GA4 та керування згодою.                                    |
-| [PWA Foundation](docs/plans/pwa-foundation.md)         | Опційне встановлення та контрольована offline-поведінка.                      |
-| [SEO Foundation](docs/plans/seo-foundation.md)         | Впровадження SEO для публічних сторінок відповідно до правил SEO.             |
-| [Google Authentication](docs/plans/auth-google.md)     | Опційний Google OAuth через Auth.js, ідентичність, сесії та безпечний доступ. |
+| План                                                   | Призначення                                                                         |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| [Web Foundation](docs/plans/web-foundation.md)         | Базовий вебзастосунок, вебідентичність, UI, навігація та системні компоненти.       |
+| [Linux Build](docs/plans/linux-build.md)               | Відтворювана збірка та перевірка Linux-артефакту.                                   |
+| [Analytics & Consent](docs/plans/analytics-consent.md) | Опційна аналітика GA4 та керування згодою.                                          |
+| [PWA Foundation](docs/plans/pwa-foundation.md)         | Опційне встановлення та контрольована offline-поведінка.                            |
+| [SEO Foundation](docs/plans/seo-foundation.md)         | Впровадження SEO для публічних сторінок відповідно до правил SEO.                   |
+| [Google Authentication](docs/plans/auth-google.md)     | Опційний Google OAuth через Auth.js, ідентичність, сесії та безпечний доступ.       |
+| [Keycloak Authentication](docs/plans/auth-keycloak.md) | Опційний централізований OIDC через Auth.js, сесії, оновлення токенів та SSO-вихід. |
 
 Приклад завдання агенту після погодження відповідного плану:
 
