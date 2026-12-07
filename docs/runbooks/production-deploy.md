@@ -207,9 +207,21 @@ On the trusted workstation, select a previously verified exact Linux release. Co
 
 ```bash
 release='<exact-release-id>'
-pnpm exec dotenv --no-expand -e .env.local -- node scripts/deliver-linux.mjs \
+pnpm deliver:linux \
   --environment=staging --app=web --target=shared --release="$release"
 ```
+
+Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver:linux ...`). Use `pnpm --silent deliver:linux` with the same required options for JSON-only stdout in automation.
+
+In Git Bash on Windows, use a consistent OpenSSH client/agent family. Check `type -a ssh scp ssh-agent ssh-add`; aliases pointing to Windows OpenSSH can conflict with the Git Bash agent. For a passphrase-protected key, use the Git Bash binaries and verify batch access before delivery (replace the key path and target with the approved values):
+
+```bash
+eval "$(/usr/bin/ssh-agent -s)"
+/usr/bin/ssh-add "$HOME/.ssh/id_ed25519_shared"
+/usr/bin/ssh -o BatchMode=yes -o StrictHostKeyChecking=yes shared hostname
+```
+
+Keep the private key passphrase and host-key verification enabled. The Node transport resolves executables through the process environment rather than interactive shell aliases. Use the same SSH implementation on its PATH.
 
 The command validates the local sidecar and full revision before creating a private remote delivery directory, copies only the archive and prints JSON with the exact release, revision, independently trusted SHA-256 and archive path. Record these values on the trusted workstation. No remote service or release pointer is changed.
 
