@@ -2,31 +2,28 @@
 # Invoke as the operator, not as root. Only psql runs as the cluster administrator.
 set -euo pipefail
 fail() { printf 'PFC database provisioning: %s\n' "$*" >&2; exit 1; }
-host= environment= port= mode= confirm=
+# Reference deployment defaults. The exact database remains mandatory.
+host=shared port=5432 db= mode=--apply
+seen_host= seen_port= seen_db= seen_check=
 for arg in "$@"; do
   case "$arg" in
-    --host=*) [[ -z "$host" ]] || fail 'Duplicate host'; host=${arg#*=} ;;
-    --environment=*) [[ -z "$environment" ]] || fail 'Duplicate environment'; environment=${arg#*=} ;;
-    --port=*) [[ -z "$port" ]] || fail 'Duplicate port'; port=${arg#*=} ;;
-    --confirm=*) [[ -z "$confirm" ]] || fail 'Duplicate confirmation'; confirm=${arg#*=} ;;
-    --check|--apply) [[ -z "$mode" ]] || fail 'Duplicate mode'; mode=$arg ;;
+    --host=*) [[ -z "$seen_host" ]] || fail 'Duplicate host'; seen_host=1; host=${arg#*=} ;;
+    --port=*) [[ -z "$seen_port" ]] || fail 'Duplicate port'; seen_port=1; port=${arg#*=} ;;
+    --db=*) [[ -z "$seen_db" ]] || fail 'Duplicate database'; seen_db=1; db=${arg#*=} ;;
+    --check) [[ -z "$seen_check" ]] || fail 'Duplicate check mode'; seen_check=1; mode=--check ;;
     *) fail 'Unknown option' ;;
   esac
 done
-[[ $EUID != 0 && -n "$host" && "$host" == "$(hostname)" ]] || fail 'Explicit matching hostname and unprivileged operator required'
-[[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Explicit PostgreSQL port required'
-case "$environment" in
-  staging) db=pfc_staging ;;
-  production) db=pfc_prod ;;
-  *) fail 'Explicit staging or production required' ;;
+[[ $EUID != 0 && -n "$host" && "$host" == "$(hostname)" ]] || fail 'Matching hostname and unprivileged operator required'
+[[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && ((port <= 65535)) || fail 'Invalid PostgreSQL port'
+case "$db" in
+  pfc_staging) environment=staging ;;
+  pfc_prod) environment=production ;;
+  *) fail 'Specify --db=pfc_staging or --db=pfc_prod' ;;
 esac
-case "$mode" in
-  --check) [[ -z "$confirm" ]] || fail 'Do not confirm check mode'; apply=false ;;
-  --apply) [[ "$confirm" == "create-$db" ]] || fail 'Explicit create confirmation required'; apply=true ;;
-  *) fail 'Choose --check or --apply' ;;
-esac
+if [[ "$mode" == --check ]]; then apply=false; else apply=true; fi
 printf 'Host=%s environment=%s db=%s port=%s mode=%s\n' "$host" "$environment" "$db" "$port" "$mode"
-sudo -u postgres /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/psql -X \
+sudo -u postgres /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/psql -X -w \
   --host=/var/run/postgresql --port="$port" --username=postgres --dbname=postgres \
   --set=ON_ERROR_STOP=1 --set=db="$db" --set=migrate="${db}_migrate" \
   --set=runtime="${db}_runtime" --set=port="$port" --set=apply="$apply" <<'SQL'
@@ -38,8 +35,7 @@ SELECT current_database() = 'postgres' AND current_user = 'postgres'
 \gset
 \if :valid
 \else
-  \warn Unexpected PostgreSQL identity or version
-  SELECT 1/0;
+  DO $$ BEGIN RAISE EXCEPTION 'Unexpected PostgreSQL identity or version'; END; $$;
 \endif
 SELECT current_database(), current_user, current_setting('port'),
   current_setting('server_version'), pg_postmaster_start_time();
@@ -47,8 +43,7 @@ SELECT current_database(), current_user, current_setting('port'),
   SELECT pg_try_advisory_lock(741319, 66) AS locked \gset
   \if :locked
   \else
-    \warn Provisioning lock unavailable
-    SELECT 1/0;
+    DO $$ BEGIN RAISE EXCEPTION 'Provisioning lock unavailable'; END; $$;
   \endif
 \endif
 SELECT datname, pg_get_userbyid(datdba) AS owner, datallowconn
@@ -61,8 +56,7 @@ SELECT NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db')
 \if :absent
   \echo Target database and roles are absent.
 \else
-  \warn Target objects already exist; no creation or adoption permitted.
-  SELECT 1/0;
+  DO $$ BEGIN RAISE EXCEPTION 'Target objects already exist; no creation or adoption permitted.'; END; $$;
 \endif
 \if :apply
   SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', :'migrate') \gexec

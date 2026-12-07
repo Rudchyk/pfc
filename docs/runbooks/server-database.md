@@ -22,19 +22,19 @@ pg_lsclusters
 sudo ss -H -ltn 'sport = :5432'
 ```
 
-Select the actual cluster port; examples below assume 5432 after inspection. Transfer the reviewed **committed** `infra/database/provision.sh` separately (e.g. Git archive, verify SHA-256 before extraction). Run as operator, not root:
+Confirm the actual host and cluster port. The provisioner defaults to the reference host `shared` and PostgreSQL port `5432`; use explicit `--host=<hostname>` or `--port=<port>` overrides for a separately approved target. The explicit `--db` selects the environment and role names; no default database or remote connection. Transfer the reviewed **committed** `infra/database/provision.sh` separately (e.g. Git archive, verify SHA-256 before extraction). Run as operator, not root:
 
 ```bash
-bash infra/database/provision.sh --host=shared --environment=staging --port=5432 --check
+bash infra/database/provision.sh --db=pfc_staging --check
 ```
 
 Check uses the existing postgres administrator through sudo and local socket; prints only target catalog identity and presence. It rejects any existing target DB or roles; no adoption, reset, drop or cross-environment restore. On approved creation only:
 
 ```bash
-bash infra/database/provision.sh --host=shared --environment=staging --port=5432 --apply --confirm=create-pfc_staging
+bash infra/database/provision.sh --db=pfc_staging
 ```
 
-Creates roles with NOLOGIN, new database from template0, revokes PUBLIC database/schema grants, grants runtime CONNECT and USAGE. Creation is not atomic across CREATE DATABASE: if interrupted, stop and inspect, never auto-delete.
+Without `--check`, this is the explicit create command, not a migration or destructive operation; it still requires separate operator approval. Creates roles with NOLOGIN, new database from template0, revokes PUBLIC database/schema grants, grants runtime CONNECT and USAGE. Creation is not atomic across CREATE DATABASE: if interrupted, stop and inspect, never auto-delete.
 
 ## 2. Enable approved logins and prepare operator credentials
 
