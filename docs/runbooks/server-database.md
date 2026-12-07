@@ -164,39 +164,25 @@ Record only nonsecret release IDs, identity, ledger status and PASS/FAIL in the 
 
 ## Appendix: disposable initial staging cleanup
 
-Only for an explicitly approved, newly provisioned, unused staging database. Stop if it has any application objects, enabled logins, other connections or uncertain ownership; normal database removal requires a separate backup/recovery decision. Never use this procedure for production or use force, DROP OWNED or CASCADE to remove role dependencies.
+For an explicitly approved, newly provisioned, unused staging fixture only. Stop all concurrent database operations, including other administrators, before the check and drop. Never use this command for production, a database that has been migrated, or enabled credentials. Ordinary removal of an initialized database needs a separate backup/recovery decision.
 
-On Shared, inspect before dropping:
-
-```bash
-sudo -u postgres /usr/bin/psql -X -w -h /var/run/postgresql -p 5432 -d pfc_staging -v ON_ERROR_STOP=1 <<'SQL'
-BEGIN READ ONLY;
-SELECT current_database(), current_user, pg_get_userbyid(datdba) AS owner
-FROM pg_database WHERE datname = current_database();
-SELECT n.nspname, c.relname
-FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND left(n.nspname, 3) <> 'pg_';
-SELECT pid, usename FROM pg_stat_activity
-WHERE datname = current_database() AND pid <> pg_backend_pid();
-SELECT rolname, rolcanlogin FROM pg_roles
-WHERE rolname IN ('pfc_staging_migrate', 'pfc_staging_runtime');
-ROLLBACK;
-SQL
-```
-
-Expect staging owned by its migration role, no user relations or other connections and both roles NOLOGIN. Only after review, drop just the explicitly named database with an interactive confirmation (no force):
+Transfer the reviewed committed `infra/database/` scripts and verify their archive checksum. First run the read-only preflight:
 
 ```bash
-sudo -u postgres /usr/bin/dropdb -w -i -h /var/run/postgresql -p 5432 \
-  -U postgres --maintenance-db=postgres pfc_staging
+bash infra/database/drop.sh --db=pfc_staging --check
 ```
 
-If recreating the entire disposable provisioning fixture, and only after confirming successful database removal, explicitly remove the two disabled staging roles; PostgreSQL refuses if dependencies remain. Do not retry by deleting unrelated dependencies.
+The tool verifies the actual local cluster and owner, the canonical pristine catalog predicate, disabled passwordless restricted roles without membership or other database dependencies, and no other sessions. After reviewing success and separately approving removal:
 
 ```bash
-sudo -u postgres /usr/bin/psql -X -w -h /var/run/postgresql -p 5432 -d postgres \
-  -v ON_ERROR_STOP=1 -c 'DROP ROLE pfc_staging_runtime, pfc_staging_migrate;'
+bash infra/database/drop.sh --db=pfc_staging --confirm=pfc_staging
 ```
 
-Re-run provisioning preflight from the approved revision before creating again.
+Defaults are `shared` and PostgreSQL port `5432`, with optional `--host` and `--port` overrides. The tool rechecks the same database OID and cluster start time, acquires the provisioning advisory lock, refuses active sessions and external role dependencies, and drops only the explicitly named database and its two disabled roles. It does not force connections closed, cascade or delete unrelated dependencies. This lock coordinates PFC provisioning, not arbitrary administrator operations. Database and role removal cannot be atomic together; if interrupted, inspect and resolve separately, never force removal.
+
+Re-run the create preflight and then create from the approved revision:
+
+```bash
+bash infra/database/provision.sh --db=pfc_staging --check
+bash infra/database/provision.sh --db=pfc_staging
+```
