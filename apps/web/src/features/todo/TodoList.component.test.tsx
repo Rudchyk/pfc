@@ -158,3 +158,27 @@ test('legacy uncategorized tasks remain readable with the default category', () 
   expect(screen.getByText(item.title)).toBeInTheDocument();
   expect(screen.getByText('Інше')).toBeInTheDocument();
 });
+
+test('editor and delete confirmation focus their intended controls and restore trigger focus', async () => {
+  const user = renderTodos([item]);
+  const add = screen.getByRole('button', { name: 'Додати задачу' });
+  await user.click(add);
+  const editor = screen.getByRole('dialog', { name: 'Нова задача' });
+  await waitFor(() =>
+    expect(within(editor).getByRole('textbox', { name: 'Назва задачі' })).toHaveFocus(),
+  );
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(editor).not.toBeInTheDocument());
+  expect(add).toHaveFocus();
+
+  const remove = screen.getByRole('button', { name: 'Видалити: ' + item.title });
+  await user.click(remove);
+  const confirm = screen.getByRole('dialog', { name: 'Видалити задачу?' });
+  await waitFor(() =>
+    expect(within(confirm).getByRole('button', { name: 'Скасувати' })).toHaveFocus(),
+  );
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(confirm).not.toBeInTheDocument());
+  expect(remove).toHaveFocus();
+  expect(action).not.toHaveBeenCalled();
+});
