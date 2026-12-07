@@ -203,15 +203,15 @@ Do not overwrite an existing installed tool. Independent infra revision installa
 
 ## 7. Deliver and install an exact application release
 
-On the trusted workstation, select a previously verified exact Linux release. Confirm the target SSH alias and host key before starting. SSH needs noninteractive key-based authentication; the delivery never invokes sudo.
+On the trusted workstation, confirm the target SSH alias and host key before starting. SSH needs noninteractive key-based authentication; delivery never invokes sudo. Manual delivery defaults to the newest published, verified web release and the SSH alias `shared`. Override app, target and release explicitly as needed; pin the release for automation. Transport is environment-neutral; staging/production are selected only at installation/activation.
 
 ```bash
-release='<exact-release-id>'
-pnpm deliver:linux \
-  --environment=staging --app=web --target=shared --release="$release"
+pnpm deliver:linux
+# Or explicitly pin an older published release and/or override the target:
+pnpm deliver:linux --app=web --target=shared --release='<exact-release-id>'
 ```
 
-Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver:linux ...`). Use `pnpm --silent deliver:linux` with the same required options for JSON-only stdout in automation.
+Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver:linux ...`). Use `pnpm --silent deliver:linux` with explicit app, target and release for JSON-only stdout in automation. If the newest canonical release is ambiguous or invalid, delivery fails before SSH without falling back to an older release.
 
 In Git Bash on Windows, use a consistent OpenSSH client/agent family. Check `type -a ssh scp ssh-agent ssh-add`; aliases pointing to Windows OpenSSH can conflict with the Git Bash agent. For a passphrase-protected key, use the Git Bash binaries and verify batch access before delivery (replace the key path and target with the approved values):
 

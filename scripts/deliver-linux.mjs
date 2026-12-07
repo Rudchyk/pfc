@@ -1,29 +1,24 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { releaseApp } from './release-apps.mjs';
-import { verifyArtifact } from './start-linux.mjs';
+import { latestArtifact, verifyArtifact } from './start-linux.mjs';
 import { migrationArtifact } from './release-storage.mjs';
 
 export function parseDelivery(args, migration = false) {
   const options = {};
   for (const arg of args) {
-    const match = /^--(environment|app|target|release)=(.+)$/.exec(arg);
+    const match = /^--(app|target|release)=(.+)$/.exec(arg);
     if (!match || Object.hasOwn(options, match[1])) throw new Error('Invalid delivery option.');
     options[match[1]] = match[2];
   }
-  if (
-    !['staging', 'production'].includes(options.environment) ||
-    (migration ? options.app !== undefined : !options.app) ||
-    !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(options.target ?? '') ||
-    !options.release
-  )
-    throw new Error(
-      migration
-        ? 'Specify environment, SSH alias and exact migration release.'
-        : 'Specify environment, app, SSH alias and exact release.',
-    );
-  if (migration) return { ...options, kind: migrationArtifact.name };
-  releaseApp(options.app);
+  options.target ??= 'shared';
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(options.target))
+    throw new Error('Invalid delivery SSH alias.');
+  if (migration) {
+    if (options.app !== undefined) throw new Error('Migration delivery does not select an app.');
+    return { ...options, kind: migrationArtifact.name };
+  }
+  options.app = releaseApp(options.app).name;
   return options;
 }
 
@@ -45,7 +40,8 @@ export async function deliverLinux(
 ) {
   const options = parseDelivery(args, migration);
   const app = migration ? migrationArtifact : releaseApp(options.app);
-  const release = await verifyArtifact(root, options.release, releasesDir, app);
+  const name = options.release ?? latestArtifact(root, releasesDir, app);
+  const release = await verifyArtifact(root, name, releasesDir, app);
   const sshOptions = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes'];
   const directory = run('ssh', [
     ...sshOptions,
@@ -62,6 +58,7 @@ export async function deliverLinux(
   });
   return {
     ...options,
+    release: name,
     directory,
     archive: directory + '/' + app.artifactName,
     revision: release.revision,

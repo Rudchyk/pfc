@@ -66,16 +66,16 @@ pnpm check
 
 ### Запуск та збірка
 
-| Команда              | Призначення                                                            |
-| -------------------- | ---------------------------------------------------------------------- |
-| `pnpm dev`           | Запуск усіх застосунків у режимі розробки.                             |
-| `pnpm dev:web`       | Запуск вебзастосунку в режимі розробки.                                |
-| `pnpm build`         | Збірка всіх workspace-пакетів із командою build.                       |
-| `pnpm build:web`     | Збірка вебзастосунку та його залежностей.                              |
-| `pnpm start:web`     | Запуск зібраного вебзастосунку.                                        |
-| `pnpm build:linux`   | Підготовка Linux-артефакту обраного застосунку (web за замовчуванням). |
-| `pnpm start:linux`   | Локальний запуск Linux-релізу обраного застосунку через Docker.        |
-| `pnpm deliver:linux` | Доставка явно вибраного перевіреного Linux-релізу через SSH.           |
+| Команда              | Призначення                                                                 |
+| -------------------- | --------------------------------------------------------------------------- |
+| `pnpm dev`           | Запуск усіх застосунків у режимі розробки.                                  |
+| `pnpm dev:web`       | Запуск вебзастосунку в режимі розробки.                                     |
+| `pnpm build`         | Збірка всіх workspace-пакетів із командою build.                            |
+| `pnpm build:web`     | Збірка вебзастосунку та його залежностей.                                   |
+| `pnpm start:web`     | Запуск зібраного вебзастосунку.                                             |
+| `pnpm build:linux`   | Підготовка Linux-артефакту обраного застосунку (web за замовчуванням).      |
+| `pnpm start:linux`   | Локальний запуск Linux-релізу обраного застосунку через Docker.             |
+| `pnpm deliver:linux` | Доставка перевіреного Linux-релізу через SSH (найновіший за замовчуванням). |
 
 ### Налаштування порту
 
@@ -271,15 +271,16 @@ DATABASE_URL=postgresql://<staging-runtime-role>:<encoded-password>@127.0.0.1:54
 
 #### Активація та перевірка служби
 
-Доставка та активація розділені: `pnpm deliver:linux` перевіряє та передає явно вибраний Linux-реліз через SSH; окремо встановлений root-owned `infra/deploy/release.py` приймає його через stdin, перевіряє SHA-256 та identity, безпечно розпаковує і зберігає immutable release. Операції `activate`, `status`, `rollback` і `recover` використовують явні environment/app/host, блокування та HTTP-перевірки. Активація не створює БД, не мігрує її, не змінює unit-файли і не вмикає автозапуск. Потрібні окремо погоджені runtime-конфігурація та сумісність схеми.
+Доставка та активація розділені: `pnpm deliver:linux` перевіряє та передає вибраний Linux-реліз через SSH; окремо встановлений root-owned `infra/deploy/release.py` приймає його через stdin, перевіряє SHA-256 та identity, безпечно розпаковує і зберігає immutable release. Операції `activate`, `status`, `rollback` і `recover` використовують явні environment/app/host, блокування та HTTP-перевірки. Активація не створює БД, не мігрує її, не змінює unit-файли і не вмикає автозапуск. Потрібні окремо погоджені runtime-конфігурація та сумісність схеми.
 
 ```bash
-pnpm deliver:linux --environment=staging --app=web --target=shared --release="<exact-release-id>"
+pnpm deliver:linux
+pnpm deliver:linux --app=web --target=shared --release="<exact-release-id>"
 ```
 
-Доставка не завантажує `.env.local` і не потребує runtime credentials. Типове сховище — `releases/`; для зовнішнього сховища передайте `RELEASES_DIR` явно через середовище процесу. Для автоматизації з чистим JSON stdout використовуйте `pnpm --silent deliver:linux` з тими самими параметрами. Environment, app, target і точний release залишаються обов'язковими.
+Доставка не завантажує `.env.local` і не потребує runtime credentials. Типове сховище — `releases/`; для зовнішнього сховища передайте `RELEASES_DIR` явно через середовище процесу. Для автоматизації з чистим JSON stdout використовуйте `pnpm --silent deliver:linux` з тими самими параметрами. За замовчуванням — застосунок `web`, SSH alias `shared` і найновіший опублікований реліз за UTC timestamp. Усі три параметри можна перевизначити; для CD явно фіксуйте release, app і target. Неоднозначний або пошкоджений найновіший реліз блокує доставку без fallback. Середовище визначається лише серверним installer.
 
-Окремий серверний lifecycle БД: створення на сервері — `bash infra/database/provision.sh --db=pfc_staging` (preflight: додайте `--check`; типовий host `shared`, порт `5432`), артефакт міграцій — `pnpm build:db:linux` та `pnpm deliver:db:linux --environment=staging --target=shared --release='<exact-migration-release-id>'`. Provisioning, ролі, план, міграції й перевірка прав runtime описані в [server database runbook](docs/runbooks/server-database.md).
+Окремий серверний lifecycle БД: створення на сервері — `bash infra/database/provision.sh --db=pfc_staging` (preflight: додайте `--check`; типовий host `shared`, порт `5432`), артефакт міграцій — `pnpm build:db:linux` та `pnpm deliver:db:linux`. Provisioning, ролі, план, міграції й перевірка прав runtime описані в [server database runbook](docs/runbooks/server-database.md).
 
 Покрокові команди, вимоги до сервера, старт/stop/restart, перевірка фактичного PID, loopback, journal та відновлення описані в [deployment runbook](docs/runbooks/production-deploy.md#6-install-the-trusted-release-tool-54). Спочатку перевіряйте staging, потім окремо погоджуйте promotion того самого артефакту в production.
 

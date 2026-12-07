@@ -74,10 +74,12 @@ Use clean committed revision, Docker, pinned Node/pnpm, same migration registry 
 
 ```bash
 pnpm build:db:linux
-pnpm deliver:db:linux --environment=staging --target=shared --release='<exact-migration-release-id>'
+pnpm deliver:db:linux
+# Optional exact override (recommended for automation):
+pnpm deliver:db:linux --target=shared --release='<exact-migration-release-id>'
 ```
 
-Uses `releases/db-migrations/`, immutable artifact and checksum metadata. SSH delivery outputs `directory`, `archive`, `revision`, `release`, `sha256`; no remote execution. On Shared, go to the returned private upload folder. Verify expected SHA from Work before extracting as the unprivileged operator:
+Defaults to the newest published migration artifact and SSH alias `shared`; refuses invalid or ambiguous newest artifacts without fallback. Transport selects no environment. Uses `releases/db-migrations/`, immutable artifact and checksum metadata. SSH delivery outputs `directory`, `archive`, `revision`, `release`, `sha256`; no remote execution. On Shared, go to the returned private upload folder. Verify expected SHA from Work before extracting as the unprivileged operator:
 
 ```bash
 echo '<expected-sha256>  db-migrations.tar.gz' | sha256sum -c -
@@ -159,3 +161,42 @@ SELECT has_schema_privilege(current_user, 'public', 'CREATE'),
 These are read-only effective privilege checks; do not attempt destructive operations against the shared DB. Validate runtime credentials separately with the real app readiness endpoint when activation is explicitly authorized. Do not grant ledger access, owner membership, CREATE or TEMP. New migrations that add tables need an explicit reviewed runtime grant contract.
 
 Record only nonsecret release IDs, identity, ledger status and PASS/FAIL in the operator runbook evidence. Return to [deployment runbook](production-deploy.md) for #54 activation and rollback checks.
+
+## Appendix: disposable initial staging cleanup
+
+Only for an explicitly approved, newly provisioned, unused staging database. Stop if it has any application objects, enabled logins, other connections or uncertain ownership; normal database removal requires a separate backup/recovery decision. Never use this procedure for production or use force, DROP OWNED or CASCADE to remove role dependencies.
+
+On Shared, inspect before dropping:
+
+```bash
+sudo -u postgres /usr/bin/psql -X -w -h /var/run/postgresql -p 5432 -d pfc_staging -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN READ ONLY;
+SELECT current_database(), current_user, pg_get_userbyid(datdba) AS owner
+FROM pg_database WHERE datname = current_database();
+SELECT n.nspname, c.relname
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND left(n.nspname, 3) <> 'pg_';
+SELECT pid, usename FROM pg_stat_activity
+WHERE datname = current_database() AND pid <> pg_backend_pid();
+SELECT rolname, rolcanlogin FROM pg_roles
+WHERE rolname IN ('pfc_staging_migrate', 'pfc_staging_runtime');
+ROLLBACK;
+SQL
+```
+
+Expect staging owned by its migration role, no user relations or other connections and both roles NOLOGIN. Only after review, drop just the explicitly named database with an interactive confirmation (no force):
+
+```bash
+sudo -u postgres /usr/bin/dropdb -w -i -h /var/run/postgresql -p 5432 \
+  -U postgres --maintenance-db=postgres pfc_staging
+```
+
+If recreating the entire disposable provisioning fixture, and only after confirming successful database removal, explicitly remove the two disabled staging roles; PostgreSQL refuses if dependencies remain. Do not retry by deleting unrelated dependencies.
+
+```bash
+sudo -u postgres /usr/bin/psql -X -w -h /var/run/postgresql -p 5432 -d postgres \
+  -v ON_ERROR_STOP=1 -c 'DROP ROLE pfc_staging_runtime, pfc_staging_migrate;'
+```
+
+Re-run provisioning preflight from the approved revision before creating again.

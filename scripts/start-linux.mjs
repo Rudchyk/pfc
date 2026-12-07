@@ -8,7 +8,6 @@ import {
   checksum,
   csvField,
   requireDirectory,
-  resolveAppReleaseStorage,
   resolveArtifactStorage,
 } from './release-storage.mjs';
 
@@ -44,7 +43,11 @@ export function parseStartOptions(args) {
 }
 
 export function latestRelease(root, releasesDir, appName) {
-  const storage = resolveAppReleaseStorage(root, releasesDir, appName);
+  return latestArtifact(root, releasesDir, releaseApp(appName));
+}
+
+export function latestArtifact(root, releasesDir, artifact) {
+  const storage = resolveArtifactStorage(root, releasesDir, artifact.name);
   // The builder publishes canonical UTC names atomically; staging and unrelated names are ignored.
   const names = readdirSync(storage)
     .filter((name) => releasePattern.test(name))
