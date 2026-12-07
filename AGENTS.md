@@ -2,6 +2,7 @@
 
 - The rules in `docs/agents/` MUST be reusable across projects. Use project-neutral conventions and explicit placeholders for project-specific identifiers. Resolve placeholders from the actual project's approved configuration before executing commands.
 - Keep concrete reference implementation names, commands and implementation-specific values in the operator README or implementation documentation. Do not mistake a reference example for a universal requirement.
+- Treat `docs/plans/` as optional implementation blueprints. Consult the applicable plan only when its scope is selected by the project owner; adapt it to the actual project brief without weakening applicable agent rules. Demonstration routes and synthetic business examples are reference fixtures, not mandatory product features.
 
 ## Issues
 

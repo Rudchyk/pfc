@@ -56,18 +56,18 @@ For standalone Node.js deployment, configure tracing for the workspace root and 
 
 ### 7. Document and verify
 
-Document actual developer commands and optional demonstration URLs in the project README. Keep this blueprint separate from mandatory agent instructions. Exclude generated artifacts from version control.
+Document actual developer commands and optional demonstration URLs in the project README. Keep this blueprint separate from mandatory agent instructions. Follow [Testing](../agents/testing.md) and [Build and Runtime](../agents/build.md) for the quality gate, native build and applicable target-release verification. Use the existing test and build entry points rather than introducing duplicates. Exclude generated artifacts from version control; record verification evidence in the issue and pull request, not in the README or this plan.
 
 Suggested acceptance criteria, adapted to the approved scope:
 
-- [ ] Frozen installation succeeds; scoped lint, typecheck and formatting pass.
+- [ ] Frozen installation succeeds; scoped lint, typecheck and formatting pass, including regression checks for the configured framework rules. The complete repository quality gate and applicable native build pass.
 - [ ] DB-free unit tests verify the actual global metadata contract, source SVG, ICO directory/frame sizes and Apple PNG signature/dimensions. Dedicated release E2E on desktop/mobile verifies the actual head links on representative routes, HTTP 200 without redirects, correct MIME and image dimensions/content, independently of service-worker registration. Manually verify recognizability at tab size and actual device/bookmark presentation.
 - [ ] Normal routes render without hydration errors; explicit and system themes apply, persist across reloads and react to system preference changes.
-- [ ] Desktop navigation and mobile drawer work, including active routes, close behavior, Escape and responsive layout.
+- [ ] Desktop navigation and mobile drawer work, including consistent navigation metadata, active routes, close behavior, Escape, keyboard access, focus restoration and responsive layout.
 - [ ] Short and long pages place the footer correctly.
 - [ ] DB-free component tests verify independent loading tokens, idempotent release and FIFO notifications (manual and timed dismissal). Browser tests verify real route loading and recovery, independent global fallback, no exposure of exception details, and 404. Check that intentional error/delay examples do not run before navigation. Separate reusable UI checks from database-backed business scenarios; do not duplicate tests or impose demo routes on products.
 - [ ] Optional demonstration routes are documented and isolated from normal product behavior.
-- [ ] If deployment is in scope, production build, standalone startup and static assets are verified, including selected demonstration routes.
+- [ ] If deployment is in scope, the actual target-compatible production artifact is verified independently of the source checkout. Check standalone startup, required public and generated static assets, representative routes and applicable release-level browser and performance checks. A native build or development run is not target-release acceptance.
 - [ ] Unexecuted checks are explicitly reported as NOT RUN or BLOCKED; no generated output or temporary fixtures are tracked.
 
 ## References
