@@ -295,6 +295,107 @@ def delivery(kind, selected=None, revision=None):
     os.close(home)
 
 
+
+CONTENT_LIMIT = 8 * 1024 * 1024
+
+
+def valid_package(name):
+  return isinstance(name, str) and len(name) <= 64 and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
+
+
+@contextlib.contextmanager
+def content_receipts(package, digest=None):
+  """Keep private delivery directories anchored by fd; never follow uploaded links."""
+  user = pwd.getpwnam(os.environ.get("SUDO_USER", "root"))
+  require(user.pw_uid != 0 and str(user.pw_uid) == os.environ.get("SUDO_UID"),
+          "Run with sudo from the delivery account")
+  home = os.open(user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+  try:
+    require(os.fstat(home).st_uid == user.pw_uid, "Untrusted delivery home")
+    with contextlib.ExitStack() as stack:
+      matches = []
+      for name in sorted(os.listdir(home)):
+        if not re.fullmatch(r"pfc-content\.[A-Za-z0-9]{6}", name):
+          continue
+        try:
+          directory = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=home)
+        except OSError:
+          continue
+        stack.callback(os.close, directory)
+        info = os.fstat(directory)
+        if info.st_uid != user.pw_uid or stat.S_IMODE(info.st_mode) != 0o700:
+          continue
+        try:
+          with open_owned(directory, "delivery.json", user.pw_uid, 4096) as file:
+            meta = json.loads(file.read(4097))
+        except FileNotFoundError:
+          continue
+        require(isinstance(meta, dict) and set(meta) == {"kind", "package", "sha256"}
+                and meta["kind"] == "content" and valid_package(meta["package"])
+                and isinstance(meta["sha256"], str) and engine.DIGEST.fullmatch(meta["sha256"]),
+                "Invalid content delivery receipt")
+        if meta["package"] != package or (digest and meta["sha256"] != digest):
+          continue
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        matches.append((name, directory, meta))
+      yield user, home, matches
+  finally:
+    os.close(home)
+
+
+def remove_content_delivery(package, digest):
+  with content_receipts(package, digest) as (user, home, matches):
+    if not matches:
+      print(json.dumps({"package": package, "removed": 0}))
+      return
+    for name, directory, meta in matches:
+      require(set(os.listdir(directory)) == {"delivery.json", "content.json"},
+              "Unexpected content delivery files; refusing automatic removal")
+      with open_owned(directory, "content.json", user.pw_uid, CONTENT_LIMIT):
+        pass
+      print(json.dumps(meta), flush=True)
+    approve("Remove these uploaded content files (not database records)?", package)
+    for name, directory, _ in matches:
+      info = os.stat(name, dir_fd=home, follow_symlinks=False)
+      require((info.st_dev, info.st_ino) == (os.fstat(directory).st_dev, os.fstat(directory).st_ino),
+              "Content delivery directory changed")
+      os.unlink("delivery.json", dir_fd=directory)
+      os.unlink("content.json", dir_fd=directory)
+      os.rmdir(name, dir_fd=home)
+    print(json.dumps({"package": package, "removed": len(matches)}))
+
+
+@contextlib.contextmanager
+def staged_content(db, package, digest):
+  with content_receipts(package, digest) as (user, _, matches):
+    require(matches, "No published content delivery matches; run pnpm deliver:content first")
+    require(len({meta["sha256"] for _, _, meta in matches}) == 1,
+            "Multiple content versions; specify --sha256 or remove the old delivery")
+    _, directory, meta = matches[0]
+    with open_owned(directory, "content.json", user.pw_uid, CONTENT_LIMIT) as file:
+      data = file.read(CONTENT_LIMIT + 1)
+    require(len(data) <= CONTENT_LIMIT and hashlib.sha256(data).hexdigest() == meta["sha256"],
+            "Content delivery checksum mismatch")
+    envelope = json.loads(data)
+    require(isinstance(envelope, dict) and set(envelope) == {"manifest", "data"}
+            and isinstance(envelope["manifest"], dict) and envelope["manifest"].get("id") == package,
+            "Content package identity mismatch")
+    print(json.dumps(meta), flush=True)
+    root, account = paths(db)
+    # The parent is root-controlled; only the isolated DB account can read
+    # the temporary package. The existing toolkit validates the full schema.
+    with tempfile.TemporaryDirectory(prefix=".content-", dir=root) as temp:
+      private = Path(temp)
+      destination = private / package
+      destination.mkdir(mode=0o700)
+      for filename, value in (("manifest.json", envelope["manifest"]), ("data.json", envelope["data"])):
+        private_write(destination / filename, json.dumps(value, ensure_ascii=True),
+                      account.pw_uid, account.pw_gid)
+      os.chown(destination, account.pw_uid, account.pw_gid)
+      os.chown(private, account.pw_uid, account.pw_gid)
+      yield private, destination
+
+
 def toolkit(db, meta, archive):
   root, _ = paths(db)
   releases = root / "releases"
@@ -416,7 +517,7 @@ def main():
   parser = argparse.ArgumentParser(prog=command, allow_abbrev=False)
   deploy_env = {"pfc-staging-deploy": "pfc_staging", "pfc-production-deploy": "pfc_prod"}.get(command)
   if not deploy_env:
-    parser.add_argument("--db", choices=DBS, required=command != "pfc-db-seed")
+    parser.add_argument("--db", choices=DBS, required=command not in ("pfc-db-seed", "pfc-db-content"))
   parser.add_argument("--port", type=int, default=5432)
   parser.add_argument("--check", action="store_true")
   if command not in ("pfc-db-create", "pfc-db-drop"):
@@ -428,11 +529,21 @@ def main():
     parser.add_argument("--set")
   if command == "pfc-db-content":
     parser.add_argument("--package", required=True)
+    parser.add_argument("--sha256")
+    parser.add_argument("--remove-delivery", action="store_true")
   options = parser.parse_args()
   require(1 <= options.port <= 65535, "Invalid PostgreSQL port")
   require(os.geteuid() == 0, "Run installed command using sudo")
   engine.verify_host(socket.gethostname())
   db = deploy_env or options.db
+  if command == "pfc-db-content":
+    require(valid_package(options.package), "Invalid package name")
+    require(options.sha256 is None or engine.DIGEST.fullmatch(options.sha256), "Invalid content checksum")
+    if options.remove_delivery:
+      require(not options.check and not options.release and not db,
+              "Delivery removal accepts only package and optional checksum; no database target")
+      remove_content_delivery(options.package, options.sha256)
+      return
   if command == "pfc-db-seed" and options.list:
     require(not options.set and not options.check, "List selects no seed or check mode")
     # Read-only, no database connection. Use staging's unprivileged toolkit account by default.
@@ -467,15 +578,14 @@ def main():
             db_cli(db, options.port, meta, payload, "seed-remove" if options.remove else "seed-apply",
                    *flags, "--confirm=" + db)
         elif command == "pfc-db-content":
-          require(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", options.package), "Invalid package name")
-          content = ROOT / DBS[db] / "db/content"
-          flags = ["--content-root=" + str(content), "--package=" + str(content / options.package)]
-          db_cli(db, options.port, meta, payload, "content-plan", *flags)
-          if not options.check:
-            require(engine.Deployment(DBS[db], "web").service_state()["ActiveState"] == "inactive",
-                    "Stop the application before importing content")
-            approve("Import this content package?", db)
-            db_cli(db, options.port, meta, payload, "content-apply", *flags, "--confirm=" + db)
+          with staged_content(db, options.package, options.sha256) as (content, destination):
+            flags = ["--content-root=" + str(content), "--package=" + str(destination)]
+            db_cli(db, options.port, meta, payload, "content-plan", *flags)
+            if not options.check:
+              require(engine.Deployment(DBS[db], "web").service_state()["ActiveState"] == "inactive",
+                      "Stop the application before importing content")
+              approve("Import this content package?", db)
+              db_cli(db, options.port, meta, payload, "content-apply", *flags, "--confirm=" + db)
         else:
           raise engine.Refusal("Unknown installed command")
 
