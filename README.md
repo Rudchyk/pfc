@@ -287,7 +287,7 @@ pnpm deliver --host=192.0.2.10 --user=deploy --port=2222
 pnpm deliver:db --host=shared
 ```
 
-Усі три команди використовують спільний SSH-транспорт і публікують перевірений архів та квитанцію доставки. Інфраструктура доставляється з погодженої Git-ревізії (HEAD за замовчуванням), незалежно від релізу застосунку та DB toolkit:
+Команди доставки релізів та інфраструктури використовують спільний SSH-транспорт і публікують перевірений архів та квитанцію доставки. Інфраструктура доставляється з погодженої Git-ревізії (HEAD за замовчуванням), незалежно від релізу застосунку та DB toolkit:
 
 ```bash
 pnpm deliver:infra
@@ -296,13 +296,21 @@ pnpm deliver:infra --host=shared --revision='<full-Git-SHA>'
 
 Одноразовий trusted bootstrap і подальші `sudo pfc-infra install`, `status`, `rollback`, `recover` описані в [server infrastructure runbook](docs/runbooks/server-infrastructure.md). Явний SHA-256 з Work підтверджує привілейовані байти. Ревізії staging, production та спільних операторських інструментів незалежні; доставка не інсталює конфігурацію, не мігрує БД та не перезапускає застосунок.
 
+Контент доставляється незалежно від Git, застосунку та DB toolkit, через той самий SSH-транспорт:
+
+```bash
+pnpm deliver:content --package=todo-example
+```
+
+Доставлений пакет залишається у приватному каталозі SSH-користувача до явного видалення. Серверний імпорт перевіряє SHA-256 та використовує тимчасову приватну копію. Якщо доставлено різні версії одного пакета, вкажіть `--sha256` потрібної версії. Видалення доставлених файлів: `sudo pfc-db-content --package=todo-example --remove-delivery` (з підтвердженням; без видалення записів із БД).
+
 Серверні операторські команди після одноразової інсталяції (див. [server database runbook](docs/runbooks/server-database.md)):
 
 ```bash
 sudo pfc-db-create --db=pfc_staging
 sudo pfc-db-migrate --db=pfc_staging
 sudo pfc-db-seed --db=pfc_staging --set=todo-categories
-sudo pfc-db-content --db=pfc_staging --package=todos-demo
+sudo pfc-db-content --db=pfc_staging --package=todo-example
 sudo pfc-staging-deploy
 ```
 
