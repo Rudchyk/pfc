@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -220,4 +220,74 @@ test('failed permission normalization never reports a successful delivery', asyn
     /ssh transport failed/,
   );
   assert.deepEqual(calls, ['ssh', 'scp', 'ssh']);
+});
+
+test('content delivery validates a private package and publishes only its checksummed JSON', async (t) => {
+  const { root, calls } = fixture(t);
+  const packageDir = join(root, 'packages/db/content/todo-example');
+  mkdirSync(packageDir, { recursive: true });
+  const manifest = { id: 'todo-example', schemaVersion: 1, type: 'todos' };
+  const data = [
+    {
+      id: 'f1ac5723-6bb6-48a3-a02a-39bdcba1cc01',
+      title: 'Synthetic',
+      categoryCode: 'other',
+      completed: false,
+    },
+  ];
+  writeFileSync(join(packageDir, 'manifest.json'), JSON.stringify(manifest));
+  writeFileSync(join(packageDir, 'data.json'), JSON.stringify(data));
+  writeFileSync(join(packageDir, 'private-extra.txt'), 'never delivered');
+  let temp;
+  const result = await deliver(root, ['--package=todo-example'], {
+    content: true,
+    run(command, args, options) {
+      calls.push([command, args]);
+      if (command === 'scp') {
+        temp = options.cwd;
+        assert.equal(args.at(-2), './content.json');
+        const payload = JSON.parse(readFileSync(join(temp, 'content.json'), 'utf8'));
+        assert.deepEqual(payload, { manifest, data });
+        assert.equal(existsSync(join(temp, 'private-extra.txt')), false);
+      }
+      return '/home/operator/pfc-content.Abc123\n';
+    },
+  });
+  assert.equal(result.kind, 'content');
+  assert.equal(result.package, 'todo-example');
+  assert.match(result.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(result.revision, undefined);
+  assert.equal(existsSync(temp), false);
+  assert.ok(
+    calls[2][1]
+      .at(-1)
+      .includes(
+        JSON.stringify({ kind: 'content', package: 'todo-example', sha256: result.sha256 }),
+      ),
+  );
+  calls.length = 0;
+  for (const args of [
+    [],
+    ['--package=../todo-example'],
+    ['--package=todo-example', '--release=latest'],
+  ]) {
+    await assert.rejects(
+      deliver(root, args, {
+        content: true,
+        run() {
+          assert.fail('SSH called');
+        },
+      }),
+    );
+  }
+  writeFileSync(join(packageDir, 'manifest.json'), JSON.stringify({ ...manifest, id: 'other' }));
+  await assert.rejects(
+    deliver(root, ['--package=todo-example'], {
+      content: true,
+      run() {
+        assert.fail('SSH called');
+      },
+    }),
+    /identity mismatch/,
+  );
 });
