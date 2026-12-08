@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +9,11 @@ import { releaseApp } from './release-apps.mjs';
 import { latestArtifact, verifyArtifact } from './start-linux.mjs';
 import { dbArtifact } from './release-storage.mjs';
 import { buildInfraArtifact, infraArtifact } from './infra-artifact.mjs';
+import { loadContentPackage } from '../packages/db/src/content-package.ts';
+
+const contentArtifact = { name: 'content', artifactName: 'content.json' };
+const validPackage = (name) =>
+  typeof name === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && name.length <= 64;
 
 function validateConnection({ host, user, port }) {
   // Permit plain DNS/SSH aliases, IPv4 and IPv6, not SSH option strings or URI syntax.
@@ -46,10 +53,10 @@ export function readDeliveryConfig(root) {
   return config;
 }
 
-export function parseDelivery(args, migration = false, defaults, infra = false) {
+export function parseDelivery(args, migration = false, defaults, infra = false, content = false) {
   const options = {};
   for (const arg of args) {
-    const match = /^--(app|host|user|port|release|revision)=(.+)$/.exec(arg);
+    const match = /^--(app|host|user|port|release|revision|package)=(.+)$/.exec(arg);
     if (!match || Object.hasOwn(options, match[1])) throw new Error('Invalid delivery option.');
     options[match[1]] = match[2];
   }
@@ -60,6 +67,17 @@ export function parseDelivery(args, migration = false, defaults, infra = false) 
       : options;
   validateConnection(connection);
   if (connection.port !== undefined) connection.port = Number(connection.port);
+  if (content) {
+    if (
+      connection.app !== undefined ||
+      connection.release !== undefined ||
+      connection.revision !== undefined ||
+      !validPackage(connection.package)
+    )
+      throw new Error('Content delivery requires an explicit package name and only SSH overrides.');
+    return { ...connection, kind: contentArtifact.name };
+  }
+  if (connection.package !== undefined) throw new Error('Only content delivery selects a package.');
   if (infra) {
     if (
       connection.app !== undefined ||
@@ -98,9 +116,33 @@ export async function deliver(
     run = transport,
     migration = false,
     infra = false,
+    content = false,
   } = {},
 ) {
-  const options = parseDelivery(args, migration, readDeliveryConfig(root), infra);
+  const options = parseDelivery(args, migration, readDeliveryConfig(root), infra, content);
+  if (content) {
+    const contentRoot = join(root, 'packages/db/content');
+    const pkg = await loadContentPackage(join(contentRoot, options.package), contentRoot);
+    if (pkg.manifest.id !== options.package) throw new Error('Content package identity mismatch.');
+    const bytes = Buffer.from(JSON.stringify({ manifest: pkg.manifest, data: pkg.rows }) + '\n');
+    if (bytes.length > 8 * 1024 * 1024) throw new Error('Content package is too large.');
+    const directory = mkdtempSync(join(tmpdir(), 'pfc-content-'));
+    try {
+      writeFileSync(join(directory, contentArtifact.artifactName), bytes, { mode: 0o600 });
+      return transfer(
+        options,
+        contentArtifact,
+        undefined,
+        {
+          directory,
+          digest: createHash('sha256').update(bytes).digest('hex'),
+        },
+        run,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
   const app = infra ? infraArtifact : migration ? dbArtifact : releaseApp(options.app);
   const selected = infra ? undefined : (options.release ?? latestArtifact(root, releasesDir, app));
   const release = infra
@@ -127,10 +169,16 @@ function transfer(options, app, name, release, run) {
   const directory = run('ssh', [
     ...sshOptions,
     options.host,
-    'umask 077; mktemp -d "$HOME/pfc-delivery.XXXXXX"',
+    app.name === 'content'
+      ? 'umask 077; mktemp -d "$HOME/pfc-content.XXXXXX"'
+      : 'umask 077; mktemp -d "$HOME/pfc-delivery.XXXXXX"',
   ]).trim();
   if (
-    !/^\/[a-zA-Z0-9_./-]+\/pfc-delivery\.[a-zA-Z0-9]{6}$/.test(directory) ||
+    !(
+      app.name === 'content'
+        ? /^\/[a-zA-Z0-9_./-]+\/pfc-content\.[a-zA-Z0-9]{6}$/
+        : /^\/[a-zA-Z0-9_./-]+\/pfc-delivery\.[a-zA-Z0-9]{6}$/
+    ).test(directory) ||
     directory.split('/').includes('..')
   )
     throw new Error('Invalid remote delivery directory.');
@@ -148,12 +196,11 @@ function transfer(options, app, name, release, run) {
   // Normalize permissions on the target before publishing the receipt. SCP can
   // preserve a group-writable source mode; the installer must not accept that.
   // The receipt is not a signature.
-  const metadata = JSON.stringify({
-    kind: app.name,
-    release: name,
-    revision: release.revision,
-    sha256: release.digest,
-  });
+  const metadata = JSON.stringify(
+    app.name === 'content'
+      ? { kind: app.name, package: options.package, sha256: release.digest }
+      : { kind: app.name, release: name, revision: release.revision, sha256: release.digest },
+  );
   run('ssh', [
     ...sshOptions,
     options.host,
@@ -167,12 +214,13 @@ if (import.meta.main) {
     const args = process.argv.slice(2);
     const migration = args[0] === '--migration';
     const infra = args[0] === '--infra';
+    const content = args[0] === '--content';
     console.log(
       JSON.stringify(
         await deliver(
           fileURLToPath(new URL('../', import.meta.url)),
-          migration || infra ? args.slice(1) : args,
-          { migration, infra },
+          migration || infra || content ? args.slice(1) : args,
+          { migration, infra, content },
         ),
       ),
     );
