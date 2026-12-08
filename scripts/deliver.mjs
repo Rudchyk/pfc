@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { releaseApp } from './release-apps.mjs';
 import { latestArtifact, verifyArtifact } from './start-linux.mjs';
 import { dbArtifact } from './release-storage.mjs';
+import { buildInfraArtifact, infraArtifact } from './infra-artifact.mjs';
 
 function validateConnection({ host, user, port }) {
   // Permit plain DNS/SSH aliases, IPv4 and IPv6, not SSH option strings or URI syntax.
@@ -45,10 +46,10 @@ export function readDeliveryConfig(root) {
   return config;
 }
 
-export function parseDelivery(args, migration = false, defaults) {
+export function parseDelivery(args, migration = false, defaults, infra = false) {
   const options = {};
   for (const arg of args) {
-    const match = /^--(app|host|user|port|release)=(.+)$/.exec(arg);
+    const match = /^--(app|host|user|port|release|revision)=(.+)$/.exec(arg);
     if (!match || Object.hasOwn(options, match[1])) throw new Error('Invalid delivery option.');
     options[match[1]] = match[2];
   }
@@ -59,6 +60,17 @@ export function parseDelivery(args, migration = false, defaults) {
       : options;
   validateConnection(connection);
   if (connection.port !== undefined) connection.port = Number(connection.port);
+  if (infra) {
+    if (
+      connection.app !== undefined ||
+      connection.release !== undefined ||
+      (connection.revision !== undefined && !/^[a-f0-9]{40}$/.test(connection.revision))
+    )
+      throw new Error('Infra delivery accepts only an optional full Git revision.');
+    return { ...connection, kind: infraArtifact.name };
+  }
+  if (connection.revision !== undefined)
+    throw new Error('Only infra delivery selects a Git revision.');
   if (migration) {
     if (connection.app !== undefined) throw new Error('DB delivery does not select an app.');
     return { ...connection, kind: dbArtifact.name };
@@ -81,12 +93,28 @@ function transport(command, args, options = {}) {
 export async function deliver(
   root,
   args,
-  { releasesDir = process.env.RELEASES_DIR, run = transport, migration = false } = {},
+  {
+    releasesDir = process.env.RELEASES_DIR,
+    run = transport,
+    migration = false,
+    infra = false,
+  } = {},
 ) {
-  const options = parseDelivery(args, migration, readDeliveryConfig(root));
-  const app = migration ? dbArtifact : releaseApp(options.app);
-  const name = options.release ?? latestArtifact(root, releasesDir, app);
-  const release = await verifyArtifact(root, name, releasesDir, app);
+  const options = parseDelivery(args, migration, readDeliveryConfig(root), infra);
+  const app = infra ? infraArtifact : migration ? dbArtifact : releaseApp(options.app);
+  const selected = infra ? undefined : (options.release ?? latestArtifact(root, releasesDir, app));
+  const release = infra
+    ? buildInfraArtifact(root, options.revision)
+    : await verifyArtifact(root, selected, releasesDir, app);
+  const name = infra ? release.release : selected;
+  try {
+    return transfer(options, app, name, release, run);
+  } finally {
+    release.cleanup?.();
+  }
+}
+
+function transfer(options, app, name, release, run) {
   const sshOptions = [
     '-o',
     'BatchMode=yes',
@@ -119,7 +147,7 @@ export async function deliver(
   };
   // Publish only after the transfer completes. The receipt is not a signature.
   const metadata = JSON.stringify({
-    kind: migration ? 'db-toolkit' : app.name,
+    kind: app.name,
     release: name,
     revision: release.revision,
     sha256: release.digest,
@@ -136,12 +164,13 @@ if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
     const migration = args[0] === '--migration';
+    const infra = args[0] === '--infra';
     console.log(
       JSON.stringify(
         await deliver(
           fileURLToPath(new URL('../', import.meta.url)),
-          migration ? args.slice(1) : args,
-          { migration },
+          migration || infra ? args.slice(1) : args,
+          { migration, infra },
         ),
       ),
     );

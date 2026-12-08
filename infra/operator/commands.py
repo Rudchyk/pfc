@@ -27,7 +27,7 @@ import release as engine
 ROOT = Path("/srv/pfc")
 LIB = Path("/usr/local/libexec/pfc")
 DBS = {"pfc_staging": "staging", "pfc_prod": "production"}
-ARTIFACTS = {"web": "web-standalone.tar.gz", "db-toolkit": "db-toolkit.tar.gz"}
+ARTIFACTS = {"web": "web-standalone.tar.gz", "db-toolkit": "db-toolkit.tar.gz", "infra": "infra.tar.gz"}
 ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
 
 
@@ -110,7 +110,7 @@ def paths(db):
 
 
 @contextlib.contextmanager
-def lock(db):
+def lock(db, allow_infra_pending=False):
   root, _ = paths(db)
   fd = os.open(root / ".operator.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
   try:
@@ -118,6 +118,10 @@ def lock(db):
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0
             and stat.S_IMODE(info.st_mode) == 0o600, "Untrusted operation lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if not allow_infra_pending:
+      require(not os.path.lexists(root.parent / "infra/pending.json")
+              and not os.path.lexists(LIB / "infra-operator/pending.json"),
+              "Interrupted infra operation; recover before database operations")
     yield
   finally:
     os.close(fd)

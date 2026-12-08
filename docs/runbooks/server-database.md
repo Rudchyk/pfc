@@ -11,23 +11,11 @@ The low-level scripts and DB toolkit remain implementation details.
 
 ## One-time infrastructure installation
 
-On Work, obtain the reviewed, committed infrastructure revision. Transfer a
-Git archive containing `infra/operator`, `infra/database`, and
-`infra/deploy/release.py` through SSH and verify its SHA-256 before extracting.
-This is trusted infrastructure, not an application upload. On Shared, from the
-verified extraction directory:
-
-```bash
-sudo bash infra/operator/install.sh --environment=staging
-sudo pfc-db-create --help
-```
-
-This installs the commands in `/usr/local/sbin/` with their root-owned
-implementation in `/usr/local/libexec/pfc/`. It also creates an isolated
-non-login execution account and directories for the selected environment.
-Reinstallation of the same revision is idempotent. No database, passwords,
-migration, service start or global PostgreSQL policy is changed. Install
-production separately only when approved.
+Use `pnpm deliver:infra` on Work and follow the verified one-time bootstrap
+and revision adoption in the [server infrastructure runbook](server-infrastructure.md).
+This installs the commands and isolated DB execution account. Subsequent
+infra revisions use `sudo pfc-infra`; no manual Git archive or SCP is needed.
+Do not bootstrap production without separate approval.
 
 ## Create or reset the database
 

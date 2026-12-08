@@ -20,6 +20,7 @@
     "deliver": "node scripts/deliver.mjs",
     "build:db:linux": "pnpm check && node scripts/build-linux.mjs --migration",
     "deliver:db": "node scripts/deliver.mjs --migration",
+    "deliver:infra": "node scripts/deliver.mjs --infra",
     "lint:web": "turbo run lint --filter=@pfc/web",
     "typecheck": "turbo run typecheck",
     "typecheck:web": "turbo run typecheck --filter=@pfc/web",

@@ -221,7 +221,7 @@ curl -i http://127.0.0.1:3017/api/version
 
 ### Серверні середовища: systemd service Web
 
-План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #55).
+План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #66; колишня #55).
 
 Передумови на погодженому Linux/amd64-сервері: сумісні системні бібліотеки, systemd як PID 1, Node версії з `.nvmrc` за шляхом `/usr/bin/node` та погоджений вільний TCP-порт. Bootstrap створює непривілейованого користувача і групу `pfc-web-staging` або `pfc-web-production` без інтерактивного входу та окремі root-owned каталоги. Обліковий запис застосунку має лише читацький доступ до артефакту, його батьківських каталогів, unit і preflight; не може змінювати `current`, інфраструктуру або env-файл. Не надавайте йому sudo. Операції з БД та production-сервером погоджуються окремо.
 
@@ -287,7 +287,14 @@ pnpm deliver --host=192.0.2.10 --user=deploy --port=2222
 pnpm deliver:db --host=shared
 ```
 
-Обидві команди лише доставляють перевірений архів та публікують квитанцію доставки для серверних операторських команд. Інфраструктурна доставка `pnpm deliver:infra` запланована в #55; включатиме systemd, створення/видалення БД, nginx та інші інфраструктурні скрипти, але не буде автоматично інсталювати їх.
+Усі три команди використовують спільний SSH-транспорт і публікують перевірений архів та квитанцію доставки. Інфраструктура доставляється з погодженої Git-ревізії (HEAD за замовчуванням), незалежно від релізу застосунку та DB toolkit:
+
+```bash
+pnpm deliver:infra
+pnpm deliver:infra --host=shared --revision='<full-Git-SHA>'
+```
+
+Одноразовий trusted bootstrap і подальші `sudo pfc-infra install`, `status`, `rollback`, `recover` описані в [server infrastructure runbook](docs/runbooks/server-infrastructure.md). Явний SHA-256 з Work підтверджує привілейовані байти. Ревізії staging, production та спільних операторських інструментів незалежні; доставка не інсталює конфігурацію, не мігрує БД та не перезапускає застосунок.
 
 Серверні операторські команди після одноразової інсталяції (див. [server database runbook](docs/runbooks/server-database.md)):
 

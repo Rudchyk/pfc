@@ -34,7 +34,7 @@ if getent passwd "$account" >/dev/null; then
 else
   useradd --system --user-group --home-dir /nonexistent --shell /usr/sbin/nologin "$account"
 fi
-for dir in "$root" "$root/releases"; do
+for dir in "$root" "$root/releases" "$lib/infra-operator" "$lib/infra-operator/revisions"; do
   if [[ ! -e "$dir" && ! -L "$dir" ]]; then
     install -d -o root -g root -m 0755 "$dir"
   fi
@@ -60,6 +60,8 @@ publish() {
     [[ -f "$dest" && ! -L "$dest" && $(stat -c '%u:%g' "$dest") = '0:0' ]] ||
       fail "Unexpected installed file: $dest"
     if cmp -s "$from" "$dest" && [[ $(stat -c '%a' "$dest") = "$mode" ]]; then return; fi
+    [[ ! -e "$lib/infra-operator/current.json" && "$dest" != "$lib/infra-revision.py" ]] ||
+      fail "Use the infra revision workflow; bootstrap cannot replace $dest"
   fi
   tmp=$(mktemp "$lib/.operator.XXXXXX")
   install -o root -g root -m "$mode" "$from" "$tmp"
@@ -72,6 +74,13 @@ for command in pfc-db-create pfc-db-drop pfc-db-migrate pfc-db-seed pfc-db-conte
       fail "Unexpected existing command: $dest"
   fi
 done
+infra_command=/usr/local/sbin/pfc-infra
+if [[ -e "$infra_command" || -L "$infra_command" ]]; then
+  [[ -L "$infra_command" && $(readlink "$infra_command") = "$lib/infra-revision.py" &&
+     $(stat -c '%u' "$infra_command") = 0 ]] || fail "Unexpected existing command: $infra_command"
+fi
+publish "$src/operator/infra-revision.py" "$lib/infra-revision.py" 755
+[[ -L "$infra_command" ]] || ln -s "$lib/infra-revision.py" "$infra_command"
 publish "$src/deploy/release.py" "$lib/release.py" 644
 publish "$src/database/provision.sh" "$lib/provision.sh" 644
 publish "$src/database/drop.sh" "$lib/drop.sh" 644

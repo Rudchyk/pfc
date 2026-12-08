@@ -174,7 +174,7 @@ class Deployment:
     self.port = self.contract.get("ports", {}).get(environment)
 
   @contextlib.contextmanager
-  def lock(self):
+  def lock(self, allow_infra_pending=False):
     protected_dir(self.releases)
     fd = os.open(self.directory / ".deploy.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
@@ -185,6 +185,10 @@ class Deployment:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
       except BlockingIOError:
         raise Refusal("Deployment already in progress") from None
+      if not allow_infra_pending:
+        require(not os.path.lexists(self.directory.parents[1] / "infra/pending.json")
+                and not os.path.lexists(pathlib.Path("/usr/local/libexec/pfc/infra-operator/pending.json")),
+                "Interrupted infra operation; recover before deployment")
       yield
     finally:
       os.close(fd)

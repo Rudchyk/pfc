@@ -1,0 +1,105 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+export const infraArtifact = { name: 'infra', artifactName: 'infra.tar.gz' };
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+// Explicit source/target contract. New infrastructure components extend both
+// this publisher and the independently trusted server allowlist.
+const mappings = [
+  ['.nvmrc', 'bootstrap', null, '0644'],
+  ['infra/bootstrap.sh', 'bootstrap', null, '0644'],
+  ['infra/operator/install.sh', 'bootstrap', null, '0644'],
+  ['infra/operator/infra-revision.py', 'bootstrap', null, '0644'],
+  ['infra/operator/commands.py', 'operator', '/usr/local/libexec/pfc/commands.py', '0755'],
+  ['infra/deploy/release.py', 'operator', '/usr/local/libexec/pfc/release.py', '0644'],
+  ['infra/database/provision.sh', 'operator', '/usr/local/libexec/pfc/provision.sh', '0644'],
+  ['infra/database/drop.sh', 'operator', '/usr/local/libexec/pfc/drop.sh', '0644'],
+  ...['staging', 'production'].flatMap((env) => [
+    [
+      'infra/systemd/pfc-web-' + env + '.service',
+      env,
+      '/etc/systemd/system/pfc-web-' + env + '.service',
+      '0644',
+    ],
+    [
+      'infra/systemd/web-preflight.mjs',
+      env,
+      '/usr/local/libexec/pfc/' + env + '/web-preflight.mjs',
+      '0644',
+    ],
+  ]),
+];
+
+function git(root, args) {
+  const result = spawnSync('git', args, {
+    cwd: root,
+    shell: false,
+    maxBuffer: 8 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.error || result.status !== 0) throw new Error('Infra Git artifact command failed.');
+  return result.stdout;
+}
+
+export function buildInfraArtifact(root, requested) {
+  if (requested !== undefined && !/^[a-f0-9]{40}$/.test(requested))
+    throw new Error('Specify a full committed infra revision.');
+  const revision = git(root, ['rev-parse', '--verify', (requested ?? 'HEAD') + '^{commit}'])
+    .toString()
+    .trim();
+  if (!/^[a-f0-9]{40}$/.test(revision) || (requested && revision !== requested))
+    throw new Error('Invalid infra revision.');
+  const time = git(root, ['show', '-s', '--format=%ct', revision]).toString().trim();
+  if (!/^\d+$/.test(time)) throw new Error('Invalid infra revision timestamp.');
+  const release =
+    new Date(Number(time) * 1000).toISOString().replace(/[:.]/g, '-') + '_' + revision.slice(0, 12);
+  const sources = [...new Set(mappings.map(([source]) => source))];
+  const files = new Map();
+  for (const source of sources) {
+    const entry = git(root, ['ls-tree', revision, '--', source]).toString();
+    if (!/^100(644|755) blob [a-f0-9]{40}\t/.test(entry))
+      throw new Error('Infra source must be a committed regular file: ' + source);
+    const bytes = git(root, ['show', revision + ':' + source]);
+    if (!bytes.length || bytes.length > 1024 * 1024) throw new Error('Invalid infra source size.');
+    files.set(source, digest(bytes));
+  }
+  const manifest = {
+    kind: 'infra',
+    revision,
+    release,
+    files: mappings.map(([source, scope, target, mode]) => ({
+      source,
+      scope,
+      target,
+      mode,
+      sha256: files.get(source),
+    })),
+  };
+  const directory = mkdtempSync(join(tmpdir(), 'pfc-infra-'));
+  const archive = join(directory, infraArtifact.artifactName);
+  try {
+    git(root, [
+      'archive',
+      '--format=tar.gz',
+      '--add-virtual-file=infra-manifest.json:' + JSON.stringify(manifest),
+      '--output=' + archive,
+      revision,
+      '--',
+      ...sources,
+    ]);
+    return {
+      directory,
+      revision,
+      release,
+      digest: digest(readFileSync(archive)),
+      cleanup: () => rmSync(directory, { recursive: true, force: true }),
+    };
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}

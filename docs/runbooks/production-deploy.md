@@ -1,5 +1,9 @@
 # Production deployment runbook
 
+> Infrastructure delivery and revision installation are described in the
+> [server infrastructure runbook](server-infrastructure.md). Existing bootstrap
+> commands below remain the initial host-prerequisite workflow.
+>
 > The installed operator interface in [server database runbook](server-database.md)
 > is the normal interactive path for initial deployment and updates with no pending
 > migrations. The explicit installer commands below remain the low-level
