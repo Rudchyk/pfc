@@ -4,6 +4,11 @@ FROM node:24.20.0-bookworm-slim AS dependencies
 WORKDIR /workspace
 ENV NEXT_TELEMETRY_DISABLED=1 TURBO_TELEMETRY_DISABLED=1
 
+# Git is required by the DB-free infra artifact tests (temporary repositories).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY . .
 RUN corepack enable && HUSKY=0 pnpm install --frozen-lockfile
 # Independent DB toolkit: migrations, versioned seeds, content import logic; no real content or runtime credentials.
