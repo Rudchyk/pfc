@@ -153,7 +153,7 @@ export async function verifyMigrationBackup(
       { archive: basename(archive), checksum, snapshot: await snapshot(database, target, status) },
       Date.now(),
     );
-    console.log('Verified migration backup: ' + basename(archive));
+    console.error('Verified migration backup: ' + basename(archive));
   } catch (error) {
     if (error instanceof DatabaseOperationError) throw error;
     throw new DatabaseOperationError(
