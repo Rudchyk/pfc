@@ -1,0 +1,34 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Головна" description="Мінімальний статичний Astro-фундамент PFC.">
+  <section class="hero">
+    <p class="eyebrow">Project Foundation Canon</p>
+    <h1>Фундамент для статичних сайтів</h1>
+    <p class="lead">
+      Незалежний демонстраційний сайт на Astro: семантичний HTML, спільний layout та адаптивний
+      дизайн.
+    </p>
+    <a class="primary-link" href="/about/">
+      Про фундамент
+    </a>
+  </section>
+  <section aria-labelledby="features">
+    <h2 id="features">Базові можливості</h2>
+    <ul class="feature-grid">
+      <li>
+        <h3>Статична збірка</h3>
+        <p>Готові HTML і CSS без окремого серверного runtime.</p>
+      </li>
+      <li>
+        <h3>Спільна структура</h3>
+        <p>Header, footer та навігація для всіх сторінок.</p>
+      </li>
+      <li>
+        <h3>Адаптивність</h3>
+        <p>Зручне читання й навігація на мобільних та desktop.</p>
+      </li>
+    </ul>
+  </section>
+</BaseLayout>

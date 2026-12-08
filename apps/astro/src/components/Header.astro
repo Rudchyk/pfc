@@ -1,0 +1,31 @@
+---
+interface Props {
+  currentPath: string;
+}
+
+const { currentPath } = Astro.props;
+const navigation = [
+  { href: '/', label: 'Головна' },
+  { href: '/about/', label: 'Про фундамент' },
+];
+---
+
+<header class="site-header">
+  <div class="container header-content">
+    <a class="brand" href="/">
+      <img src="/favicon.svg" width="32" height="32" alt="" />
+      PFC Astro
+    </a>
+    <nav aria-label="Основна навігація">
+      <ul>
+        {navigation.map(({ href, label }) => (
+          <li>
+            <a href={href} aria-current={currentPath === href ? 'page' : undefined}>
+              {label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  </div>
+</header>
