@@ -36,6 +36,10 @@
 
 - Follow [Application Security](docs/agents/security.md) for all projects; apply relevant controls to the actual trust boundaries and features without making optional implementation plans mandatory.
 
+## Production Incidents
+
+- Follow [Production Incident Management](docs/agents/incident-management.md) for authorized read-only triage, evidence-based diagnosis, controlled recovery and verification of deployed incidents.
+
 ## Environment Configuration
 
 - Before proposing or implementing any environment configuration changes, follow the [Environment Configuration](docs/agents/environment.md) rules.
