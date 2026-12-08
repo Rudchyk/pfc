@@ -57,7 +57,7 @@ pnpm check
 
 ## Інструкції для AI-агентів
 
-Універсальні правила розробки та взаємодії з репозиторієм визначені у файлі [AGENTS.md](AGENTS.md) і пов’язаних документах `docs/agents/`. Плани в `docs/plans/` застосовуються за погодженням власника з урахуванням брифу конкретного проєкту. PFC — референсна реалізація, а не набір обов’язкових продуктових функцій. Загальні правила архітектури: [Architecture and Module Boundaries](docs/agents/architecture.md); вимоги безпеки: [Application Security](docs/agents/security.md).
+Універсальні правила розробки та взаємодії з репозиторієм визначені у файлі [AGENTS.md](AGENTS.md) і пов’язаних документах `docs/agents/`. Плани в `docs/plans/` застосовуються за погодженням власника з урахуванням брифу конкретного проєкту. PFC — референсна реалізація, а не набір обов’язкових продуктових функцій. Загальні правила архітектури: [Architecture and Module Boundaries](docs/agents/architecture.md); вимоги безпеки: [Application Security](docs/agents/security.md); реагування на інциденти: [Production Incident Management](docs/agents/incident-management.md).
 
 ## Вебзастосунок (Next.js)
 
