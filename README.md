@@ -59,6 +59,30 @@ pnpm check
 
 Універсальні правила розробки та взаємодії з репозиторієм визначені у файлі [AGENTS.md](AGENTS.md) і пов’язаних документах `docs/agents/`. Плани в `docs/plans/` застосовуються за погодженням власника з урахуванням брифу конкретного проєкту. PFC — референсна реалізація, а не набір обов’язкових продуктових функцій. Загальні правила архітектури: [Architecture and Module Boundaries](docs/agents/architecture.md); вимоги безпеки: [Application Security](docs/agents/security.md); реагування на інциденти: [Production Incident Management](docs/agents/incident-management.md).
 
+## Статичний вебсайт (Astro)
+
+Незалежний демонстраційний workspace `apps/astro` (`@pfc/astro`) — мінімальний Astro-фундамент із головною сторінкою, сторінкою «Про фундамент», спільними header/footer/layout, favicon, адаптивною навігацією та 404. Не потребує БД, runtime env чи окремого серверного застосунку.
+
+| Команда                              | Призначення                                                     |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `pnpm --filter @pfc/astro dev`       | Локальна розробка на http://127.0.0.1:4321.                     |
+| `pnpm --filter @pfc/astro build`     | Статична збірка в `apps/astro/dist/`.                           |
+| `pnpm --filter @pfc/astro preview`   | Локальний preview вже зібраного сайту на http://127.0.0.1:4321. |
+| `pnpm --filter @pfc/astro typecheck` | Перевірка Astro та TypeScript.                                  |
+
+Перед прийманням: `pnpm check` і `pnpm build`. Для незалежної браузерної перевірки вже зібраного Astro-артефакту встановіть Chromium через зафіксований Playwright і виконайте:
+
+```bash
+pnpm exec playwright install chromium
+pnpm exec playwright test --config=apps/astro/playwright.config.ts
+```
+
+Тестовий preview використовує окремий loopback-порт 4322 (має бути вільним); перевірки не потребують БД. `pnpm dev` та `pnpm build` охоплюють також Astro, тоді як `pnpm dev:web` і `pnpm build:web` залишаються Next.js-специфічними.
+
+Структура: `src/pages/` — маршрути, `src/layouts/` — оболонка та метадані, `src/components/` — спільні компоненти, `src/styles/` — CSS, `public/` — статичні assets. Демо завжди noindex, не містить публічного sitemap чи аналітики. Статичний `dist/` можна розмістити на погодженому статичному хостингу без Node.js runtime; preview не є production-сервером. Cloudflare deployment та реальна CMS/admin інтеграція не входять до локального демо. Існуючий `build:linux` призначений для зареєстрованих Linux runtime-застосунків, не для цього static workspace.
+
+Опційний план: [Astro Foundation](docs/plans/astro-foundation.md).
+
 ## Вебзастосунок (Next.js)
 
 Вебзастосунок розташований у каталозі `apps/web`.
@@ -316,6 +340,7 @@ Production: той самий артефакт на погодженому Linux
 | План                                                        | Призначення                                                                                                      |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | [Web Foundation](docs/plans/web-foundation.md)              | Базовий вебзастосунок, вебідентичність, UI, навігація та системні компоненти.                                    |
+| [Astro Foundation](docs/plans/astro-foundation.md)          | Опційний статичний frontend Astro, CMS/admin boundary та варіанти доставки.                                      |
 | [Linux Build](docs/plans/linux-build.md)                    | Відтворювана збірка та перевірка Linux-артефакту.                                                                |
 | [Analytics & Consent](docs/plans/analytics-consent.md)      | Опційна аналітика GA4 та керування згодою.                                                                       |
 | [PWA Foundation](docs/plans/pwa-foundation.md)              | Опційне встановлення та контрольована offline-поведінка.                                                         |
