@@ -145,7 +145,9 @@ function transfer(options, app, name, release, run) {
     revision: release.revision,
     sha256: release.digest,
   };
-  // Publish only after the transfer completes. The receipt is not a signature.
+  // Normalize permissions on the target before publishing the receipt. SCP can
+  // preserve a group-writable source mode; the installer must not accept that.
+  // The receipt is not a signature.
   const metadata = JSON.stringify({
     kind: app.name,
     release: name,
@@ -155,7 +157,7 @@ function transfer(options, app, name, release, run) {
   run('ssh', [
     ...sshOptions,
     options.host,
-    `umask 077; set -C; printf '%s\\n' '${metadata}' > '${directory}/.delivery.json.tmp' && mv '${directory}/.delivery.json.tmp' '${directory}/delivery.json'`,
+    `umask 077; set -C; chmod 600 -- '${receipt.archive}' && printf '%s\\n' '${metadata}' > '${directory}/.delivery.json.tmp' && mv '${directory}/.delivery.json.tmp' '${directory}/delivery.json'`,
   ]);
   return receipt;
 }

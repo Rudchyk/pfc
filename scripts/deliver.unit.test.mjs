@@ -90,6 +90,10 @@ test('default selects newest verified app artifact, explicit selection can deliv
       }),
     ),
   );
+  assert.match(
+    calls[2][1].at(-1),
+    /chmod 600 -- '\/home\/operator\/pfc-delivery\.Abc123\/web-standalone\.tar\.gz' && printf/,
+  );
   assert.match(calls[2][1].at(-1), /delivery\.json'$/);
   calls.length = 0;
   const pinned = await deliver(root, ['--release=' + release, '--host=other'], {
@@ -128,6 +132,11 @@ test('migration delivery uses independent newest artifact contract and verifies 
   assert.equal(result.release, newer);
   assert.equal(result.sha256, latest.digest);
   assert.equal(calls[1][1].at(-2), './db-toolkit.tar.gz');
+  assert.ok(
+    calls[2][1]
+      .at(-1)
+      .includes("chmod 600 -- '/home/operator/pfc-delivery.Abc123/db-toolkit.tar.gz' && printf"),
+  );
   const pinned = await deliver(root, ['--release=' + release], {
     run,
     migration: true,
@@ -190,4 +199,25 @@ test('configured connection defaults and explicit IP, user and port reach both t
   writeFileSync(join(root, 'delivery.config.json'), JSON.stringify({ host: '-invalid' }));
   await assert.rejects(deliver(root, [], { run, releasesDir: '' }));
   assert.equal(calls.length, 0);
+});
+
+test('failed permission normalization never reports a successful delivery', async (t) => {
+  const { root, publish } = fixture(t);
+  await publish(release);
+  const calls = [];
+  await assert.rejects(
+    deliver(root, [], {
+      releasesDir: '',
+      run(command, args) {
+        calls.push(command);
+        if (calls.length === 3) {
+          assert.ok(args.at(-1).includes('chmod 600 -- '));
+          throw new Error('ssh transport failed.');
+        }
+        return '/home/operator/pfc-delivery.Abc123\n';
+      },
+    }),
+    /ssh transport failed/,
+  );
+  assert.deepEqual(calls, ['ssh', 'scp', 'ssh']);
 });

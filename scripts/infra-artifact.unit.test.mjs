@@ -86,6 +86,11 @@ test('infra delivery shares SSH transport, pins Git SHA and refuses wrong option
     ['ssh', 'scp', 'ssh'],
   );
   assert.ok(calls[2][1].at(-1).includes('"kind":"infra"'));
+  assert.ok(
+    calls[2][1]
+      .at(-1)
+      .includes("chmod 600 -- '/home/operator/pfc-delivery.Abc123/infra.tar.gz' && printf"),
+  );
   for (const args of [['--app=web'], ['--release=latest'], ['--revision=HEAD']])
     assert.throws(() => parseDelivery(args, false, { host: 'shared' }, true));
   await assert.rejects(
