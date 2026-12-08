@@ -120,19 +120,36 @@ Reference seeds are versioned; do not use them for editorial content.
 ## Content packages
 
 Content is deliberately not shipped inside app or DB toolkit releases.
-Privately transfer the explicitly approved package to
-`/srv/pfc/staging/db/content/<package-id>/` as the database OS account,
-with its `manifest.json` and `data.json`. Use approved private storage and
-package handoff; never commit real content or print it in logs. Then:
+Deliver an explicitly selected package independently of Git:
 
 ```bash
-sudo pfc-db-content --db=pfc_staging --package=todos-demo --check
-sudo pfc-db-content --db=pfc_staging --package=todos-demo
+# Work
+pnpm deliver:content --package=todo-example
+
+# Shared
+sudo pfc-db-content --db=pfc_staging --package=todo-example --check
+sudo pfc-db-content --db=pfc_staging --package=todo-example
 ```
 
-The tool validates the package and shows its plan. Apply requires interactive
-approval and the existing importer rechecks conflicts atomically. No automatic
-seeding, overwrite, delete, content publication or app deployment occurs.
+Delivery validates the package, publishes its checksummed JSON in a private
+SSH-user directory (`pfc-content.*`), and does not log content or credentials.
+The operator verifies the checksum and stages a temporary private copy for
+the database OS account; that copy is cleaned after the operation. The
+importer shows its plan, requires interactive approval for writes, and
+rechecks conflicts atomically. If different versions of the same package
+were delivered, select the exact SHA-256 with `--sha256`.
+
+Remove delivered files when no longer needed:
+
+```bash
+sudo pfc-db-content --package=todo-example --remove-delivery
+```
+
+This confirms the package name and removes matching deliveries in the
+invoking SSH user's home. Optionally specify `--sha256` to remove only one
+version. It does not connect to the database, delete imported rows, or
+remove unrelated artifacts. No automatic seeding, overwrite, database
+delete, content publication or app deployment occurs.
 
 ## Deploy application
 
