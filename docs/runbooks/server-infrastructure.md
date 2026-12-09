@@ -134,3 +134,7 @@ server allowlist and publisher manifest must be extended together when backups
 other project-owned components are implemented. No arbitrary uploaded target
 path or script is accepted; new privileged components need their own reviewed
 validation and recovery contract.
+
+## Backup extension (#40)
+
+The independent `backup` scope manages the project backup/restore operator entry points and production systemd timer/service. The existing Nginx-aware trusted installer can be extended once with `--upgrade-backup`. Installation does not run or enable backups. See [server backup runbook](server-backup.md) for the separate approval, toolkit pin and scheduling workflow.

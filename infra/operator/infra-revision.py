@@ -49,6 +49,14 @@ MAPPINGS.extend([
   (NGINX_SOURCE, "nginx", NGINX_TARGET, "0644"),
   ("infra/nginx/verify-proxy.py", "bootstrap", None, "0644"),
 ])
+NGINX_MAPPINGS = tuple(MAPPINGS)
+BACKUP_SOURCE = "infra/backup/backup.py"
+MAPPINGS.extend([
+  (BACKUP_SOURCE, "backup", "/usr/local/sbin/pfc-db-backup", "0755"),
+  (BACKUP_SOURCE, "backup", "/usr/local/sbin/pfc-db-restore", "0755"),
+  ("infra/systemd/pfc-db-backup.service", "backup", "/etc/systemd/system/pfc-db-backup.service", "0644"),
+  ("infra/systemd/pfc-db-backup.timer", "backup", "/etc/systemd/system/pfc-db-backup.timer", "0644"),
+])
 SOURCES = {source for source, _, _, _ in MAPPINGS}
 DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
 require = engine.require
@@ -79,7 +87,7 @@ def parse_bundle(data, expected):
       with tar.extractfile(member) as stream:
         entries[name] = stream.read()
   # Stored pre-Nginx bundles must remain readable for existing scopes.
-  mappings = MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS
+  mappings = MAPPINGS if BACKUP_SOURCE in entries else (NGINX_MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS)
   sources = {source for source, _, _, _ in mappings}
   require(set(entries) == sources | {"infra-manifest.json"}, "Missing infra sources")
   manifest = json.loads(entries.pop("infra-manifest.json"))
@@ -508,6 +516,142 @@ class NginxRevisions(Revisions):
     return {"scope": self.scope, "revision": previous, "status": "recovered",
             "nginxReloadRequired": True}
 
+def validate_backup_candidate(entries, _scope):
+  require(BACKUP_SOURCE in entries, "Revision predates backup support")
+  ast.parse(entries[BACKUP_SOURCE])
+  with tempfile.TemporaryDirectory(prefix="pfc-backup-check-") as directory:
+    root = Path(directory)
+    service = root / "pfc-db-backup.service"
+    timer = root / "pfc-db-backup.timer"
+    service.write_bytes(entries["infra/systemd/pfc-db-backup.service"])
+    timer.write_bytes(entries["infra/systemd/pfc-db-backup.timer"])
+    for file, lines in [
+      (service, ("User=root", "Group=root", "Type=oneshot",
+                 "ExecStart=/usr/bin/python3 -I /usr/local/sbin/pfc-db-backup --db=pfc_prod --scheduled")),
+      (timer, ("OnCalendar=*-*-* 03:15:00 Europe/Kyiv", "Persistent=true", "Unit=pfc-db-backup.service")),
+    ]:
+      require(all(file.read_text().splitlines().count(line) == 1 for line in lines),
+              "Unexpected backup unit contract")
+    engine.command("/usr/bin/systemd-analyze", "verify", str(service), str(timer))
+
+
+def backup_unit_state():
+  state = {}
+  for unit in ("pfc-db-backup.service", "pfc-db-backup.timer"):
+    result = subprocess.run(["/usr/bin/systemctl", "show", unit, "-p",
+                             "LoadState,ActiveState,UnitFileState,NeedDaemonReload,DropInPaths,FragmentPath"],
+                            capture_output=True, text=True, timeout=15, check=False)
+    values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    require(values.get("LoadState") in ("loaded", "not-found")
+            and values.get("ActiveState") in ("active", "inactive", "failed", "activating", "deactivating")
+            and not values.get("DropInPaths")
+            and values.get("FragmentPath") in ("", "/etc/systemd/system/" + unit),
+            "Unexpected backup systemd contract")
+    state[unit] = values
+  return state
+
+
+class BackupRevisions(Revisions):
+  """Independent backup units and dispatcher; never enable or start a timer."""
+  def __init__(self, root, validate=validate_backup_candidate, units=backup_unit_state, write=write_atomic):
+    super().__init__("backup", root, validate=validate, system=lambda: None, write=write)
+    self.units = units
+
+  def idle(self):
+    state = self.units()
+    require(all(unit["ActiveState"] in ("inactive", "failed") for unit in state.values()),
+            "Stop backup timer and wait for service to finish before changing infrastructure")
+    return state
+
+  def status(self):
+    result = super().status()
+    if result["revision"] is None and any(os.path.lexists(path) for _, path, _ in self.targets):
+      result["drift"] = True
+    try:
+      state = self.units()
+      result["units"] = state
+      result["daemonReloadRequired"] = any(unit.get("NeedDaemonReload") == "yes" for unit in state.values())
+    except (engine.Refusal, OSError, subprocess.SubprocessError):
+      result["drift"] = True
+      result["units"] = None
+    return result
+
+  def plan(self, meta, entries):
+    require(BACKUP_SOURCE in entries, "Revision predates backup support")
+    require(not os.path.lexists(self.pending), "Interrupted backup installation; use recover")
+    self.validate(entries, self.scope)
+    previous = self.active()
+    if previous:
+      before = self.stored(previous)[1]
+      self.require_clean(before)
+      changed = [str(path) for source, path, _ in self.targets if before[source] != entries[source]]
+    else:
+      require(not any(os.path.lexists(path) for _, path, _ in self.targets), "Unmanaged backup infrastructure")
+      changed = [str(path) for _, path, _ in self.targets]
+    state = self.idle() if changed else self.units()
+    return {"scope": self.scope, "before": previous, "revision": meta["revision"],
+            "sha256": meta["sha256"], "changed": changed, "adoption": False, "units": state,
+            "daemonReloadRequired": bool(changed) or any(unit.get("NeedDaemonReload") == "yes" for unit in state.values()),
+            "restartReviewRequired": False}
+
+  def switch(self, meta, entries, plan):
+    previous, revision = plan["before"], meta["revision"]
+    if previous == revision:
+      return
+    if not plan["changed"]:
+      self.write(self.current, json_bytes({"revision": revision}), 0o600)
+      return
+    self.idle()
+    self.write(self.pending, json_bytes({"previous": previous, "target": revision}), 0o600)
+    try:
+      if previous:
+        self.require_clean(self.stored(previous)[1])
+      else:
+        require(not any(os.path.lexists(path) for _, path, _ in self.targets), "Unmanaged backup infrastructure")
+      for source, path, mode in self.targets:
+        if str(path) in plan["changed"]:
+          self.write(path, entries[source], mode)
+      self.require_clean(entries)
+      self.write(self.current, json_bytes({"revision": revision}), 0o600)
+      self.pending.unlink()
+      engine.sync_directory(self.root)
+    except BaseException:
+      if os.path.lexists(self.pending):
+        self.recover()
+      raise
+
+  def recover(self):
+    self.idle()
+    record = read_json(self.pending)
+    require(set(record) == {"previous", "target"}, "Invalid pending record")
+    previous, revision = record["previous"], record["target"]
+    require(self.active() in (previous, revision), "Unexpected active revision")
+    after = self.stored(revision)[1]
+    before = self.stored(previous)[1] if previous else None
+    for source, path, mode in self.targets:
+      if os.path.lexists(path):
+        actual = read_protected(path, mode)
+        require(actual == after[source] or (before is not None and actual == before[source]),
+                "Unexpected backup recovery drift")
+      else:
+        require(before is None, "Missing managed backup file")
+    if before:
+      self.validate(before, self.scope)
+      for source, path, mode in self.targets:
+        self.write(path, before[source], mode)
+      self.require_clean(before)
+      self.write(self.current, json_bytes({"revision": previous}), 0o600)
+    else:
+      for _, path, _ in self.targets:
+        if os.path.lexists(path):
+          path.unlink()
+          engine.sync_directory(path.parent)
+      self.current.unlink(missing_ok=True)
+    self.pending.unlink()
+    engine.sync_directory(self.root)
+    return {"scope": self.scope, "revision": previous, "status": "recovered", "daemonReloadRequired": True}
+
+
 @contextlib.contextmanager
 def operation_locks(scope, mutation):
   engine.protected_dir(Path("/run"))
@@ -518,7 +662,7 @@ def operation_locks(scope, mutation):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
-      for env in (("staging", "production") if scope in ("operator", "nginx") else (scope,)):
+      for env in (("staging", "production") if scope in ("operator", "nginx", "backup") else (scope,)):
         root = Path("/srv/pfc") / env
         if not root.exists():
           continue
@@ -544,7 +688,7 @@ def main():
   parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable"])
   scope = parser.add_mutually_exclusive_group(required=True)
   scope.add_argument("--environment", choices=["staging", "production"])
-  scope.add_argument("--scope", choices=["operator", "nginx"])
+  scope.add_argument("--scope", choices=["operator", "nginx", "backup"])
   parser.add_argument("--revision")
   parser.add_argument("--sha256")
   parser.add_argument("--check", action="store_true")
@@ -563,10 +707,11 @@ def main():
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   engine.verify_host(socket.gethostname())
   root = (LIB / "infra-operator" if selected == "operator" else
-          Path("/srv/pfc/production/infra/nginx") if selected == "nginx" else
+          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup") else
           Path("/srv/pfc") / selected / "infra")
   with operation_locks(selected, args.action != "status"):
-    revisions = NginxRevisions(root) if selected == "nginx" else Revisions(selected, root)
+    revisions = (NginxRevisions(root) if selected == "nginx" else
+                 BackupRevisions(root) if selected == "backup" else Revisions(selected, root))
     if args.action == "status":
       result = revisions.status()
     elif args.action == "recover":

@@ -318,6 +318,16 @@ sudo pfc-staging-deploy
 
 Додайте `--check` для перевірки; `sudo pfc-db-seed --list` показує доступні сіди. Вибір точного артефакту підтримує `--release`. Деплой використовує DB toolkit тієї самої ревізії, не імпортує дані та не вмикає автозапуск. Видалення дозволене лише для порожньої початкової staging БД через `sudo pfc-db-drop --db=pfc_staging` з інтерактивним підтвердженням. Production налаштовується окремо; його БД не можна видалити цією командою.
 
+#### Резервні копії PostgreSQL
+
+Окремий інфраструктурний scope `backup`: ручні копії обох середовищ, автоматичний production backup о 03:15 Europe/Kyiv, retention 14 днів, незалежно від migration backups. Див. [server backup runbook](docs/runbooks/server-backup.md).
+
+```bash
+sudo pfc-db-backup --db=pfc_staging
+sudo pfc-db-backup --db=pfc_prod
+sudo pfc-db-backup --db=pfc_prod --list
+```
+
 Покрокові команди, вимоги до сервера, старт/stop/restart, перевірка фактичного PID, loopback, journal та відновлення описані в [deployment runbook](docs/runbooks/production-deploy.md#6-install-the-trusted-release-tool-54). Спочатку перевіряйте staging, потім окремо погоджуйте promotion того самого артефакту в production.
 
 ### Середовища застосунку та локальна staging БД

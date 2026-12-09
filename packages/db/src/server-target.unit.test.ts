@@ -77,6 +77,19 @@ test('server CLI demands target and artifact identity, and confirms mutations on
   assert.throws(() => parseServerOptions(['migrate', ...base]));
   assert.equal(parseServerOptions(['migrate', ...base, confirm]).command, 'migrate');
   assert.throws(() => parseServerOptions(['plan', ...base.slice(1)]));
+  assert.equal(parseServerOptions(['regular-list', ...base]).command, 'regular-list');
+  assert.throws(() => parseServerOptions(['regular-backup', ...base]));
+  assert.equal(
+    parseServerOptions(['regular-backup', ...base, '--confirm=pfc_staging']).command,
+    'regular-backup',
+  );
+  assert.throws(() => parseServerOptions(['regular-restore', ...base, '--confirm=pfc_staging']));
+  assert.equal(
+    parseServerOptions(['regular-restore', ...base, '--confirm=pfc_staging', '--file=test.dump'])
+      .file,
+    'test.dump',
+  );
+  assert.throws(() => parseServerOptions(['plan', ...base, '--file=test.dump']));
   const seed = '--set=todo-categories';
   const targetConfirmation = '--confirm=pfc_staging';
   assert.equal(parseServerOptions(['seed-plan', ...base, seed]).set?.name, 'todo-categories');

@@ -18,9 +18,9 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
-  mappings = infra.LEGACY_MAPPINGS if legacy else infra.MAPPINGS
+  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.MAPPINGS)
   files = {name: (name + value).encode() for name, _, _, _ in mappings}
   if not legacy:
     hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
@@ -287,6 +287,67 @@ class NginxRevisionTest(unittest.TestCase):
     local_write(self.lifecycle.pending, infra.json_bytes({"previous": None, "target": "a"*40}), 0o600)
     self.lifecycle.recover()
     self.assertFalse(self.target.exists())
+    self.assertFalse(self.lifecycle.pending.exists())
+
+
+class BackupRevisionTest(unittest.TestCase):
+  make_writable = InfraRevisionTest.make_writable
+  install = InfraRevisionTest.install
+
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    for mock in [patch.object(infra.engine, "protected_dir"), patch.object(infra, "read_protected", local_read),
+                 patch.object(infra, "write_atomic", local_write)]:
+      mock.start()
+      self.addCleanup(mock.stop)
+    (self.root / "revisions").mkdir()
+    self.addCleanup(self.make_writable)
+    self.one = bundle("a"*40, "one")
+    self.two = bundle("b"*40, "two")
+    self.state = {"service": {"ActiveState": "inactive"}, "timer": {"ActiveState": "inactive"}}
+    self.lifecycle = infra.BackupRevisions(self.root, validate=lambda *_: None,
+                                           units=lambda: self.state, write=local_write)
+    self.lifecycle.targets = [(source, self.root / Path(target).name, mode)
+                               for source, target, mode in self.lifecycle.targets]
+
+  def test_first_install_upgrade_rollback(self):
+    plan = self.install(self.one, True)
+    self.assertEqual(len(plan["changed"]), 4)
+    self.assertTrue(plan["daemonReloadRequired"])
+    self.assertIsNone(self.lifecycle.active())
+    self.install(self.one)
+    self.install(self.two)
+    self.lifecycle.rollback("a"*40, False)
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_refuse_active_timer_and_unmanaged_file(self):
+    self.state["timer"]["ActiveState"] = "active"
+    with self.assertRaisesRegex(infra.engine.Refusal, "Stop backup timer"):
+      self.install(self.one)
+    self.state["timer"]["ActiveState"] = "inactive"
+    self.lifecycle.targets[0][1].write_text("unmanaged")
+    with self.assertRaisesRegex(infra.engine.Refusal, "Unmanaged"):
+      self.install(self.one)
+
+  def test_old_nginx_archives_readable_but_cannot_install_backup(self):
+    old = bundle("c"*40, "old", pre_backup=True)
+    entries = infra.parse_bundle(old[1], old[0])
+    self.assertIn(infra.NGINX_SOURCE, entries)
+    self.assertNotIn(infra.BACKUP_SOURCE, entries)
+    with self.assertRaisesRegex(infra.engine.Refusal, "predates backup"):
+      self.install(old)
+
+  def test_recover_partial_first_install(self):
+    self.lifecycle.save(*self.one)
+    entries = infra.parse_bundle(self.one[1], self.one[0])
+    source, path, mode = self.lifecycle.targets[0]
+    local_write(path, entries[source], mode)
+    local_write(self.lifecycle.pending, infra.json_bytes({"previous": None, "target": "a"*40}), 0o600)
+    self.lifecycle.recover()
+    self.assertFalse(path.exists())
+    self.assertIsNone(self.lifecycle.active())
     self.assertFalse(self.lifecycle.pending.exists())
 
 
