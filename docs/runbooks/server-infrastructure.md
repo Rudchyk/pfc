@@ -124,9 +124,13 @@ or pending records. Check and resolve systemd state after rollback or recovery.
 
 ## Extension boundary
 
-The current reference owns Web systemd units/preflight and DB/operator
-tooling. The independently trusted server allowlist and publisher manifest
-must be extended together when Nginx (#38), backups (#40), metrics (#41) or
+The current reference owns Web systemd units/preflight, DB/operator
+tooling and the separate Nginx scope (#38). See the [Nginx runbook](server-nginx.md)
+for the one-time trust-anchor extension, first install, validation and disable.
+Stored pre-Nginx archives remain readable for staging, production and operator;
+they cannot install or roll back the Nginx scope. The independently trusted
+server allowlist and publisher manifest must be extended together when backups
+(#40), metrics (#41) or
 other project-owned components are implemented. No arbitrary uploaded target
 path or script is accepted; new privileged components need their own reviewed
 validation and recovery contract.

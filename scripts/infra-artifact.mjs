@@ -9,7 +9,7 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // Explicit source/target contract. New infrastructure components extend both
 // this publisher and the independently trusted server allowlist.
-const mappings = [
+const legacyMappings = [
   ['.nvmrc', 'bootstrap', null, '0644'],
   ['infra/bootstrap.sh', 'bootstrap', null, '0644'],
   ['infra/operator/install.sh', 'bootstrap', null, '0644'],
@@ -32,6 +32,16 @@ const mappings = [
       '0644',
     ],
   ]),
+];
+
+const nginxMappings = [
+  [
+    'infra/nginx/pfc-production.conf',
+    'nginx',
+    '/etc/nginx/sites-enabled/pfc-production.conf',
+    '0644',
+  ],
+  ['infra/nginx/verify-proxy.py', 'bootstrap', null, '0644'],
 ];
 
 function git(root, args) {
@@ -57,6 +67,10 @@ export function buildInfraArtifact(root, requested) {
   if (!/^\d+$/.test(time)) throw new Error('Invalid infra revision timestamp.');
   const release =
     new Date(Number(time) * 1000).toISOString().replace(/[:.]/g, '-') + '_' + revision.slice(0, 12);
+  const hasNginx = git(root, ['ls-tree', revision, '--', nginxMappings[0][0]]).length > 0;
+  if (!hasNginx && requested === undefined)
+    throw new Error('Current infra revision is missing the Nginx source.');
+  const mappings = hasNginx ? [...legacyMappings, ...nginxMappings] : legacyMappings;
   const sources = [...new Set(mappings.map(([source]) => source))];
   const files = new Map();
   for (const source of sources) {

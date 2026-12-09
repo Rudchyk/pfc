@@ -33,6 +33,8 @@ function fixture(t) {
     'infra/systemd/pfc-web-staging.service',
     'infra/systemd/pfc-web-production.service',
     'infra/systemd/web-preflight.mjs',
+    'infra/nginx/pfc-production.conf',
+    'infra/nginx/verify-proxy.py',
   ];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -60,9 +62,24 @@ test('infra package is deterministic and reads only explicit committed sources',
   assert.ok(tar.includes('"revision":"' + revision + '"'));
   assert.ok(tar.includes('"target":"/etc/systemd/system/pfc-web-staging.service"'));
   assert.ok(tar.includes('committed infra/bootstrap.sh'));
+  assert.ok(tar.includes('"scope":"nginx"'));
+  assert.ok(tar.includes('"target":"/etc/nginx/sites-enabled/pfc-production.conf"'));
   assert.ok(!tar.includes('dirty-source-fixture'));
   assert.ok(!tar.includes('untracked-secret-fixture'));
   assert.throws(() => buildInfraArtifact(root, 'HEAD'), /full committed/);
+});
+
+test('explicit pre-Nginx revisions retain their original manifest schema', (t) => {
+  const { root, git } = fixture(t);
+  git('rm', 'infra/nginx/pfc-production.conf', 'infra/nginx/verify-proxy.py');
+  git('commit', '-qm', 'legacy');
+  const revision = git('rev-parse', 'HEAD');
+  assert.throws(() => buildInfraArtifact(root), /missing the Nginx source/);
+  const result = buildInfraArtifact(root, revision);
+  t.after(result.cleanup);
+  const tar = gunzipSync(readFileSync(join(result.directory, 'infra.tar.gz'))).toString();
+  assert.ok(!tar.includes('"scope":"nginx"'));
+  assert.ok(tar.includes('"scope":"production"'));
 });
 
 test('infra delivery shares SSH transport, pins Git SHA and refuses wrong options', async (t) => {
