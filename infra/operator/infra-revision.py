@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 from pathlib import Path, PurePosixPath
 import socket
@@ -682,6 +683,26 @@ def operation_locks(scope, mutation):
     os.close(fd)
 
 
+def verify_infra_host(scope, action):
+  # Maintenance must remain possible when the existing runtime or operator engine
+  # is outdated. The old trusted engine lacks verify_platform; keep this narrow
+  # bridge for adopting the new operator revision without downgrading Node.
+  host = socket.gethostname()
+  if hasattr(engine, "verify_platform"):
+    engine.verify_platform(host)
+  else:
+    require(os.geteuid() == 0, "Run installed tool as root")
+    require(platform.system() == "Linux" and platform.machine() == "x86_64", "Requires Linux/amd64")
+    libc, version = platform.libc_ver()
+    require(libc == "glibc" and tuple(map(int, version.split("."))) >= (2, 36),
+            "Requires glibc >= 2.36")
+    require(Path("/proc/1/comm").read_text().strip() == "systemd", "Requires systemd")
+  # Web infrastructure validation uses Node; pure Python/nginx/backup
+  # infrastructure management (including status and recovery) does not.
+  if scope in ("staging", "production") and action in ("install", "rollback"):
+    engine.verify_host(host)
+
+
 def main():
   os.umask(0o077)
   parser = argparse.ArgumentParser(prog="pfc-infra", allow_abbrev=False)
@@ -705,7 +726,7 @@ def main():
   if args.action == "install":
     require(args.sha256 and engine.DIGEST.fullmatch(args.sha256),
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
-  engine.verify_host(socket.gethostname())
+  verify_infra_host(selected, args.action)
   root = (LIB / "infra-operator" if selected == "operator" else
           Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup") else
           Path("/srv/pfc") / selected / "infra")

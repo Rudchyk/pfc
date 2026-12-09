@@ -22,7 +22,7 @@
 
 ## Build boundaries
 
-- Agree on the target operating system, CPU architecture, libc/system libraries, runtime and artifact format before claiming compatibility. Use a pinned supported runtime and package manager with a frozen lockfile.
+- Agree on the target operating system, CPU architecture, libc/system libraries, runtime and artifact format before claiming compatibility. Use an exact supported runtime and package manager pin for development, isolated build and artifact smoke tests, with a frozen lockfile. For a shared server that owns its runtime, approve a stable same-major compatibility range with an explicit minimum supported version (at least the approved security baseline). Permit newer minor/patch releases within that range; reject older, prerelease and different-major runtimes until reviewed. Test the range boundaries and verify deployed health after host updates. Do not downgrade or modify a shared runtime from a project installer. Runtime-independent infrastructure maintenance and recovery must remain available when the runtime is incompatible.
 - Build the approved committed source revision, without untracked local configuration, backups, private data or generated host artifacts. Copy only required inputs. Never pass runtime secrets via build args, environment files or image layers.
 - Run the complete quality gate within the isolated builder before scoped compilation; prevent network access after dependencies are available where supported. Build must not access databases or apply migrations.
 - A builder container does not imply a containerized runtime. Select the simplest artifact and runtime contract appropriate to the approved deployment environment.

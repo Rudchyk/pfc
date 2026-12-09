@@ -198,6 +198,15 @@ apply_bootstrap() {
   printf '%s\n' 'Bootstrap installed; no release, credentials, database, daemon-reload, enable or start performed.'
 }
 
+node_supported() {
+  local actual=$1 minimum=$2 major minor patch min_major min_minor min_patch
+  [[ $actual =~ ^v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || return 1
+  major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+  [[ $minimum =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] || return 1
+  min_major=${BASH_REMATCH[1]} min_minor=${BASH_REMATCH[2]} min_patch=${BASH_REMATCH[3]}
+  (( major == min_major && (minor > min_minor || (minor == min_minor && patch >= min_patch)) ))
+}
+
 main() {
   parse_args "$@"
   (( EUID == 0 )) || fail 'Run with sudo on the approved target host.'
@@ -208,7 +217,7 @@ main() {
   done
   source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
   expected_node=$(cat "$source_dir/../.nvmrc")
-  [[ -x /usr/bin/node && $(/usr/bin/node --version) == "v$expected_node" ]] || fail "Requires Node v$expected_node at /usr/bin/node; installer does not change the shared runtime."
+  [[ -x /usr/bin/node && -n "$expected_node" ]] && node_supported "$(/usr/bin/node --version)" "$expected_node" || fail "Requires Node >=$expected_node within the same major at /usr/bin/node; installer does not change the shared runtime."
   project_base=/srv/pfc
   project_root=$project_base/$environment
   app_root=$project_root/apps/$app

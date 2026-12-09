@@ -60,10 +60,11 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup ]]; then
   approved=8c432f4d5cf6240d3ca1cba63895b8f3d505be51ca6841c265881943b55913a2
   initial_nginx=3e1d8bdd049d61876c019e84c1046aa2a06f15ed7c95a92563a4d804a8a24674
   accepted_nginx=79c57ae241e1a795f12398f67014600b1d91c180f0d357d2b9944ce59f486ab9
+  previous_backup=c2e0a0451ab2b80a5c98b44513f892202e024745d2a59785ba50db791f37768b
   if [[ $1 = --upgrade-backup ]]; then
-    [[ $old = "$accepted_nginx" || $old = "$new" ]] || fail 'Expected reviewed #38 trust anchor'
+    [[ $old = "$accepted_nginx" || $old = "$previous_backup" || $old = "$new" ]] || fail 'Expected reviewed #38 or initial #40 trust anchor'
   fi
-  [[ $old = "$approved" || $old = "$initial_nginx" || $old = "$accepted_nginx" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
+  [[ $old = "$approved" || $old = "$initial_nginx" || $old = "$accepted_nginx" || $old = "$previous_backup" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
   if [[ $old = "$initial_nginx" ]]; then
     # Withdraw the superseded apex vhost with its existing trusted command first.
     for obsolete in /srv/pfc/production/infra/nginx/current.json /etc/nginx/sites-enabled/pfc-production.conf; do

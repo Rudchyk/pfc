@@ -13,7 +13,7 @@ This runbook covers first-host provisioning for the PFC Web reference on an appr
 
 ## 1. Preconditions and environment allocation
 
-- Confirm the target host, operator access, trusted Git revision, free ports, and Node version from `.nvmrc` at `/usr/bin/node`. The host must use systemd as PID 1.
+- Confirm the target host, operator access, trusted Git revision, free ports, and stable Node >=24.23.0 <25 at `/usr/bin/node` (the build/smoke pin is `.nvmrc`). The host must use systemd as PID 1.
 - Confirm port allocation against active listeners, socket units, reserved ports and existing service configuration. Absence of a listener alone is not sufficient.
 - Use staging first. Both environments run the same eventual application artifact with `NODE_ENV=production`, but have independent configuration, identities, release pointers and databases.
 - Staging does not require the regular production backup schedule or backup alerts. Migration safety still applies.
@@ -195,7 +195,7 @@ Promote the same verified release from staging to production without rebuilding 
 
 ## 6. Install the trusted release tool (#54)
 
-The initial bootstrap and release tool are separate. On a compatible approved Linux/amd64 host, verify Python >= 3.10, glibc >= 2.36, the exact Node pin, systemd, and iproute2 (`ss`). The first installation uses a separately reviewed committed infrastructure archive, following section 2. The application archive is not a source of privileged code.
+The initial bootstrap and release tool are separate. On a compatible approved Linux/amd64 host, verify Python >= 3.10, glibc >= 2.36, stable Node >=24.23.0 <25, systemd, and iproute2 (`ss`). The first installation uses a separately reviewed committed infrastructure archive, following section 2. The application archive is not a source of privileged code.
 
 From the verified infrastructure delivery directory, install the tool once:
 

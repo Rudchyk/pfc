@@ -8,6 +8,7 @@ import stat
 import sys
 import tarfile
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -55,6 +56,32 @@ def local_read(path, mode):
 def local_write(path, data, mode):
   path.write_bytes(data)
   path.chmod(mode)
+
+
+class RuntimeMaintenanceTest(unittest.TestCase):
+  def test_infra_operations_remain_available_without_compatible_node(self):
+    with patch.object(infra.engine, "verify_platform") as platform_check, \
+         patch.object(infra.engine, "verify_host", side_effect=infra.engine.Refusal("Node mismatch")) as runtime:
+      for scope in ("operator", "nginx", "backup"):
+        infra.verify_infra_host(scope, "install")
+      infra.verify_infra_host("production", "status")
+      self.assertEqual(platform_check.call_count, 4)
+      runtime.assert_not_called()
+      with self.assertRaisesRegex(infra.engine.Refusal, "Node mismatch"):
+        infra.verify_infra_host("production", "install")
+
+  def test_legacy_engine_can_be_upgraded_without_invoking_its_old_node_guard(self):
+    legacy = types.SimpleNamespace(Refusal=infra.engine.Refusal, verify_host=lambda *_: self.fail("Old exact runtime guard invoked"))
+    with patch.object(infra, "engine", legacy), \
+         patch.object(infra.os, "geteuid", return_value=0), \
+         patch.object(infra.platform, "system", return_value="Linux"), \
+         patch.object(infra.platform, "machine", return_value="x86_64"), \
+         patch.object(infra.platform, "libc_ver", return_value=("glibc", "2.39")), \
+         patch.object(infra.Path, "read_text", return_value="systemd\n"):
+      infra.verify_infra_host("operator", "install")
+      with patch.object(infra.os, "geteuid", return_value=1000):
+        with self.assertRaisesRegex(infra.engine.Refusal, "root"):
+          infra.verify_infra_host("operator", "install")
 
 
 class InfraRevisionTest(unittest.TestCase):

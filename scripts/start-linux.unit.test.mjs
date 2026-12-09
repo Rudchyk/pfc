@@ -233,7 +233,7 @@ test('Docker runs the verified artifact read-only, production mode and loopback 
       assert.ok(dockerArgs.includes('pfc.release.sha256=' + hash));
       assert.ok(dockerArgs.includes('pfc.release.profile=smoke'));
       assert.ok(dockerArgs.includes('pfc.release.port=8081'));
-      assert.ok(dockerArgs.includes('node:24.20.0-bookworm-slim'));
+      assert.ok(dockerArgs.includes('node:24.23.0-bookworm-slim'));
       assert.ok(dockerArgs.at(-1).includes('sha256sum -c'));
       assert.ok(dockerArgs.at(-1).endsWith('exec node apps/web/server.js'));
       assert.equal(options.env.TEST_ROOT_RUNTIME_VAR, 'smoke-root');

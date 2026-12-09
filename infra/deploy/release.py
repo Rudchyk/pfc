@@ -34,7 +34,7 @@ APPS = {
     "health": "http",
   },
 }
-NODE = "v24.20.0"
+NODE_MINIMUM = (24, 23, 0)
 MAX_ARCHIVE = 512 * 1024 * 1024
 MAX_EXPANDED = 2 * 1024 * 1024 * 1024
 MAX_ENTRIES = 100000
@@ -148,15 +148,28 @@ def command(*args):
   return result.stdout.strip()
 
 
-def verify_host(host):
+def node_supported(version):
+  match = re.fullmatch(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", version)
+  if match is None:
+    return False
+  actual = tuple(map(int, match.groups()))
+  return actual[0] == NODE_MINIMUM[0] and actual >= NODE_MINIMUM
+
+
+def verify_platform(host):
   require(os.geteuid() == 0, "Run installed tool as root")
   require(socket.gethostname() == host, "Target hostname mismatch")
   require(platform.system() == "Linux" and platform.machine() == "x86_64", "Requires Linux/amd64")
   libc, version = platform.libc_ver()
   require(libc == "glibc" and tuple(map(int, version.split("."))) >= (2, 36),
           "Requires glibc >= 2.36")
-  require(command("/usr/bin/node", "--version") == NODE, "Node version mismatch")
   require(pathlib.Path("/proc/1/comm").read_text().strip() == "systemd", "Requires systemd")
+
+
+def verify_host(host):
+  verify_platform(host)
+  require(node_supported(command("/usr/bin/node", "--version")),
+          "Requires Node >=24.23.0 <25 at /usr/bin/node")
 
 
 class Deployment:

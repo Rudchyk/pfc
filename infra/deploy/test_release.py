@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from release import Deployment, Refusal, extract_archive, identity
+from release import Deployment, Refusal, extract_archive, identity, node_supported
 
 REV = "a" * 40
 FIRST = "2026-12-07T09-00-00-000Z_aaaaaaaaaaaa"
@@ -35,6 +35,15 @@ def archive(release, extra=None):
     if extra:
       tar.addfile(extra)
   return output.getvalue()
+
+
+class RuntimeVersionTest(unittest.TestCase):
+  def test_stable_same_major_minimum(self):
+    for version in ("v24.23.0", "v24.23.1", "v24.24.0"):
+      self.assertTrue(node_supported(version), version)
+    for version in ("v24.20.0", "v24.22.9", "v25.0.0", "v23.99.0",
+                    "v24.23.0-rc.1", "v24.023.0", "24.23.0", "v24.23.0\n"):
+      self.assertFalse(node_supported(version), version)
 
 
 class InstallerTest(unittest.TestCase):

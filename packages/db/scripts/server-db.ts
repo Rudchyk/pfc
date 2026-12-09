@@ -173,6 +173,11 @@ function privateDirectory(path: string) {
   return directory;
 }
 
+export function nodeSupported(version: string): boolean {
+  const match = /^v24\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$/.exec(version);
+  return match !== null && match[0] === version && Number(match[1]) >= 23;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === 'seed-list') {
@@ -192,12 +197,12 @@ async function main() {
   if (
     process.platform !== 'linux' ||
     process.arch !== 'x64' ||
-    process.version !== 'v24.20.0' ||
+    !nodeSupported(process.version) ||
     process.getuid?.() === 0 ||
     hostname() !== options.host
   )
     throw new DatabaseOperationError(
-      'Use the pinned Linux/amd64 Node runtime on the explicitly selected host as an unprivileged operator.',
+      'Use Node >=24.23.0 <25 on Linux/amd64 on the explicitly selected host as an unprivileged operator.',
     );
   verifyArtifact(
     options.release,

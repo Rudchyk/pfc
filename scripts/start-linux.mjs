@@ -12,7 +12,7 @@ import {
 } from './release-storage.mjs';
 
 const releasePattern = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)_([a-f0-9]{12})$/;
-const runtimeImage = 'node:24.20.0-bookworm-slim';
+const runtimeImage = 'node:24.23.0-bookworm-slim';
 
 export function parseStartOptions(args) {
   const options = { app: 'web' };

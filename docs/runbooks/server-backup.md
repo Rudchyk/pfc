@@ -23,13 +23,21 @@ pnpm deliver:db
 pnpm deliver:infra
 ```
 
-Review release/revision/checksum output. For an existing #38 installation only, verify the delivered infra archive against the Work checksum, unpack into a private directory, then run the one-time extension on Shared:
+Review release/revision/checksum output. For an existing #38 or initial #40 installation, verify the delivered infra archive against the Work checksum, unpack into a private directory, then run the one-time extension on Shared:
 
 ```bash
 sudo bash payload/infra/operator/install.sh --upgrade-backup
 ```
 
-For a fresh server the normal operator bootstrap already includes the backup scope. Install it independently (substitute the exact Work SHA-256):
+For a fresh server the normal operator bootstrap already includes the backup scope. For an existing host, first adopt the new operator scope (including the updated Node compatibility guard). Use the exact Work SHA-256 in all commands.
+
+```bash
+sudo pfc-infra install --scope=operator --sha256=<sha256> --check
+sudo pfc-infra install --scope=operator --sha256=<sha256>
+sudo pfc-infra status --scope=operator
+```
+
+Install the backup scope independently:
 
 ```bash
 sudo pfc-infra install --scope=backup --sha256=<sha256> --check

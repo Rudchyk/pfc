@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Keep the Node version aligned with .nvmrc; Corepack uses packageManager.
-FROM node:24.20.0-bookworm-slim AS dependencies
+FROM node:24.23.0-bookworm-slim AS dependencies
 WORKDIR /workspace
 ENV NEXT_TELEMETRY_DISABLED=1 TURBO_TELEMETRY_DISABLED=1
 
