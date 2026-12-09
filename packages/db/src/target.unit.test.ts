@@ -130,6 +130,7 @@ test('staging uses exact local credentials or its approved family base without c
     }),
   );
   assert.equal(requiresMigrationBackup('pfc_staging'), true);
+  assert.equal(requiresMigrationBackup('pfc_prod'), true);
   assert.equal(requiresMigrationBackup('pfc_staging_test'), false);
   assert.throws(() => assertStagingContentTarget('pfc_staging_test'));
   assert.doesNotThrow(() => assertStagingContentTarget('pfc_staging'));

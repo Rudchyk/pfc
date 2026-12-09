@@ -66,16 +66,16 @@ pnpm check
 
 ### Запуск та збірка
 
-| Команда              | Призначення                                                            |
-| -------------------- | ---------------------------------------------------------------------- |
-| `pnpm dev`           | Запуск усіх застосунків у режимі розробки.                             |
-| `pnpm dev:web`       | Запуск вебзастосунку в режимі розробки.                                |
-| `pnpm build`         | Збірка всіх workspace-пакетів із командою build.                       |
-| `pnpm build:web`     | Збірка вебзастосунку та його залежностей.                              |
-| `pnpm start:web`     | Запуск зібраного вебзастосунку.                                        |
-| `pnpm build:linux`   | Підготовка Linux-артефакту обраного застосунку (web за замовчуванням). |
-| `pnpm start:linux`   | Локальний запуск Linux-релізу обраного застосунку через Docker.        |
-| `pnpm deliver:linux` | Доставка явно вибраного перевіреного Linux-релізу через SSH.           |
+| Команда            | Призначення                                                                 |
+| ------------------ | --------------------------------------------------------------------------- |
+| `pnpm dev`         | Запуск усіх застосунків у режимі розробки.                                  |
+| `pnpm dev:web`     | Запуск вебзастосунку в режимі розробки.                                     |
+| `pnpm build`       | Збірка всіх workspace-пакетів із командою build.                            |
+| `pnpm build:web`   | Збірка вебзастосунку та його залежностей.                                   |
+| `pnpm start:web`   | Запуск зібраного вебзастосунку.                                             |
+| `pnpm build:linux` | Підготовка Linux-артефакту обраного застосунку (web за замовчуванням).      |
+| `pnpm start:linux` | Локальний запуск Linux-релізу обраного застосунку через Docker.             |
+| `pnpm deliver`     | Доставка перевіреного Linux-релізу через SSH (найновіший за замовчуванням). |
 
 ### Налаштування порту
 
@@ -221,7 +221,7 @@ curl -i http://127.0.0.1:3017/api/version
 
 ### Серверні середовища: systemd service Web
 
-План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #55).
+План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #66; колишня #55).
 
 Передумови на погодженому Linux/amd64-сервері: сумісні системні бібліотеки, systemd як PID 1, Node версії з `.nvmrc` за шляхом `/usr/bin/node` та погоджений вільний TCP-порт. Bootstrap створює непривілейованого користувача і групу `pfc-web-staging` або `pfc-web-production` без інтерактивного входу та окремі root-owned каталоги. Обліковий запис застосунку має лише читацький доступ до артефакту, його батьківських каталогів, unit і preflight; не може змінювати `current`, інфраструктуру або env-файл. Не надавайте йому sudo. Операції з БД та production-сервером погоджуються окремо.
 
@@ -271,13 +271,50 @@ DATABASE_URL=postgresql://<staging-runtime-role>:<encoded-password>@127.0.0.1:54
 
 #### Активація та перевірка служби
 
-Доставка та активація розділені: `pnpm deliver:linux` перевіряє та передає явно вибраний Linux-реліз через SSH; окремо встановлений root-owned `infra/deploy/release.py` приймає його через stdin, перевіряє SHA-256 та identity, безпечно розпаковує і зберігає immutable release. Операції `activate`, `status`, `rollback` і `recover` використовують явні environment/app/host, блокування та HTTP-перевірки. Активація не створює БД, не мігрує її, не змінює unit-файли і не вмикає автозапуск. Потрібні окремо погоджені runtime-конфігурація та сумісність схеми.
+Доставка та активація розділені: `pnpm deliver` перевіряє та передає вибраний Linux-реліз через SSH; окремо встановлений root-owned `infra/deploy/release.py` приймає його через stdin, перевіряє SHA-256 та identity, безпечно розпаковує і зберігає immutable release. Операції `activate`, `status`, `rollback` і `recover` використовують явні environment/app/host, блокування та HTTP-перевірки. Активація не створює БД, не мігрує її, не змінює unit-файли і не вмикає автозапуск. Потрібні окремо погоджені runtime-конфігурація та сумісність схеми.
 
 ```bash
-pnpm deliver:linux --environment=staging --app=web --target=shared --release="<exact-release-id>"
+pnpm deliver
+pnpm deliver --app=web --host=shared --release="<exact-release-id>"
 ```
 
-Доставка не завантажує `.env.local` і не потребує runtime credentials. Типове сховище — `releases/`; для зовнішнього сховища передайте `RELEASES_DIR` явно через середовище процесу. Для автоматизації з чистим JSON stdout використовуйте `pnpm --silent deliver:linux` з тими самими параметрами. Environment, app, target і точний release залишаються обов'язковими.
+Доставка не завантажує `.env.local` і не потребує runtime credentials. Типове сховище — `releases/`; для зовнішнього сховища передайте `RELEASES_DIR` явно через середовище процесу. Для автоматизації з чистим JSON stdout використовуйте `pnpm --silent deliver` з тими самими параметрами. За замовчуванням — застосунок `web`, host із `delivery.config.json` (для PFC — `shared`) і найновіший опублікований реліз за UTC timestamp. Усі три параметри можна перевизначити; для CD явно фіксуйте release, app і host. Неоднозначний або пошкоджений найновіший реліз блокує доставку без fallback. Середовище визначається лише серверним installer.
+
+Host може бути SSH-аліасом, DNS-іменем, IPv4 або IPv6. Необов'язкові `--user` та `--port` перевизначають SSH-конфігурацію; при зміні host не успадковуються user/port іншого сервера з конфігурації проєкту. Наприклад:
+
+```bash
+pnpm deliver --host=192.0.2.10 --user=deploy --port=2222
+pnpm deliver:db --host=shared
+```
+
+Команди доставки релізів та інфраструктури використовують спільний SSH-транспорт і публікують перевірений архів та квитанцію доставки. Інфраструктура доставляється з погодженої Git-ревізії (HEAD за замовчуванням), незалежно від релізу застосунку та DB toolkit:
+
+```bash
+pnpm deliver:infra
+pnpm deliver:infra --host=shared --revision='<full-Git-SHA>'
+```
+
+Одноразовий trusted bootstrap і подальші `sudo pfc-infra install`, `status`, `rollback`, `recover` описані в [server infrastructure runbook](docs/runbooks/server-infrastructure.md). Явний SHA-256 з Work підтверджує привілейовані байти. Ревізії staging, production та спільних операторських інструментів незалежні; доставка не інсталює конфігурацію, не мігрує БД та не перезапускає застосунок.
+
+Контент доставляється незалежно від Git, застосунку та DB toolkit, через той самий SSH-транспорт:
+
+```bash
+pnpm deliver:content --package=todo-example
+```
+
+Доставлений пакет залишається у приватному каталозі SSH-користувача до явного видалення. Серверний імпорт перевіряє SHA-256 та використовує тимчасову приватну копію. Якщо доставлено різні версії одного пакета, вкажіть `--sha256` потрібної версії. Видалення доставлених файлів: `sudo pfc-db-content --package=todo-example --remove-delivery` (з підтвердженням; без видалення записів із БД).
+
+Серверні операторські команди після одноразової інсталяції (див. [server database runbook](docs/runbooks/server-database.md)):
+
+```bash
+sudo pfc-db-create --db=pfc_staging
+sudo pfc-db-migrate --db=pfc_staging
+sudo pfc-db-seed --db=pfc_staging --set=todo-categories
+sudo pfc-db-content --db=pfc_staging --package=todo-example
+sudo pfc-staging-deploy
+```
+
+Додайте `--check` для перевірки; `sudo pfc-db-seed --list` показує доступні сіди. Вибір точного артефакту підтримує `--release`. Деплой використовує DB toolkit тієї самої ревізії, не імпортує дані та не вмикає автозапуск. Видалення дозволене лише для порожньої початкової staging БД через `sudo pfc-db-drop --db=pfc_staging` з інтерактивним підтвердженням. Production налаштовується окремо; його БД не можна видалити цією командою.
 
 Покрокові команди, вимоги до сервера, старт/stop/restart, перевірка фактичного PID, loopback, journal та відновлення описані в [deployment runbook](docs/runbooks/production-deploy.md#6-install-the-trusted-release-tool-54). Спочатку перевіряйте staging, потім окремо погоджуйте promotion того самого артефакту в production.
 

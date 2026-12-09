@@ -1,0 +1,166 @@
+"""Isolated infrastructure revision tests; no actual root or systemd actions."""
+import gzip
+import importlib.util
+import io
+import json
+from pathlib import Path
+import stat
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+spec = importlib.util.spec_from_file_location("infra_revision", Path(__file__).with_name("infra-revision.py"))
+infra = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(infra)
+
+
+def bundle(revision, value, extra=None, tamper=False):
+  release = "2026-12-08T00-00-00-000Z_" + revision[:12]
+  files = {name: (name + value).encode() for name in infra.SOURCES}
+  manifest = {"kind": "infra", "release": release, "revision": revision,
+              "files": [{"source": source, "scope": scope, "target": target,
+                         "mode": mode, "sha256": infra.sha(files[source])}
+                        for source, scope, target, mode in infra.MAPPINGS]}
+  if tamper:
+    manifest["files"][0]["target"] = "/etc/passwd"
+  files["infra-manifest.json"] = json.dumps(manifest).encode()
+  raw = io.BytesIO()
+  with tarfile.open(fileobj=raw, mode="w:") as tar:
+    for name, data in files.items():
+      member = tarfile.TarInfo(name)
+      member.size = len(data)
+      tar.addfile(member, io.BytesIO(data))
+    if extra:
+      tar.addfile(extra)
+  data = gzip.compress(raw.getvalue())
+  return {"kind": "infra", "release": release, "revision": revision, "sha256": infra.sha(data)}, data
+
+
+def local_read(path, mode):
+  info = path.lstat()
+  if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != mode:
+    raise infra.engine.Refusal("Unsafe fixture file")
+  return path.read_bytes()
+
+
+def local_write(path, data, mode):
+  path.write_bytes(data)
+  path.chmod(mode)
+
+
+class InfraRevisionTest(unittest.TestCase):
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    for mock in [patch.object(infra.engine, "protected_dir"), patch.object(infra, "read_protected", local_read),
+                 patch.object(infra, "write_atomic", local_write)]:
+      mock.start()
+      self.addCleanup(mock.stop)
+    (self.root / "revisions").mkdir()
+    self.addCleanup(self.make_writable)
+    self.one = bundle("a"*40, "one")
+    self.two = bundle("b"*40, "two")
+    self.state = {"NeedDaemonReload": "no", "ActiveState": "active"}
+    self.lifecycle = infra.Revisions("staging", self.root, validate=lambda *_: None,
+                                    system=lambda: self.state, write=local_write)
+    self.lifecycle.targets = [
+      (source, self.root / Path(target).name, mode)
+      for source, target, mode in self.lifecycle.targets
+    ]
+    one = infra.parse_bundle(self.one[1], self.one[0])
+    for source, target, mode in self.lifecycle.targets:
+      local_write(target, one[source], mode)
+
+  def make_writable(self):
+    for path in self.root.rglob("*"):
+      if path.is_dir():
+        path.chmod(0o700)
+
+  def install(self, bundle, check=False):
+    meta, data = bundle
+    return self.lifecycle.install(meta, data, infra.parse_bundle(data, meta), check)
+
+  def test_adoption_check_update_idempotency_rollback_and_scope(self):
+    self.assertTrue(self.install(self.one, True)["adoption"])
+    self.assertFalse(self.lifecycle.current.exists())
+    self.install(self.one)
+    self.assertFalse(self.lifecycle.status()["drift"])
+    result = self.install(self.two, True)
+    self.assertTrue(result["daemonReloadRequired"])
+    self.assertTrue(result["restartReviewRequired"])
+    self.assertEqual(len(result["changed"]), 2)
+    self.install(self.two)
+    self.assertEqual(self.install(self.two)["changed"], [])
+    self.state["NeedDaemonReload"] = "yes"
+    self.assertTrue(self.lifecycle.status()["daemonReloadRequired"])
+    self.lifecycle.rollback("a"*40, False)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_drift_prevents_install_or_rollback(self):
+    self.install(self.one)
+    self.lifecycle.targets[0][1].write_text("manual edit")
+    self.assertTrue(self.lifecycle.status()["drift"])
+    with self.assertRaisesRegex(infra.engine.Refusal, "drift"):
+      self.install(self.two)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+
+  def test_partial_failure_restores_previous(self):
+    self.install(self.one)
+    failed = False
+    def fail_once(path, data, mode):
+      nonlocal failed
+      if path == self.lifecycle.targets[1][1] and not failed:
+        failed = True
+        raise OSError("simulated write error")
+      local_write(path, data, mode)
+    self.lifecycle.write = fail_once
+    with self.assertRaises(OSError):
+      self.install(self.two)
+    self.assertFalse(self.lifecycle.pending.exists())
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_interrupted_switch_recovery_and_drift_refusal(self):
+    self.install(self.one)
+    self.lifecycle.save(*self.two)
+    local_write(self.lifecycle.pending, infra.json_bytes({"previous": "a"*40, "target": "b"*40}), 0o600)
+    source, path, mode = self.lifecycle.targets[0]
+    entries = infra.parse_bundle(self.two[1], self.two[0])
+    local_write(path, b"unknown", mode)
+    with self.assertRaisesRegex(infra.engine.Refusal, "recovery drift"):
+      self.lifecycle.recover()
+    local_write(path, entries[source], mode)
+    self.lifecycle.recover()
+    self.assertFalse(self.lifecycle.status()["drift"])
+    self.assertFalse(self.lifecycle.pending.exists())
+
+  def test_invalid_config_refuses_before_writes(self):
+    self.install(self.one)
+    self.lifecycle.validate = lambda *_: (_ for _ in ()).throw(infra.engine.Refusal("invalid unit"))
+    with self.assertRaisesRegex(infra.engine.Refusal, "invalid unit"):
+      self.install(self.two)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_bad_archive_manifest_symlinks_and_checksum(self):
+    with self.assertRaisesRegex(infra.engine.Refusal, "checksum"):
+      infra.parse_bundle(self.one[1] + b"x", self.one[0])
+    meta, data = bundle("a"*40, "one", tamper=True)
+    with self.assertRaisesRegex(infra.engine.Refusal, "manifest"):
+      infra.parse_bundle(data, meta)
+    member = tarfile.TarInfo("infra/escape")
+    member.type = tarfile.SYMTYPE
+    member.linkname = "/etc/passwd"
+    meta, data = bundle("a"*40, "one", extra=member)
+    with self.assertRaisesRegex(infra.engine.Refusal, "entry"):
+      infra.parse_bundle(data, meta)
+
+
+if __name__ == "__main__":
+  unittest.main()

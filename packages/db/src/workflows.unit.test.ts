@@ -140,7 +140,9 @@ test('persistent staging uses the existing verified backup migration gate', asyn
   assert.deepEqual(failed, ['status', 'verify']);
 });
 
-test('only verified pristine initial persistent databases may migrate without backup', async () => {
+test('only verified pristine initial persistent databases may migrate without backup', async (t) => {
+  const stdout = t.mock.method(console, 'log', () => {});
+  const stderr = t.mock.method(console, 'error', () => {});
   for (const name of ['pfc', 'pfc_staging']) {
     const events: string[] = [];
     const operations = migrationOperations(events, true);
@@ -156,6 +158,8 @@ test('only verified pristine initial persistent databases may migrate without ba
     );
     assert.deepEqual(events, ['status', 'pristine', 'status', 'pristine', 'apply', 'status']);
   }
+  assert.equal(stdout.mock.callCount(), 0);
+  assert.equal(stderr.mock.callCount(), 2);
 });
 
 test('a missing ledger does not exempt a non-pristine or inconclusive database', async () => {

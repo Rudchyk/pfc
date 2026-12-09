@@ -1,5 +1,14 @@
 # Production deployment runbook
 
+> Infrastructure delivery and revision installation are described in the
+> [server infrastructure runbook](server-infrastructure.md). Existing bootstrap
+> commands below remain the initial host-prerequisite workflow.
+>
+> The installed operator interface in [server database runbook](server-database.md)
+> is the normal interactive path for initial deployment and updates with no pending
+> migrations. The explicit installer commands below remain the low-level
+> recovery and diagnostic interface. Do not run both workflows for one deployment.
+
 This runbook covers first-host provisioning for the PFC Web reference on an approved shared Linux/amd64 host. It is not a release installer. See the [production plan](../plans/production.md) and [operator README](../../README.md#серверні-середовища-systemd-service-web) for the runtime contract.
 
 ## 1. Preconditions and environment allocation
@@ -203,15 +212,17 @@ Do not overwrite an existing installed tool. Independent infra revision installa
 
 ## 7. Deliver and install an exact application release
 
-On the trusted workstation, select a previously verified exact Linux release. Confirm the target SSH alias and host key before starting. SSH needs noninteractive key-based authentication; the delivery never invokes sudo.
+On the trusted workstation, confirm the target SSH host and host key before starting. SSH needs noninteractive key-based authentication; delivery never invokes sudo. Manual delivery defaults to the newest published, verified web release and the project-configured host in `delivery.config.json` (`shared` for PFC). Override app, target and release explicitly as needed; pin the release for automation. Transport is environment-neutral; staging/production are selected only at installation/activation.
 
 ```bash
-release='<exact-release-id>'
-pnpm deliver:linux \
-  --environment=staging --app=web --target=shared --release="$release"
+pnpm deliver
+# Or explicitly pin an older published release and/or override the target:
+pnpm deliver --app=web --host=shared --release='<exact-release-id>'
+# Direct address, no SSH alias necessary:
+pnpm deliver --host=192.0.2.10 --user=deploy --port=2222
 ```
 
-Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver:linux ...`). Use `pnpm --silent deliver:linux` with the same required options for JSON-only stdout in automation.
+Both delivery commands accept SSH aliases, DNS names and IP addresses. Optional user/port are passed directly to SSH/SCP; an overridden host does not inherit another host’s configured user/port. If omitted, OpenSSH resolves them. Keep keys and authentication in SSH configuration/agent, not project config. Delivery does not load `.env.local` or runtime credentials. The default storage is `releases/`. If the build used an external release store, explicitly set the same `RELEASES_DIR` in the delivery process environment (for example, `RELEASES_DIR=D:/artifacts/pfc/releases pnpm deliver ...`). Use `pnpm --silent deliver` with explicit app, host and release for JSON-only stdout in automation. If the newest canonical release is ambiguous or invalid, delivery fails before SSH without falling back to an older release.
 
 In Git Bash on Windows, use a consistent OpenSSH client/agent family. Check `type -a ssh scp ssh-agent ssh-add`; aliases pointing to Windows OpenSSH can conflict with the Git Bash agent. For a passphrase-protected key, use the Git Bash binaries and verify batch access before delivery (replace the key path and target with the approved values):
 
@@ -264,7 +275,7 @@ curl --fail --max-time 5 http://127.0.0.1:7101/api/version
 sudo journalctl -u pfc-web-staging.service -n 50 --no-pager
 ```
 
-Status reports selected identity, actual process release (from cwd), reported HTTP identity, effective service state, health and any interrupted operation as JSON. Missing or unverified process/HTTP identity is reported as null. It performs live readiness checks when a release is selected, so only use against an approved environment. Success of the status command itself does not mean the service is healthy; inspect `healthy` and `pending`. Check actual stop, start and restart separately on staging, without changing the pointer. Compare process identity, cwd, listener, journal and endpoints after each start. Verify stop within the unit's configured timeout and that the port is no longer listening. Do not enable at boot without separate acceptance.
+Status reports selected identity, actual process release (from cwd), reported HTTP identity, effective service state, health and any interrupted operation as JSON. Missing or unverified process/HTTP identity is reported as null. It performs live readiness checks when a release is selected, so only use against an approved environment. Success of the status command itself does not mean the service is healthy; inspect `healthy` and `pending`. Check actual stop, start and restart separately on staging, without changing the pointer. Compare process identity, cwd, listener, journal and endpoints after each start. Verify stop within the unit's configured timeout and that the port is no longer listening. A deliberate stop must report `ActiveState=inactive` and `Result=success`. Next.js can exit with status 143 after SIGTERM; the canonical units accept this status via `SuccessExitStatus=143` while retaining `Restart=on-failure`. After installing a changed unit revision, run `sudo systemctl daemon-reload` before testing lifecycle operations; this does not restart running services. Do not enable at boot without separate acceptance.
 
 ## 9. Rollback and interruption recovery
 
@@ -294,3 +305,7 @@ python3 -B -m unittest discover -s infra/deploy -v
 ```
 
 The CLI interfaces are noninteractive (except operator-managed sudo authentication). For automation, use an independently approved narrowly scoped privileged execution identity; no passwordless sudo or CD credentials are configured here. JSON on stdout identifies successful operation results; failure exits nonzero with an error. CLI argument errors use exit 2. Transport uses the configured SSH host alias and strict host-key checking. No environment/app is inferred; unknown apps are rejected. Extend the app registry with its own artifact, service and health contracts when a new application is implemented.
+
+## Separate database lifecycle (#66)
+
+Provisioning, DB toolkit delivery, plan confirmation and runtime privileges are defined in [server database runbook](server-database.md). Web activation requires a separately approved compatible database; it never runs migrations itself.

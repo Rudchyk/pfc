@@ -8,7 +8,7 @@ import {
   checksum,
   csvField,
   requireDirectory,
-  resolveAppReleaseStorage,
+  resolveArtifactStorage,
 } from './release-storage.mjs';
 
 const releasePattern = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)_([a-f0-9]{12})$/;
@@ -43,7 +43,11 @@ export function parseStartOptions(args) {
 }
 
 export function latestRelease(root, releasesDir, appName) {
-  const storage = resolveAppReleaseStorage(root, releasesDir, appName);
+  return latestArtifact(root, releasesDir, releaseApp(appName));
+}
+
+export function latestArtifact(root, releasesDir, artifact) {
+  const storage = resolveArtifactStorage(root, releasesDir, artifact.name);
   // The builder publishes canonical UTC names atomically; staging and unrelated names are ignored.
   const names = readdirSync(storage)
     .filter((name) => releasePattern.test(name))
@@ -58,11 +62,14 @@ export function latestRelease(root, releasesDir, appName) {
 }
 
 export async function verifyRelease(root, name, releasesDir, appName) {
-  const app = releaseApp(appName);
-  const artifactName = app.artifactName;
+  return verifyArtifact(root, name, releasesDir, releaseApp(appName));
+}
+
+export async function verifyArtifact(root, name, releasesDir, artifact) {
+  const artifactName = artifact.artifactName;
   const match = releasePattern.exec(name);
   if (!match) throw new Error('Invalid release directory name.');
-  const directory = join(resolveAppReleaseStorage(root, releasesDir, app.name), name);
+  const directory = join(resolveArtifactStorage(root, releasesDir, artifact.name), name);
   requireDirectory(directory);
   const archive = join(directory, artifactName);
   const sidecar = archive + '.sha256';

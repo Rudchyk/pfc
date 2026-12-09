@@ -19,7 +19,10 @@ const revision = 'a'.repeat(40);
 const now = () => new Date('2026-12-04T12:34:56.789Z');
 const artifactName = 'web-standalone.tar.gz';
 
-function fixture(t, { dirty = false, tracked = false, failure = false, empty = false } = {}) {
+function fixture(
+  t,
+  { dirty = false, tracked = false, failure = false, empty = false, migration = false } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'linux-build-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const calls = [];
@@ -39,22 +42,32 @@ function fixture(t, { dirty = false, tracked = false, failure = false, empty = f
     assert.equal(command, 'docker');
     assert.deepEqual(args.slice(0, 4), ['buildx', 'build', '--platform', 'linux/amd64']);
     assert.equal(args.at(-1), '-');
-    assert.deepEqual(args.slice(4, 18), [
-      '--build-arg',
-      'APP_PACKAGE=@pfc/web',
-      '--build-arg',
-      'APP_OUTPUT=apps/web/.next/standalone',
-      '--build-arg',
-      'APP_ARTIFACT=web-standalone.tar.gz',
-      '--build-arg',
-      'APP_NAME=web',
-      '--build-arg',
-      'APP_ENTRYPOINT=apps/web/server.js',
-      '--build-arg',
-      'SOURCE_REVISION=' + revision,
-      '--build-arg',
-      'RELEASE_ID=2026-12-04T12-34-56-789Z_aaaaaaaaaaaa',
-    ]);
+    if (migration)
+      assert.deepEqual(args.slice(4, 10), [
+        '--target',
+        'db-toolkit-artifact',
+        '--build-arg',
+        'SOURCE_REVISION=' + revision,
+        '--build-arg',
+        'RELEASE_ID=2026-12-04T12-34-56-789Z_aaaaaaaaaaaa',
+      ]);
+    else
+      assert.deepEqual(args.slice(4, 18), [
+        '--build-arg',
+        'APP_PACKAGE=@pfc/web',
+        '--build-arg',
+        'APP_OUTPUT=apps/web/.next/standalone',
+        '--build-arg',
+        'APP_ARTIFACT=web-standalone.tar.gz',
+        '--build-arg',
+        'APP_NAME=web',
+        '--build-arg',
+        'APP_ENTRYPOINT=apps/web/server.js',
+        '--build-arg',
+        'SOURCE_REVISION=' + revision,
+        '--build-arg',
+        'RELEASE_ID=2026-12-04T12-34-56-789Z_aaaaaaaaaaaa',
+      ]);
     assert.equal(typeof options.stdio[0], 'number');
     const output = args[args.indexOf('--output') + 1];
     assert.ok(output.startsWith('type=local,'));
@@ -62,7 +75,10 @@ function fixture(t, { dirty = false, tracked = false, failure = false, empty = f
     const destination = (
       field.startsWith('"') ? field.slice(1, -1).replaceAll('""', '"') : field
     ).slice(5);
-    writeFileSync(join(destination, artifactName), empty ? '' : payload);
+    writeFileSync(
+      join(destination, migration ? 'db-toolkit.tar.gz' : artifactName),
+      empty ? '' : payload,
+    );
     if (failure) throw new Error('Docker build failed');
     return '';
   };
@@ -195,4 +211,14 @@ test('rejects an external path redirected into repository source before creating
   );
   assert.deepEqual(readdirSync(source), []);
   assert.ok(!calls.some((call) => call[0] === 'docker'));
+});
+
+test('migration build uses independent target and artifact storage', async (t) => {
+  assert.deepEqual(parseBuildOptions(['--migration']), { migration: true });
+  assert.throws(() => parseBuildOptions(['--migration', '--app=web']));
+  assert.throws(() => parseBuildOptions(['--app=db-toolkit']));
+  const { root, run, payload } = fixture(t, { migration: true });
+  const result = await buildLinux(root, { migration: true, run, now, releasesDir: '' });
+  assert.equal(result, join(root, 'releases/db-toolkit', '2026-12-04T12-34-56-789Z_aaaaaaaaaaaa'));
+  assert.equal(readFileSync(join(result, 'db-toolkit.tar.gz'), 'utf8'), payload);
 });

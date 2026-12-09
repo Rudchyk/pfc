@@ -127,11 +127,14 @@ function inside(parent: string, child: string): boolean {
   return path !== '' && path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
 }
 
-export async function loadContentPackage(packagePath: string): Promise<ContentPackage> {
+export async function loadContentPackage(
+  packagePath: string,
+  contentRoot = fileURLToPath(new URL('../content/', import.meta.url)),
+): Promise<ContentPackage> {
   let manifest: unknown;
   let data: unknown;
   try {
-    const root = await realpath(fileURLToPath(new URL('../content/', import.meta.url)));
+    const root = await realpath(contentRoot);
     const directory = await realpath(resolve(packagePath));
     if (!inside(root, directory)) throw new Error();
     const manifestPath = await realpath(resolve(directory, 'manifest.json'));
@@ -141,7 +144,7 @@ export async function loadContentPackage(packagePath: string): Promise<ContentPa
     data = JSON.parse(await readFile(dataPath, 'utf8')) as unknown;
   } catch {
     throw new DatabaseOperationError(
-      'Cannot read content package JSON files inside packages/db/content.',
+      'Cannot read content package JSON files inside the approved content root.',
     );
   }
   return validateContentPackage(manifest, data);

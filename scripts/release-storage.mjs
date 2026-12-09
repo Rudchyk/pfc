@@ -29,8 +29,14 @@ function projectedRealPath(path) {
   return resolve(projectedRealPath(parent), relative(parent, path));
 }
 
-export function resolveAppReleaseStorage(root, override, appName, { create = false } = {}) {
-  const app = releaseApp(appName);
+export const dbArtifact = { name: 'db-toolkit', artifactName: 'db-toolkit.tar.gz' };
+
+export function resolveAppReleaseStorage(root, override, appName, options = {}) {
+  return resolveArtifactStorage(root, override, releaseApp(appName).name, options);
+}
+
+export function resolveArtifactStorage(root, override, name, { create = false } = {}) {
+  if (name !== dbArtifact.name) releaseApp(name);
   const directory = resolve(root, override?.trim() || 'releases');
   assertReleaseLocation(root, directory);
   const canonicalRoot = realpathSync(root);
@@ -39,7 +45,7 @@ export function resolveAppReleaseStorage(root, override, appName, { create = fal
   requireDirectory(directory);
   const resolved = realpathSync(directory);
   assertReleaseLocation(canonicalRoot, resolved);
-  const storage = join(resolved, app.name);
+  const storage = join(resolved, name);
   assertReleaseLocation(canonicalRoot, projectedRealPath(storage));
   requireDirectory(storage, create);
   return storage;

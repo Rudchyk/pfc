@@ -1,0 +1,398 @@
+#!/usr/bin/python3 -I
+"""Trusted allowlisted infra revision installer. Never run scripts from a delivery."""
+import argparse
+import ast
+import contextlib
+import fcntl
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import socket
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import commands
+import release as engine
+
+MAX_ARCHIVE = 4 * 1024 * 1024
+MAX_EXPANDED = 8 * 1024 * 1024
+LIB = Path("/usr/local/libexec/pfc")
+MAPPINGS = [
+  (".nvmrc", "bootstrap", None, "0644"),
+  ("infra/bootstrap.sh", "bootstrap", None, "0644"),
+  ("infra/operator/install.sh", "bootstrap", None, "0644"),
+  ("infra/operator/infra-revision.py", "bootstrap", None, "0644"),
+  ("infra/operator/commands.py", "operator", str(LIB / "commands.py"), "0755"),
+  ("infra/deploy/release.py", "operator", str(LIB / "release.py"), "0644"),
+  ("infra/database/provision.sh", "operator", str(LIB / "provision.sh"), "0644"),
+  ("infra/database/drop.sh", "operator", str(LIB / "drop.sh"), "0644"),
+]
+for env in ("staging", "production"):
+  MAPPINGS.extend([
+    (f"infra/systemd/pfc-web-{env}.service", env, f"/etc/systemd/system/pfc-web-{env}.service", "0644"),
+    ("infra/systemd/web-preflight.mjs", env, str(LIB / env / "web-preflight.mjs"), "0644"),
+  ])
+SOURCES = {source for source, _, _, _ in MAPPINGS}
+DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
+require = engine.require
+
+
+def sha(data):
+  return hashlib.sha256(data).hexdigest()
+
+
+def parse_bundle(data, expected):
+  require(len(data) <= MAX_ARCHIVE and sha(data) == expected["sha256"], "Infra archive checksum mismatch")
+  engine.identity("infra", expected["release"], expected["revision"])
+  with gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped:
+    expanded = zipped.read(MAX_EXPANDED + 1)
+  require(len(expanded) <= MAX_EXPANDED, "Infra archive exceeds expanded limit")
+  entries = {}
+  dirs = set()
+  with tarfile.open(fileobj=io.BytesIO(expanded), mode="r:") as tar:
+    for member in tar:
+      name = member.name
+      if member.isdir():
+        require(name in DIRS and name not in dirs, "Unexpected archive directory")
+        dirs.add(name)
+        continue
+      require(member.isfile() and not member.issparse()
+              and name in SOURCES | {"infra-manifest.json"} and name not in entries
+              and 0 < member.size <= 1024 * 1024, "Unexpected infra archive entry")
+      with tar.extractfile(member) as stream:
+        entries[name] = stream.read()
+  require(set(entries) == SOURCES | {"infra-manifest.json"}, "Missing infra sources")
+  manifest = json.loads(entries.pop("infra-manifest.json"))
+  expected_manifest = {
+    "kind": "infra", "revision": expected["revision"], "release": expected["release"],
+    "files": [{"source": source, "scope": scope, "target": target,
+               "mode": mode, "sha256": sha(entries[source])}
+              for source, scope, target, mode in MAPPINGS],
+  }
+  require(manifest == expected_manifest, "Infra manifest, target mapping or checksum differs")
+  return entries
+
+
+def read_protected(path, mode):
+  engine.protected_dir(path.parent)
+  info = path.lstat()
+  require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == 0
+          and info.st_gid == 0 and stat.S_IMODE(info.st_mode) == mode,
+          "Unsafe or drifted file: " + str(path))
+  return path.read_bytes()
+
+
+def write_atomic(path, data, mode):
+  engine.protected_dir(path.parent)
+  with tempfile.NamedTemporaryFile(prefix=".infra-", dir=path.parent, delete=False) as stream:
+    tmp = Path(stream.name)
+    try:
+      stream.write(data)
+      os.fchmod(stream.fileno(), mode)
+      os.fchown(stream.fileno(), 0, 0)
+      stream.flush()
+      os.fsync(stream.fileno())
+      os.replace(tmp, path)
+      engine.sync_directory(path.parent)
+    finally:
+      tmp.unlink(missing_ok=True)
+
+
+def read_json(path):
+  return json.loads(read_protected(path, 0o600))
+
+
+def json_bytes(value):
+  return (json.dumps(value, sort_keys=True) + "\n").encode()
+
+
+def validate_sources(entries, scope):
+  # Syntax checks do not execute any delivered code. The exact archive digest
+  # supplied by the reviewing operator is essential for privileged updates.
+  with tempfile.TemporaryDirectory(prefix="pfc-infra-check-") as directory:
+    root = Path(directory)
+    os.chmod(root, 0o700)
+    for source, target_scope, _, _ in MAPPINGS:
+      if target_scope != scope:
+        continue
+      data = entries[source]
+      file = root / Path(source).name
+      file.write_bytes(data)
+      if source.endswith(".py"):
+        ast.parse(data, filename=source)
+      elif source.endswith(".sh"):
+        engine.command("/bin/bash", "-n", str(file))
+      elif source.endswith(".mjs"):
+        engine.command("/usr/bin/node", "--check", str(file))
+      elif source.endswith(".service"):
+        # Validate syntax and the contract identity before any installed file changes.
+        text = data.decode()
+        for line in (
+          f"User=pfc-web-{scope}", f"Group=pfc-web-{scope}",
+          f"WorkingDirectory=/srv/pfc/{scope}/apps/web/current",
+          f"EnvironmentFile=/srv/pfc/{scope}/shared/config/web.env",
+          f"ExecStartPre=/usr/bin/node /usr/local/libexec/pfc/{scope}/web-preflight.mjs {scope}",
+          "ExecStart=/usr/bin/node apps/web/server.js",
+        ):
+          require(text.splitlines().count(line) == 1, "Unit identity differs")
+        engine.command("/usr/bin/systemd-analyze", "verify", str(file))
+
+
+class Revisions:
+  def __init__(self, scope, root, validate=validate_sources, system=None, write=write_atomic):
+    self.scope = scope
+    self.root = Path(root)
+    self.revisions = self.root / "revisions"
+    self.current = self.root / "current.json"
+    self.pending = self.root / "pending.json"
+    self.targets = [(source, Path(target), int(mode, 8))
+                    for source, target_scope, target, mode in MAPPINGS if target_scope == scope]
+    self.validate = validate
+    self.system = system or self.service_state
+    self.write = write
+    engine.protected_dir(self.root)
+    engine.protected_dir(self.revisions)
+
+  def revision_id(self, revision):
+    require(isinstance(revision, str) and engine.REVISION.fullmatch(revision), "Invalid infra revision")
+    return revision
+
+  def active(self):
+    if not os.path.lexists(self.current):
+      return None
+    value = read_json(self.current)
+    require(isinstance(value, dict) and set(value) == {"revision"}, "Invalid current record")
+    return self.revision_id(value["revision"])
+
+  def stored(self, revision):
+    folder = self.revisions / self.revision_id(revision)
+    engine.protected_dir(folder)
+    meta = read_json(folder / "identity.json")
+    require(set(meta) == {"kind", "release", "revision", "sha256"} and meta["kind"] == "infra"
+            and meta["revision"] == revision and engine.DIGEST.fullmatch(meta["sha256"]),
+            "Invalid stored infra identity")
+    return meta, parse_bundle(read_protected(folder / "infra.tar.gz", 0o444), meta)
+
+  def save(self, meta, data):
+    target = self.revisions / meta["revision"]
+    if os.path.lexists(target):
+      old, _ = self.stored(meta["revision"])
+      require(old == meta, "Stored infra revision has a different archive identity")
+      return
+    with tempfile.TemporaryDirectory(prefix=".infra-", dir=self.revisions) as temp:
+      folder = Path(temp) / "revision"
+      folder.mkdir(mode=0o700)
+      write_atomic(folder / "infra.tar.gz", data, 0o444)
+      write_atomic(folder / "identity.json", json_bytes(meta), 0o600)
+      folder.rename(target)
+      target.chmod(0o555)
+      engine.sync_directory(self.revisions)
+
+  def service_state(self):
+    if self.scope == "operator":
+      return None
+    deployment = engine.Deployment(self.scope, "web")
+    output = engine.command("/usr/bin/systemctl", "show", deployment.service, "-p",
+                            "LoadState,ActiveState,MainPID,User,Group,WorkingDirectory,FragmentPath,NeedDaemonReload,DropInPaths")
+    state = dict(line.split("=", 1) for line in output.splitlines())
+    require(state.get("LoadState") == "loaded" and state.get("User") == deployment.account
+            and state.get("Group") == deployment.account
+            and state.get("WorkingDirectory") == str(deployment.current)
+            and state.get("FragmentPath") == "/etc/systemd/system/" + deployment.service
+            and state.get("DropInPaths") == ""
+            and state.get("NeedDaemonReload") in ("yes", "no"), "Unexpected systemd service contract")
+    return state
+
+  def inspect(self, entries):
+    results = []
+    for source, target, mode in self.targets:
+      try:
+        matches = read_protected(target, mode) == entries[source]
+      except (OSError, engine.Refusal):
+        matches = False
+      results.append({"target": str(target), "matches": matches})
+    return results
+
+  def status(self):
+    revision = self.active()
+    service_error = False
+    try:
+      state = self.system()
+    except (engine.Refusal, OSError, subprocess.SubprocessError):
+      state = None
+      service_error = True
+    installed = self.inspect(self.stored(revision)[1]) if revision else None
+    return {"scope": self.scope, "revision": revision, "installed": installed,
+            "drift": service_error or (any(not item["matches"] for item in installed) if installed else False),
+            "serviceContractValid": not service_error,
+            "pending": read_json(self.pending) if os.path.lexists(self.pending) else None,
+            "service": state, "daemonReloadRequired": state is not None and state["NeedDaemonReload"] == "yes",
+            "restartReviewRequired": state is not None and state["ActiveState"] == "active"}
+
+  def require_clean(self, entries):
+    require(all(item["matches"] for item in self.inspect(entries)), "Installed infra drift; no changes made")
+
+  def plan(self, meta, entries):
+    require(not os.path.lexists(self.pending), "Interrupted infra install; use recover")
+    current = self.active()
+    previous = self.stored(current)[1] if current else entries
+    self.require_clean(previous)
+    self.validate(entries, self.scope)
+    state = self.system()
+    changed = [str(target) for source, target, _ in self.targets if previous[source] != entries[source]]
+    return {"scope": self.scope, "before": current, "revision": meta["revision"],
+            "sha256": meta["sha256"], "changed": changed, "adoption": current is None,
+            "daemonReloadRequired": state is not None and (
+              state["NeedDaemonReload"] == "yes" or any(path.endswith(".service") for path in changed)),
+            "restartReviewRequired": state is not None and (
+              state["ActiveState"] == "active" and bool(changed)), "service": state}
+
+  def install(self, meta, data, entries, check):
+    plan = self.plan(meta, entries)
+    if check:
+      return plan
+    self.save(meta, data)
+    self.switch(meta, entries, plan)
+    return {**plan, "status": "installed"}
+
+  def switch(self, meta, entries, plan):
+    previous = plan["before"]
+    target_revision = meta["revision"]
+    if previous == target_revision:
+      return
+    if not previous or not plan["changed"]:
+      # First adoption is exact-byte only; nothing to replace or undo.
+      self.write(self.current, json_bytes({"revision": target_revision}), 0o600)
+      return
+    self.write(self.pending, json_bytes({"previous": previous, "target": target_revision}), 0o600)
+    try:
+      for source, target, mode in self.targets:
+        if str(target) in plan["changed"]:
+          self.write(target, entries[source], mode)
+      self.require_clean(entries)
+      self.write(self.current, json_bytes({"revision": target_revision}), 0o600)
+      self.pending.unlink()
+      engine.sync_directory(self.root)
+    except BaseException:
+      if os.path.lexists(self.pending):
+        self.recover()
+      raise
+
+  def rollback(self, revision, check):
+    require(self.active() is not None, "No active infra revision")
+    meta, entries = self.stored(revision)
+    plan = self.plan(meta, entries)
+    if not check:
+      self.switch(meta, entries, plan)
+    return {**plan, "status": "planned" if check else "rolled-back"}
+
+  def recover(self):
+    record = read_json(self.pending)
+    require(set(record) == {"previous", "target"}, "Invalid pending record")
+    previous, target = record["previous"], record["target"]
+    require(self.active() in (previous, target), "Unexpected active revision")
+    _, before = self.stored(previous)
+    _, after = self.stored(target)
+    # Never overwrite an unrelated manual change during recovery.
+    for source, path, mode in self.targets:
+      require(read_protected(path, mode) in (before[source], after[source]), "Unexpected recovery drift")
+    self.validate(before, self.scope)
+    for source, path, mode in self.targets:
+      if read_protected(path, mode) != before[source]:
+        self.write(path, before[source], mode)
+    self.require_clean(before)
+    self.write(self.current, json_bytes({"revision": previous}), 0o600)
+    self.pending.unlink()
+    engine.sync_directory(self.root)
+    return {"scope": self.scope, "revision": previous, "status": "recovered",
+            "reloadRestartReviewRequired": self.scope != "operator"}
+
+
+@contextlib.contextmanager
+def operation_locks(scope, mutation):
+  engine.protected_dir(Path("/run"))
+  fd = os.open("/run/pfc-infra.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+  try:
+    info = os.fstat(fd)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with contextlib.ExitStack() as stack:
+      for env in (("staging", "production") if scope == "operator" else (scope,)):
+        root = Path("/srv/pfc") / env
+        if not root.exists():
+          continue
+        initialized_db = (root / "db").exists()
+        app = root / "apps/web"
+        if scope == "operator" and not initialized_db and not any(
+            os.path.lexists(app / name) for name in ("current", ".deploy.lock", ".deploy-pending.json")):
+          continue  # Do not initialize untouched peer-environment operation state.
+        if initialized_db:
+          stack.enter_context(commands.lock("pfc_staging" if env == "staging" else "pfc_prod", allow_infra_pending=True))
+        deployment = engine.Deployment(env, "web")
+        stack.enter_context(deployment.lock(allow_infra_pending=True))
+        if mutation:
+          require(not os.path.lexists(deployment.pending), "Interrupted application activation; recover first")
+      yield
+  finally:
+    os.close(fd)
+
+
+def main():
+  os.umask(0o077)
+  parser = argparse.ArgumentParser(prog="pfc-infra", allow_abbrev=False)
+  parser.add_argument("action", choices=["install", "status", "rollback", "recover"])
+  scope = parser.add_mutually_exclusive_group(required=True)
+  scope.add_argument("--environment", choices=["staging", "production"])
+  scope.add_argument("--scope", choices=["operator"])
+  parser.add_argument("--revision")
+  parser.add_argument("--sha256")
+  parser.add_argument("--check", action="store_true")
+  args = parser.parse_args()
+  selected = args.environment or args.scope
+  require(args.action == "install" or args.sha256 is None, "SHA-256 only applies to delivery")
+  require(args.action in ("install", "rollback") or not (args.revision or args.check), "Unexpected options")
+  if args.revision:
+    require(engine.REVISION.fullmatch(args.revision), "Specify a full Git revision")
+  if args.action == "rollback":
+    require(args.revision, "Rollback requires an explicit stored revision")
+  if args.action == "install":
+    require(args.sha256 and engine.DIGEST.fullmatch(args.sha256),
+            "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
+  engine.verify_host(socket.gethostname())
+  root = LIB / "infra-operator" if selected == "operator" else Path("/srv/pfc") / selected / "infra"
+  with operation_locks(selected, args.action != "status"):
+    revisions = Revisions(selected, root)
+    if args.action == "status":
+      result = revisions.status()
+    elif args.action == "recover":
+      result = revisions.recover()
+    elif args.action == "rollback":
+      result = revisions.rollback(args.revision, args.check)
+    else:
+      with commands.delivery("infra", revision=args.revision) as (meta, archive):
+        require(meta["sha256"] == args.sha256, "Receipt differs from approved archive digest")
+        data = archive.read(MAX_ARCHIVE + 1)
+      entries = parse_bundle(data, meta)
+      result = revisions.install(meta, data, entries, args.check)
+    print(json.dumps(result, sort_keys=True))
+    if args.action == "status" and (result["drift"] or result["pending"]):
+      return 1
+  return 0
+
+
+if __name__ == "__main__":
+  try:
+    sys.exit(main())
+  except (engine.Refusal, OSError, ValueError, KeyError, TypeError, SyntaxError, EOFError,
+          tarfile.TarError, subprocess.SubprocessError) as error:
+    print(json.dumps({"error": str(error) if isinstance(error, engine.Refusal) else
+                      "Infra operation failed; inspect status and recover if pending"}), file=sys.stderr)
+    sys.exit(1)
