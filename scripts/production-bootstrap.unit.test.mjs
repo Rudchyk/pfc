@@ -22,6 +22,22 @@ function assertFailure(result, message) {
   assert.match(result.stderr, message);
 }
 
+test('bootstrap accepts stable Node within the approved major and minimum', linux, () => {
+  for (const version of ['v24.23.0', 'v24.23.1', 'v24.24.0'])
+    assert.equal(shell('node_supported "$1" 24.23.0', version).status, 0);
+  for (const version of [
+    'v24.20.0',
+    'v24.22.9',
+    'v25.0.0',
+    'v23.99.0',
+    'v24.23.0-rc.1',
+    'v24.023.0',
+    '24.23.0',
+    'v24.23.0\n',
+  ])
+    assert.equal(shell('node_supported "$1" 24.23.0', version).status, 1);
+});
+
 test('bootstrap has an explicit approved app, target port and mode', linux, () => {
   const result = shell('parse_args "$@"; printf "%s %s %s" "$app" "$port" "$mode"', ...args);
   assert.equal(result.status, 0, result.stderr);

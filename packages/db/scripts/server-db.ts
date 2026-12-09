@@ -4,6 +4,8 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { restore } from '../src/backup.ts';
+import { createRegular, listRegular, regularArchive, retainRegular } from '../src/server-backup.ts';
 import { loadContentPackage } from '../src/content-package.ts';
 import { runContentImport } from '../src/content-import.ts';
 import { withDatabaseOperationLock } from '../src/database-operation-lock.ts';
@@ -35,6 +37,7 @@ export function parseServerOptions(args: string[]) {
       config: { type: 'string' },
       'backup-dir': { type: 'string' },
       confirm: { type: 'string' },
+      file: { type: 'string' },
       set: { type: 'string' },
       package: { type: 'string' },
       'content-root': { type: 'string' },
@@ -52,6 +55,9 @@ export function parseServerOptions(args: string[]) {
   const [command] = positionals;
   const { host, environment, db, port, release, revision, config, confirm } = values;
   const backupDirectory = values['backup-dir'];
+  const file = values.file;
+  if ((command === 'regular-restore') !== (file !== undefined) || file === '')
+    throw new DatabaseOperationError('Restore needs an explicit archive filename only.');
   const seed = ['seed-plan', 'seed-apply', 'seed-remove'].includes(command);
   const content = ['content-plan', 'content-apply'].includes(command);
   const contentRoot = values['content-root'];
@@ -68,7 +74,18 @@ export function parseServerOptions(args: string[]) {
     );
   if (
     positionals.length !== 1 ||
-    (!['plan', 'backup', 'migrate', 'runtime-check', 'runtime-grant'].includes(command) &&
+    (![
+      'plan',
+      'backup',
+      'migrate',
+      'runtime-check',
+      'runtime-grant',
+      'regular-backup',
+      'regular-list',
+      'regular-restore',
+      'retention-plan',
+      'retention-apply',
+    ].includes(command) &&
       !seed &&
       !content) ||
     !host ||
@@ -96,6 +113,7 @@ export function parseServerOptions(args: string[]) {
     throw new DatabaseOperationError('Database does not match the explicit environment.');
   const migrationWrite = command === 'backup' || command === 'migrate';
   const dataWrite =
+    ['regular-backup', 'regular-restore', 'retention-apply'].includes(command) ||
     command === 'runtime-grant' ||
     command === 'seed-apply' ||
     command === 'seed-remove' ||
@@ -120,6 +138,7 @@ export function parseServerOptions(args: string[]) {
     revision,
     config,
     backupDirectory,
+    file,
     confirm,
     set,
     contentRoot,
@@ -154,6 +173,11 @@ function privateDirectory(path: string) {
   return directory;
 }
 
+export function nodeSupported(version: string): boolean {
+  const match = /^v24\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$/.exec(version);
+  return match !== null && match[0] === version && Number(match[1]) >= 23;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === 'seed-list') {
@@ -173,12 +197,12 @@ async function main() {
   if (
     process.platform !== 'linux' ||
     process.arch !== 'x64' ||
-    process.version !== 'v24.20.0' ||
+    !nodeSupported(process.version) ||
     process.getuid?.() === 0 ||
     hostname() !== options.host
   )
     throw new DatabaseOperationError(
-      'Use the pinned Linux/amd64 Node runtime on the explicitly selected host as an unprivileged operator.',
+      'Use Node >=24.23.0 <25 on Linux/amd64 on the explicitly selected host as an unprivileged operator.',
     );
   verifyArtifact(
     options.release,
@@ -213,10 +237,40 @@ async function main() {
     release: options.release,
     backupDirectory,
   };
+  if (options.command === 'regular-list') {
+    console.log(JSON.stringify(await listRegular(backupDirectory, target.name)));
+    return;
+  }
+  if (options.command === 'retention-plan') {
+    console.log(JSON.stringify(await retainRegular(backupDirectory, target.name, false)));
+    return;
+  }
   await withVerifiedDatabase(target, async (database) => {
     const readPlan = () => serverPlan(database, target, context);
     const verifyPlan = async () => requirePlan((await readPlan()).confirmation, options.confirm);
-    if (options.command === 'plan') {
+    if (options.command === 'regular-backup') {
+      const archive = await withDatabaseOperationLock(database, () =>
+        createRegular(target, backupDirectory),
+      );
+      console.log(JSON.stringify({ archive, database: target.name }));
+    } else if (options.command === 'regular-restore') {
+      await withDatabaseOperationLock(database, async () =>
+        restore(
+          database,
+          target,
+          await regularArchive(backupDirectory, target.name, options.file ?? ''),
+        ),
+      );
+      console.log(JSON.stringify({ restored: options.file, database: target.name }));
+    } else if (options.command === 'retention-apply') {
+      console.log(
+        JSON.stringify(
+          await withDatabaseOperationLock(database, () =>
+            retainRegular(backupDirectory, target.name, true),
+          ),
+        ),
+      );
+    } else if (options.command === 'plan') {
       console.log(JSON.stringify(await readPlan(), null, 2));
     } else if (options.command === 'backup') {
       const archive = await createMigrationBackup(

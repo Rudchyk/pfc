@@ -1,7 +1,13 @@
+import { resolve } from 'node:path';
 import process from 'node:process';
-import { URL } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 
-// This guard checks configuration, not database connectivity. Never print env values.
+export function nodeSupported(version) {
+  const match = /^v24\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$/.exec(version);
+  return match !== null && match[0] === version && Number(match[1]) >= 23;
+}
+
+// This guard checks runtime/configuration, not database connectivity. Never print env values.
 function validate(env, target) {
   const database =
     target === 'production' ? 'pfc_prod' : target === 'staging' ? 'pfc_staging' : null;
@@ -38,8 +44,12 @@ function validate(env, target) {
   return undefined;
 }
 
-const error = validate(process.env, process.argv[2]);
-if (error) {
-  process.stderr.write(`PFC web preflight: ${error}\n`);
-  process.exitCode = 78;
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const error = nodeSupported(process.version)
+    ? validate(process.env, process.argv[2])
+    : 'Requires Node >=24.23.0 <25.';
+  if (error) {
+    process.stderr.write(`PFC web preflight: ${error}\n`);
+    process.exitCode = 78;
+  }
 }

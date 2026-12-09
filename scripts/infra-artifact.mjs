@@ -44,6 +44,23 @@ const nginxMappings = [
   ['infra/nginx/verify-proxy.py', 'bootstrap', null, '0644'],
 ];
 
+const backupMappings = [
+  ['infra/backup/backup.py', 'backup', '/usr/local/sbin/pfc-db-backup', '0755'],
+  ['infra/backup/backup.py', 'backup', '/usr/local/sbin/pfc-db-restore', '0755'],
+  [
+    'infra/systemd/pfc-db-backup.service',
+    'backup',
+    '/etc/systemd/system/pfc-db-backup.service',
+    '0644',
+  ],
+  [
+    'infra/systemd/pfc-db-backup.timer',
+    'backup',
+    '/etc/systemd/system/pfc-db-backup.timer',
+    '0644',
+  ],
+];
+
 function git(root, args) {
   const result = spawnSync('git', args, {
     cwd: root,
@@ -70,7 +87,14 @@ export function buildInfraArtifact(root, requested) {
   const hasNginx = git(root, ['ls-tree', revision, '--', nginxMappings[0][0]]).length > 0;
   if (!hasNginx && requested === undefined)
     throw new Error('Current infra revision is missing the Nginx source.');
-  const mappings = hasNginx ? [...legacyMappings, ...nginxMappings] : legacyMappings;
+  const hasBackup = git(root, ['ls-tree', revision, '--', backupMappings[0][0]]).length > 0;
+  if (!hasBackup && requested === undefined)
+    throw new Error('Current infra revision is missing backup source.');
+  const mappings = [
+    ...legacyMappings,
+    ...(hasNginx ? nginxMappings : []),
+    ...(hasBackup ? backupMappings : []),
+  ];
   const sources = [...new Set(mappings.map(([source]) => source))];
   const files = new Map();
   for (const source of sources) {

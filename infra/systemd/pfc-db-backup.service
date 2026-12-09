@@ -1,0 +1,15 @@
+[Unit]
+Description=PFC production PostgreSQL regular backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/pfc-db-backup --db=pfc_prod --scheduled
+TimeoutStartSec=1h
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/pfc/production/db

@@ -4,13 +4,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { parseServerOptions, verifyArtifact } from '../scripts/server-db.ts';
+import { nodeSupported, parseServerOptions, verifyArtifact } from '../scripts/server-db.ts';
 import { planConfirmation, requirePlan } from './server-migration.ts';
 import { readMigrationCredentials, resolveServerTarget } from './server-target.ts';
 
 const url = 'postgresql://pfc_staging_migrate:dummy@127.0.0.1:5432/pfc_staging';
 const revision = 'a'.repeat(40);
 const release = '2026-12-07T09-00-00-000Z_aaaaaaaaaaaa';
+
+test('server DB operations accept only stable supported Node versions', () => {
+  for (const version of ['v24.23.0', 'v24.23.1', 'v24.24.0'])
+    assert.equal(nodeSupported(version), true);
+  for (const version of [
+    'v24.20.0',
+    'v24.22.9',
+    'v25.0.0',
+    'v23.99.0',
+    'v24.23.0-rc.1',
+    'v24.023.0',
+    '24.23.0',
+    'v24.23.0\n',
+  ])
+    assert.equal(nodeSupported(version), false);
+});
 
 test('server targets require exact environment, role, database and loopback port', () => {
   assert.equal(
@@ -77,6 +93,19 @@ test('server CLI demands target and artifact identity, and confirms mutations on
   assert.throws(() => parseServerOptions(['migrate', ...base]));
   assert.equal(parseServerOptions(['migrate', ...base, confirm]).command, 'migrate');
   assert.throws(() => parseServerOptions(['plan', ...base.slice(1)]));
+  assert.equal(parseServerOptions(['regular-list', ...base]).command, 'regular-list');
+  assert.throws(() => parseServerOptions(['regular-backup', ...base]));
+  assert.equal(
+    parseServerOptions(['regular-backup', ...base, '--confirm=pfc_staging']).command,
+    'regular-backup',
+  );
+  assert.throws(() => parseServerOptions(['regular-restore', ...base, '--confirm=pfc_staging']));
+  assert.equal(
+    parseServerOptions(['regular-restore', ...base, '--confirm=pfc_staging', '--file=test.dump'])
+      .file,
+    'test.dump',
+  );
+  assert.throws(() => parseServerOptions(['plan', ...base, '--file=test.dump']));
   const seed = '--set=todo-categories';
   const targetConfirmation = '--confirm=pfc_staging';
   assert.equal(parseServerOptions(['seed-plan', ...base, seed]).set?.name, 'todo-categories');

@@ -4,6 +4,24 @@ import process from 'node:process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { nodeSupported } from '../infra/systemd/web-preflight.mjs';
+
+test('web preflight accepts only stable supported Node versions', () => {
+  for (const version of ['v24.23.0', 'v24.23.1', 'v24.24.0'])
+    assert.equal(nodeSupported(version), true);
+  for (const version of [
+    'v24.20.0',
+    'v24.22.9',
+    'v25.0.0',
+    'v23.99.0',
+    'v24.23.0-rc.1',
+    'v24.023.0',
+    '24.23.0',
+    'v24.23.0\n',
+  ])
+    assert.equal(nodeSupported(version), false);
+});
+
 const script = fileURLToPath(new URL('../infra/systemd/web-preflight.mjs', import.meta.url));
 const safe = {
   NODE_ENV: 'production',

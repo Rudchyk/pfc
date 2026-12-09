@@ -35,6 +35,9 @@ function fixture(t) {
     'infra/systemd/web-preflight.mjs',
     'infra/nginx/pfc-production.conf',
     'infra/nginx/verify-proxy.py',
+    'infra/backup/backup.py',
+    'infra/systemd/pfc-db-backup.service',
+    'infra/systemd/pfc-db-backup.timer',
   ];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -71,7 +74,14 @@ test('infra package is deterministic and reads only explicit committed sources',
 
 test('explicit pre-Nginx revisions retain their original manifest schema', (t) => {
   const { root, git } = fixture(t);
-  git('rm', 'infra/nginx/pfc-production.conf', 'infra/nginx/verify-proxy.py');
+  git(
+    'rm',
+    'infra/nginx/pfc-production.conf',
+    'infra/nginx/verify-proxy.py',
+    'infra/backup/backup.py',
+    'infra/systemd/pfc-db-backup.service',
+    'infra/systemd/pfc-db-backup.timer',
+  );
   git('commit', '-qm', 'legacy');
   const revision = git('rev-parse', 'HEAD');
   assert.throws(() => buildInfraArtifact(root), /missing the Nginx source/);

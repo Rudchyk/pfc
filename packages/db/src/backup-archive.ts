@@ -7,9 +7,16 @@ import { DatabaseOperationError, isAllowedLocalDatabaseName } from './target.ts'
 const archivePattern =
   /^([a-z0-9_]{1,63})_(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.dump$/;
 
-export function parseBackupArchiveName(name: string): { source: string; timestamp: string } {
+export function parseBackupArchiveName(
+  name: string,
+  allowProduction = false,
+): { source: string; timestamp: string } {
   const match = archivePattern.exec(name);
-  if (!match || match[0] !== name || !isAllowedLocalDatabaseName(match[1])) {
+  if (
+    !match ||
+    match[0] !== name ||
+    !(isAllowedLocalDatabaseName(match[1]) || (allowProduction && match[1] === 'pfc_prod'))
+  ) {
     throw new DatabaseOperationError('Expected a canonical backup filename, without a path.');
   }
   const timestamp = match[2];
@@ -47,7 +54,7 @@ export async function selectLatestMigrationArchive(
     if (!name.startsWith(target + '_') || !name.endsWith('.dump')) continue;
     let parsed: ReturnType<typeof parseBackupArchiveName>;
     try {
-      parsed = parseBackupArchiveName(name);
+      parsed = parseBackupArchiveName(name, target === 'pfc_prod');
     } catch {
       continue;
     }

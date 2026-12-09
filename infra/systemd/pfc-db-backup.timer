@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily PFC production PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 Europe/Kyiv
+Persistent=true
+Unit=pfc-db-backup.service
+
+[Install]
+WantedBy=timers.target
