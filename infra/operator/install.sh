@@ -43,13 +43,20 @@ if [[ $1 = --upgrade-nginx ]]; then
   umask 077
   exec 9>>/run/pfc-infra.lock
   flock -n 9 || fail 'Another infra operation is running'
-  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json; do
+  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json /srv/pfc/production/infra/nginx/pending.json; do
     [[ ! -e "$pending" && ! -L "$pending" ]] || fail 'Recover pending infra operation first'
   done
   old=$(sha256sum "$anchor" | cut -d' ' -f1)
   new=$(sha256sum "$src/operator/infra-revision.py" | cut -d' ' -f1)
   approved=8c432f4d5cf6240d3ca1cba63895b8f3d505be51ca6841c265881943b55913a2
-  [[ $old = "$approved" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
+  initial_nginx=3e1d8bdd049d61876c019e84c1046aa2a06f15ed7c95a92563a4d804a8a24674
+  [[ $old = "$approved" || $old = "$initial_nginx" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
+  if [[ $old = "$initial_nginx" ]]; then
+    # Withdraw the superseded apex vhost with its existing trusted command first.
+    for obsolete in /srv/pfc/production/infra/nginx/current.json /etc/nginx/sites-enabled/pfc-production.conf; do
+      [[ ! -e "$obsolete" && ! -L "$obsolete" ]] || fail 'Disable the superseded apex nginx revision and reload first'
+    done
+  fi
   /usr/bin/python3 -I -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())' "$src/operator/infra-revision.py"
   nginx_dirs
   if [[ $old != "$new" ]]; then

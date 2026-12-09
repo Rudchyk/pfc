@@ -43,7 +43,7 @@ for env in ("staging", "production"):
 LEGACY_MAPPINGS = tuple(MAPPINGS)
 NGINX_SOURCE = "infra/nginx/pfc-production.conf"
 NGINX_TARGET = "/etc/nginx/sites-enabled/pfc-production.conf"
-NGINX_HOST = "viking-r.pp.ua"
+NGINX_HOSTS = ("pfc.viking-r.pp.ua", "pfc-staging.viking-r.pp.ua")
 NGINX = "/usr/sbin/nginx"
 MAPPINGS.extend([
   (NGINX_SOURCE, "nginx", NGINX_TARGET, "0644"),
@@ -331,28 +331,41 @@ class Revisions:
 def nginx_dump():
   result = subprocess.run([NGINX, "-T"], capture_output=True, text=True, timeout=45, check=False)
   require(result.returncode == 0, "Shared nginx configuration test failed")
-  require(not any("conflicting server name" in line and NGINX_HOST in line
+  require(not any("conflicting server name" in line and any(host in line for host in NGINX_HOSTS)
                   for line in result.stderr.splitlines()), "Conflicting PFC nginx hostname")
   return result.stdout
 
 
-def nginx_host_count(dump):
+def nginx_names(dump):
+  return [name for names in re.findall(r"(?m)^\s*server_name\s+([^;]+);", dump)
+          for name in names.split()]
+
+
+def nginx_host_counts(dump):
   # Only exact names are counted; nginx itself checks conflicting listeners.
-  return sum(NGINX_HOST in names.split()
-             for names in re.findall(r"(?m)^\s*server_name\s+([^;]+);", dump))
+  names = nginx_names(dump)
+  return tuple(names.count(host) for host in NGINX_HOSTS)
+
+
+def require_nginx_hosts(entries):
+  require(NGINX_SOURCE in entries, "Revision predates Nginx support")
+  names = nginx_names(entries[NGINX_SOURCE].decode())
+  require(sorted(names) == sorted(NGINX_HOSTS * 2),
+          "Nginx revision does not match approved PFC subdomains")
 
 
 def validate_nginx_candidate(entries, _scope):
-  require(NGINX_SOURCE in entries, "Revision predates Nginx support")
+  require_nginx_hosts(entries)
   with tempfile.TemporaryDirectory(prefix="pfc-nginx-check-") as directory:
     root = Path(directory)
     # Validate the candidate with the actual installed TLS material, but route
     # isolated syntax-check logs to temporary files (no real log file creation).
     file = root / "site.conf"
     candidate = entries[NGINX_SOURCE].decode()
-    for suffix in ("access", "error"):
-      candidate = candidate.replace(f"/var/log/nginx/pfc-production.{suffix}.log",
-                                    str(root / f"{suffix}.log"))
+    for env in ("production", "staging"):
+      for suffix in ("access", "error"):
+        candidate = candidate.replace(f"/var/log/nginx/pfc-{env}.{suffix}.log",
+                                      str(root / f"{env}-{suffix}.log"))
     file.write_text(candidate)
     config = root / "nginx.conf"
     config.write_text(f"pid {root}/nginx.pid;\nerror_log stderr;\nevents {{}}\n"
@@ -363,7 +376,7 @@ def validate_nginx_candidate(entries, _scope):
 
 
 class NginxRevisions(Revisions):
-  """Single project vhost; no Nginx service reload or global file mutation."""
+  """Atomic project vhost pair; no Nginx service reload or global file mutation."""
   def __init__(self, root, validate=validate_nginx_candidate, dump=nginx_dump, write=write_atomic):
     super().__init__("nginx", root, validate=validate, system=lambda: None, write=write)
     self.dump = dump
@@ -374,7 +387,7 @@ class NginxRevisions(Revisions):
     dump = self.dump()
     loaded = f"# configuration file {path}:" in dump
     require(loaded == installed, "Unexpected PFC nginx include state")
-    require(nginx_host_count(dump) == (2 if installed else 0),
+    require(nginx_host_counts(dump) == ((2, 2) if installed else (0, 0)),
             "Unexpected PFC nginx hostname or duplicate vhost")
 
   def status(self):
@@ -393,7 +406,7 @@ class NginxRevisions(Revisions):
     return result
 
   def plan(self, meta, entries):
-    require(NGINX_SOURCE in entries, "Revision predates Nginx support")
+    require_nginx_hosts(entries)
     require(not os.path.lexists(self.pending), "Interrupted infra install; use recover")
     _, target, _ = self.targets[0]
     current = self.active()
@@ -505,8 +518,7 @@ def operation_locks(scope, mutation):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
-      for env in (("staging", "production") if scope == "operator" else
-                  ("production",) if scope == "nginx" else (scope,)):
+      for env in (("staging", "production") if scope in ("operator", "nginx") else (scope,)):
         root = Path("/srv/pfc") / env
         if not root.exists():
           continue

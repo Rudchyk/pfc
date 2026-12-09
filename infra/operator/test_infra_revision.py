@@ -18,10 +18,14 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False, legacy=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
   mappings = infra.LEGACY_MAPPINGS if legacy else infra.MAPPINGS
   files = {name: (name + value).encode() for name, _, _, _ in mappings}
+  if not legacy:
+    hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
+    files[infra.NGINX_SOURCE] = ("".join(f"server_name {host};\n" for host in hosts for _ in range(2))
+                                + "# " + value + "\n").encode()
   manifest = {"kind": "infra", "release": release, "revision": revision,
               "files": [{"source": source, "scope": scope, "target": target,
                          "mode": mode, "sha256": infra.sha(files[source])}
@@ -202,8 +206,7 @@ class NginxRevisionTest(unittest.TestCase):
       return ""
     if self.fail_combined:
       raise infra.engine.Refusal("combined configuration invalid")
-    return (f"# configuration file {self.target}:\n"
-            "server_name viking-r.pp.ua;\nserver_name viking-r.pp.ua;\n")
+    return f"# configuration file {self.target}:\n" + self.target.read_text()
 
   def test_nginx_first_install_update_rollback(self):
     plan = self.install(self.one, True)
@@ -257,9 +260,25 @@ class NginxRevisionTest(unittest.TestCase):
       self.install(legacy)
 
   def test_nginx_rejects_duplicate_domain(self):
-    self.lifecycle.dump = lambda: "server_name viking-r.pp.ua;\n"
-    with self.assertRaisesRegex(infra.engine.Refusal, "duplicate"):
-      self.install(self.one)
+    for host in infra.NGINX_HOSTS:
+      self.lifecycle.dump = lambda: f"server_name {host};\n"
+      with self.assertRaisesRegex(infra.engine.Refusal, "duplicate"):
+        self.install(self.one)
+
+  def test_nginx_apex_revision_cannot_be_reactivated(self):
+    obsolete = bundle("c"*40, "obsolete", apex=True)
+    self.lifecycle.save(*obsolete)
+    with self.assertRaisesRegex(infra.engine.Refusal, "approved PFC subdomains"):
+      self.install(obsolete)
+    self.install(self.one)
+    with self.assertRaisesRegex(infra.engine.Refusal, "approved PFC subdomains"):
+      self.lifecycle.rollback("c"*40, False)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+
+  def test_nginx_allows_unrelated_apex_site(self):
+    self.lifecycle.dump = lambda: self.dump() + "server_name viking-r.pp.ua;\n"
+    self.install(self.one)
+    self.assertFalse(self.lifecycle.status()["drift"])
 
   def test_nginx_recovery_after_initial_interruption(self):
     self.lifecycle.save(*self.one)

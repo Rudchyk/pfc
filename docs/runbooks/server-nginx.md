@@ -1,25 +1,34 @@
-# Production Nginx reverse proxy (#38)
+# PFC Nginx reverse proxy (#38)
 
-This reference publishes `https://viking-r.pp.ua` through the existing Shared
-Nginx service to the production web runtime at `127.0.0.1:7100`. Staging
-(`127.0.0.1:7101`) remains private and may be stopped. No `www` or staging
-hostname is enabled by this scope.
+This reference publishes two explicit environment subdomains through the
+existing Shared Nginx service:
+
+| Environment | Hostname                     | Upstream         |
+| ----------- | ---------------------------- | ---------------- |
+| Production  | `pfc.viking-r.pp.ua`         | `127.0.0.1:7100` |
+| Staging     | `pfc-staging.viking-r.pp.ua` | `127.0.0.1:7101` |
+
+The sandbox apex `viking-r.pp.ua`, `www` and all other names remain outside
+PFC ownership. Staging is publicly routed, not implicitly authenticated;
+keep its runtime disabled by default and start it only when needed. When
+stopped, its hostname returns non-cacheable HTTP 503; production is unaffected.
+Do not load sensitive data into this reference staging environment.
 
 ## Prerequisites and ownership
 
 - Shared Nginx (observed 1.24.0), existing default-deny vhost, globally trusted
   Cloudflare IP ranges and `CF-Connecting-IP` real-IP processing; verify
   `nginx -t` and the `sites-enabled` inclusion before install.
-- Cloudflare DNS proxied record for the exact domain pointing to the approved
+- Cloudflare DNS proxied A records named `pfc` and `pfc-staging` pointing to the approved
   Shared public origin; confirm the actual record in Cloudflare (public DNS
   answers contain edge IPs, not the origin). TLS mode Full (strict). Do not
-  change shared firewall or default vhost from a project deployment.
-- Origin CA certificate covers the hostname and is unexpired; the matching
+  change shared firewall, apex DNS or default vhost from a project deployment.
+- Origin CA certificate covers both hostnames and is unexpired; the matching
   private key stays on Shared, never in Git or a delivery archive. The fixed
   paths are `/etc/ssl/cloudflare/viking-r-pp-ua/origin.pem` (root-owned 0644)
   and `/etc/ssl/cloudflare/viking-r-pp-ua/origin.key` (root-owned 0600).
   Generate the key/CSR on the host, issue the certificate in Cloudflare and
-  verify hostname, dates and matching public key before installing the vhost.
+  verify both hostnames, dates and matching public key before installing the vhost.
 - Existing production runtime is active and ready. No application rebuild,
   database operation, or application restart is necessary.
 - Keep global Nginx policy, log rotation and Cloudflare trust configuration in
@@ -37,7 +46,7 @@ pnpm deliver:infra
 ```
 
 The proxy rehearsal requires Nginx and OpenSSL on a Linux test machine. It
-starts a synthetic upstream and disposable Nginx on loopback-only ephemeral
+starts two synthetic upstreams and disposable Nginx on loopback-only ephemeral
 ports with a temporary self-signed certificate. It never uses production
 credentials, configured Nginx, real app data or sudo. Extract the verified infra delivery as an unprivileged operator on Shared
 and run the included rehearsal before upgrading the anchor or installing the vhost:
@@ -48,22 +57,37 @@ python3 -B payload/infra/nginx/verify-proxy.py
 
 The rehearsal checks syntax, canonical redirect, public routing, forwarded
 headers, technical and file-access denial, asset passthrough and upstream
-failure. Production acceptance still requires the actual loaded vhost
+failure, environment isolation and apex exclusion. Production acceptance still requires the actual loaded vhost
 and verified running release.
 
 ## Shared: one-time trust anchor extension
 
-Only for hosts already using the #66 installer. Fresh installs follow
+Only for hosts already using the #66 installer or the superseded initial #38 anchor. Fresh installs follow
 [server infrastructure bootstrap](server-infrastructure.md), which also
 initializes the Nginx scope for production.
 
 Use the exact directory and SHA-256 returned by Work for the reviewed
 Nginx-capable artifact. Verify before extracting or executing any privileged
-code. The upgrade accepts only the known installed #66 anchor digest or
+code. The upgrade accepts only the known installed #66 or initial #38 anchor digest or
 identical new anchor bytes, validates Python syntax, acquires the existing
 infra lock and creates the independent Nginx revision directory. It does
 not modify existing stored revisions, units, database or Nginx config.
-The old archive format remains readable.
+The old archive format remains readable. The initial apex configuration is
+superseded and can no longer be installed or rolled back by the new anchor.
+
+If the initial #38 apex vhost was already installed, withdraw it using the
+existing trusted command **before** the anchor upgrade. Verify the exact
+managed file in the plan, then apply and explicitly reload Nginx:
+
+```bash
+sudo pfc-infra disable --scope=nginx --check
+sudo pfc-infra disable --scope=nginx
+sudo nginx -t && sudo systemctl reload nginx
+sudo pfc-infra status --scope=nginx
+```
+
+Expect no active Nginx revision and no drift. Preserve all stored revisions;
+do not delete the root DNS record or modify another site's configuration.
 
 ```bash
 cd '<directory-from-Work>'
@@ -92,9 +116,9 @@ sudo nginx -t
 ```
 
 The installer owns one regular root-owned file
-`/etc/nginx/sites-enabled/pfc-production.conf`. No separate symlink is needed.
+`/etc/nginx/sites-enabled/pfc-production.conf` containing both vhosts as an atomic revision. The existing filename is retained for compatibility; no separate symlink is needed.
 It refuses an existing unmanaged file or an already configured exact
-hostname. It validates the candidate with actual origin TLS material and
+PFC subdomain. It validates the candidate with actual origin TLS material and
 validates the combined Shared configuration before committing the revision.
 A combined validation failure restores the previous known bytes, or removes
 only the newly installed file on first install. An interrupted operation is
@@ -115,30 +139,48 @@ curl -fsS http://127.0.0.1:7100/api/health/ready
 curl -fsS http://127.0.0.1:7100/api/version
 ```
 
-From a client using the approved public DNS, verify the redirect and actual
-web release through Cloudflare:
+Validate both hostnames on the origin before public DNS setup. Use the
+existing Origin CA certificate and verify its SAN for both hostnames. For
+the local routing diagnostic only, bypass public trust validation with
+`-k` and connect directly to loopback (no credentials). Do not use `-k`
+for the public acceptance test.
 
 ```bash
-curl -sSI --max-time 15 http://viking-r.pp.ua/
-curl -fsS --max-time 15 https://viking-r.pp.ua/ -o /dev/null
-curl -fsS --max-time 15 https://viking-r.pp.ua/demo -o /dev/null
-
-for path in /api/health/live /api/health/ready /api/version /api/metrics /metrics /.env; do
-  printf '%s ' "$path"
-  curl -sS --max-time 15 -o /dev/null -w '%{http_code}\n' "https://viking-r.pp.ua$path"
+for host in pfc.viking-r.pp.ua pfc-staging.viking-r.pp.ua; do
+  curl -sSI --resolve "$host:80:127.0.0.1" "http://$host/"
+  curl -ksS --resolve "$host:443:127.0.0.1" -o /dev/null -w '%{http_code}\n' "https://$host/"
 done
 ```
 
-Expect canonical HTTPS redirect, 200 public pages, 404 private paths and
-successful internal health/version. Cloudflare's edge certificate is publicly
-trusted; the Origin CA certificate is intended for the Cloudflare-to-origin
-connection. Do not disable origin TLS verification or alter unrelated vhosts
-to work around a DNS or connectivity problem. Verify no external listener
-exists for 7100/7101 and no new failed units. Record actual acceptance in #38.
+Create/verify only the two proxied Cloudflare DNS records. From a client
+using public DNS and normal TLS validation:
+
+```bash
+for host in pfc.viking-r.pp.ua pfc-staging.viking-r.pp.ua; do
+  curl -sSI --max-time 15 "http://$host/"
+  for path in / /demo /api/health/live /api/health/ready /api/version /api/metrics /metrics /.env; do
+    printf '%s %s ' "$host" "$path"
+    curl -sS --max-time 15 -o /dev/null -w '%{http_code}\n' "https://$host$path"
+  done
+done
+```
+
+Expect canonical HTTPS redirects, 200 for public pages when each service
+is running, 404 private paths regardless of service state, and successful
+internal health/version. For staging acceptance, explicitly start
+`pfc-web-staging.service`, wait for readiness on port 7101, verify its public
+routes and noindex policy, then stop it again. Verify staging returns 503
+with no-store and production remains healthy; keep staging disabled at boot.
+Cloudflare's edge certificate is publicly trusted; the Origin CA certificate
+is intended for the Cloudflare-to-origin connection. Do not weaken public
+TLS or Cloudflare Full (strict), or alter unrelated vhosts to work around
+a DNS or connectivity problem. Verify no external listener exists for
+7100/7101, no new failed units, and the apex is not claimed by PFC.
+Record actual acceptance in #38.
 
 ## Rollback and disable
 
-For a previously stored Nginx revision:
+For a previously stored Nginx revision matching the approved subdomains (the obsolete apex revision is rejected):
 
 ```bash
 sudo pfc-infra rollback --scope=nginx --revision='<full-stored-revision>' --check
