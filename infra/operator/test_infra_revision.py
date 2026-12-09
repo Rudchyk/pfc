@@ -18,13 +18,14 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
-  files = {name: (name + value).encode() for name in infra.SOURCES}
+  mappings = infra.LEGACY_MAPPINGS if legacy else infra.MAPPINGS
+  files = {name: (name + value).encode() for name, _, _, _ in mappings}
   manifest = {"kind": "infra", "release": release, "revision": revision,
               "files": [{"source": source, "scope": scope, "target": target,
                          "mode": mode, "sha256": infra.sha(files[source])}
-                        for source, scope, target, mode in infra.MAPPINGS]}
+                        for source, scope, target, mode in mappings]}
   if tamper:
     manifest["files"][0]["target"] = "/etc/passwd"
   files["infra-manifest.json"] = json.dumps(manifest).encode()
@@ -160,6 +161,114 @@ class InfraRevisionTest(unittest.TestCase):
     meta, data = bundle("a"*40, "one", extra=member)
     with self.assertRaisesRegex(infra.engine.Refusal, "entry"):
       infra.parse_bundle(data, meta)
+
+
+  def test_legacy_artifact_still_adopts_and_rolls_back_existing_scope(self):
+    legacy = bundle("c"*40, "legacy", legacy=True)
+    entries = infra.parse_bundle(legacy[1], legacy[0])
+    self.assertNotIn(infra.NGINX_SOURCE, entries)
+    for source, target, mode in self.lifecycle.targets:
+      local_write(target, entries[source], mode)
+    self.install(legacy)
+    self.install(self.two)
+    self.lifecycle.rollback("c"*40, False)
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+
+class NginxRevisionTest(unittest.TestCase):
+  make_writable = InfraRevisionTest.make_writable
+  install = InfraRevisionTest.install
+
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    for mock in [patch.object(infra.engine, "protected_dir"), patch.object(infra, "read_protected", local_read),
+                 patch.object(infra, "write_atomic", local_write)]:
+      mock.start()
+      self.addCleanup(mock.stop)
+    (self.root / "revisions").mkdir()
+    self.addCleanup(self.make_writable)
+    self.one = bundle("a"*40, "one")
+    self.two = bundle("b"*40, "two")
+    self.target = self.root / "site.conf"
+    self.fail_combined = False
+    self.lifecycle = infra.NginxRevisions(self.root, validate=lambda *_: None,
+                                          dump=self.dump, write=local_write)
+    self.lifecycle.targets = [(infra.NGINX_SOURCE, self.target, 0o644)]
+
+  def dump(self):
+    if not self.target.exists():
+      return ""
+    if self.fail_combined:
+      raise infra.engine.Refusal("combined configuration invalid")
+    return (f"# configuration file {self.target}:\n"
+            "server_name viking-r.pp.ua;\nserver_name viking-r.pp.ua;\n")
+
+  def test_nginx_first_install_update_rollback(self):
+    plan = self.install(self.one, True)
+    self.assertTrue(plan["nginxReloadRequired"])
+    self.assertFalse(self.target.exists())
+    self.assertFalse(self.lifecycle.current.exists())
+    self.install(self.one)
+    self.assertTrue(self.lifecycle.status()["nginxConfigValid"])
+    self.assertFalse(self.lifecycle.status()["drift"])
+    self.assertFalse(self.install(self.one)["nginxReloadRequired"])
+    self.install(self.two)
+    self.lifecycle.rollback("a"*40, False)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_nginx_disable_check_and_reinstall(self):
+    self.install(self.one)
+    self.assertEqual(self.lifecycle.disable(True)["status"], "planned")
+    self.assertTrue(self.target.exists())
+    self.assertEqual(self.lifecycle.disable(False)["status"], "disabled")
+    self.assertFalse(self.target.exists())
+    self.assertIsNone(self.lifecycle.active())
+    self.assertTrue(self.lifecycle.status()["nginxConfigValid"])
+    self.install(self.one)
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_nginx_disable_interruption_recovery(self):
+    self.install(self.one)
+    local_write(self.lifecycle.pending, infra.json_bytes({"previous": "a"*40, "target": None}), 0o600)
+    self.target.unlink()
+    self.lifecycle.recover()
+    self.assertTrue(self.target.exists())
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_nginx_first_install_combined_failure_removes_only_candidate(self):
+    self.fail_combined = True
+    with self.assertRaisesRegex(infra.engine.Refusal, "combined configuration"):
+      self.install(self.one)
+    self.assertFalse(self.target.exists())
+    self.assertFalse(self.lifecycle.current.exists())
+    self.assertFalse(self.lifecycle.pending.exists())
+
+  def test_nginx_refuses_existing_unmanaged_file_and_legacy(self):
+    self.target.write_text("unmanaged")
+    with self.assertRaisesRegex(infra.engine.Refusal, "unmanaged"):
+      self.install(self.one)
+    self.assertEqual(self.target.read_text(), "unmanaged")
+    self.target.unlink()
+    legacy = bundle("c"*40, "old", legacy=True)
+    with self.assertRaisesRegex(infra.engine.Refusal, "predates"):
+      self.install(legacy)
+
+  def test_nginx_rejects_duplicate_domain(self):
+    self.lifecycle.dump = lambda: "server_name viking-r.pp.ua;\n"
+    with self.assertRaisesRegex(infra.engine.Refusal, "duplicate"):
+      self.install(self.one)
+
+  def test_nginx_recovery_after_initial_interruption(self):
+    self.lifecycle.save(*self.one)
+    entries = infra.parse_bundle(self.one[1], self.one[0])
+    local_write(self.target, entries[infra.NGINX_SOURCE], 0o644)
+    local_write(self.lifecycle.pending, infra.json_bytes({"previous": None, "target": "a"*40}), 0o600)
+    self.lifecycle.recover()
+    self.assertFalse(self.target.exists())
+    self.assertFalse(self.lifecycle.pending.exists())
 
 
 if __name__ == "__main__":

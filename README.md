@@ -294,7 +294,9 @@ pnpm deliver:infra
 pnpm deliver:infra --host=shared --revision='<full-Git-SHA>'
 ```
 
-Одноразовий trusted bootstrap і подальші `sudo pfc-infra install`, `status`, `rollback`, `recover` описані в [server infrastructure runbook](docs/runbooks/server-infrastructure.md). Явний SHA-256 з Work підтверджує привілейовані байти. Ревізії staging, production та спільних операторських інструментів незалежні; доставка не інсталює конфігурацію, не мігрує БД та не перезапускає застосунок.
+Одноразовий trusted bootstrap і подальші `sudo pfc-infra install`, `status`, `rollback`, `recover` описані в [server infrastructure runbook](docs/runbooks/server-infrastructure.md). Явний SHA-256 з Work підтверджує привілейовані байти. Ревізії staging, production, Nginx та спільних операторських інструментів незалежні; доставка не інсталює конфігурацію, не мігрує БД та не перезапускає застосунок.
+
+Production reverse proxy (поточний reference: `https://viking-r.pp.ua` → `127.0.0.1:7100`) належить окремому scope `nginx`. Потрібні Cloudflare Proxy, Full (strict), приватний origin key і сертифікат на Shared. Встановлення та rollback конфігу не перезапускають застосунок і не перезавантажують Nginx автоматично. Див. [Nginx runbook](docs/runbooks/server-nginx.md).
 
 Контент доставляється незалежно від Git, застосунку та DB toolkit, через той самий SSH-транспорт:
 

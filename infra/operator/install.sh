@@ -5,22 +5,70 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
 fail() { echo "PFC operator installation: $*" >&2; exit 1; }
 [[ $EUID = 0 ]] || fail 'Run using sudo'
-[[ $# = 1 ]] || fail 'Specify --environment=staging or --environment=production'
-case "$1" in
-  --environment=staging) env=staging ;;
-  --environment=production) env=production ;;
-  *) fail 'Unknown environment' ;;
-esac
+[[ $# = 1 ]] || fail 'Specify --environment=staging, --environment=production or --upgrade-nginx'
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 lib=/usr/local/libexec/pfc
-root=/srv/pfc/$env/db
-account=pfc-db-$env
 protected() {
   [[ -d "$1" && ! -L "$1" && $(stat -c '%u' "$1") = 0 ]] || fail "Untrusted directory: $1"
   local mode
   mode=$(stat -c '%a' "$1")
   (( (8#$mode & 022) == 0 )) || fail "Writable protected directory: $1"
 }
+nginx_dirs() {
+  local dir
+  for dir in /srv/pfc/production/infra/nginx /srv/pfc/production/infra/nginx/revisions; do
+    if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+      install -d -o root -g root -m 0755 "$dir"
+    fi
+    protected "$dir"
+  done
+}
+if [[ $1 = --upgrade-nginx ]]; then
+  # Explicit one-time trust-anchor extension from the reviewed #66 installer.
+  # The archive's digest and source must have been verified by the operator.
+  [[ $(hostname) = shared ]] || fail 'Unexpected host'
+  for dir in /usr /usr/local /usr/local/libexec "$lib" /usr/local/sbin /run /srv /srv/pfc /srv/pfc/production /srv/pfc/production/infra; do
+    protected "$dir"
+  done
+  anchor=$lib/infra-revision.py
+  alias=/usr/local/sbin/pfc-infra
+  [[ -L "$alias" && $(readlink "$alias") = "$anchor" && $(stat -c '%u' "$alias") = 0 ]] ||
+    fail 'Unexpected pfc-infra command'
+  [[ -f "$anchor" && ! -L "$anchor" && $(stat -c '%a:%u:%g:%h' "$anchor") = 755:0:0:1 ]] ||
+    fail 'Unexpected existing trust anchor'
+  if [[ -e /run/pfc-infra.lock || -L /run/pfc-infra.lock ]]; then
+    [[ -f /run/pfc-infra.lock && ! -L /run/pfc-infra.lock &&
+       $(stat -c '%a:%u:%g:%h' /run/pfc-infra.lock) = 600:0:0:1 ]] || fail 'Untrusted infra lock'
+  fi
+  umask 077
+  exec 9>>/run/pfc-infra.lock
+  flock -n 9 || fail 'Another infra operation is running'
+  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json; do
+    [[ ! -e "$pending" && ! -L "$pending" ]] || fail 'Recover pending infra operation first'
+  done
+  old=$(sha256sum "$anchor" | cut -d' ' -f1)
+  new=$(sha256sum "$src/operator/infra-revision.py" | cut -d' ' -f1)
+  approved=8c432f4d5cf6240d3ca1cba63895b8f3d505be51ca6841c265881943b55913a2
+  [[ $old = "$approved" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
+  /usr/bin/python3 -I -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())' "$src/operator/infra-revision.py"
+  nginx_dirs
+  if [[ $old != "$new" ]]; then
+    tmp=$(mktemp "$lib/.infra-anchor.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    install -o root -g root -m 0755 "$src/operator/infra-revision.py" "$tmp"
+    [[ $(sha256sum "$tmp" | cut -d' ' -f1) = "$new" ]] || fail 'Anchor checksum changed'
+    mv -T -- "$tmp" "$anchor"
+  fi
+  echo 'Nginx trust-anchor extension installed; existing infra revisions retained; no Nginx changes.'
+  exit 0
+fi
+case "$1" in
+  --environment=staging) env=staging ;;
+  --environment=production) env=production ;;
+  *) fail 'Unknown environment' ;;
+esac
+root=/srv/pfc/$env/db
+account=pfc-db-$env
 for dir in /usr /usr/local /usr/local/libexec "$lib" /usr/local/sbin /srv /srv/pfc "/srv/pfc/$env"; do
   protected "$dir"
 done
@@ -89,4 +137,5 @@ for command in pfc-db-create pfc-db-drop pfc-db-migrate pfc-db-seed pfc-db-conte
   dest=/usr/local/sbin/$command
   [[ -L "$dest" ]] || ln -s "$lib/commands.py" "$dest"
 done
+if [[ $env = production ]]; then nginx_dirs; fi
 echo "Installed PFC operator commands for $env; no database or service changes."

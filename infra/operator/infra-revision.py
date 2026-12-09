@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import socket
 import stat
@@ -39,6 +40,15 @@ for env in ("staging", "production"):
     (f"infra/systemd/pfc-web-{env}.service", env, f"/etc/systemd/system/pfc-web-{env}.service", "0644"),
     ("infra/systemd/web-preflight.mjs", env, str(LIB / env / "web-preflight.mjs"), "0644"),
   ])
+LEGACY_MAPPINGS = tuple(MAPPINGS)
+NGINX_SOURCE = "infra/nginx/pfc-production.conf"
+NGINX_TARGET = "/etc/nginx/sites-enabled/pfc-production.conf"
+NGINX_HOST = "viking-r.pp.ua"
+NGINX = "/usr/sbin/nginx"
+MAPPINGS.extend([
+  (NGINX_SOURCE, "nginx", NGINX_TARGET, "0644"),
+  ("infra/nginx/verify-proxy.py", "bootstrap", None, "0644"),
+])
 SOURCES = {source for source, _, _, _ in MAPPINGS}
 DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
 require = engine.require
@@ -68,13 +78,16 @@ def parse_bundle(data, expected):
               and 0 < member.size <= 1024 * 1024, "Unexpected infra archive entry")
       with tar.extractfile(member) as stream:
         entries[name] = stream.read()
-  require(set(entries) == SOURCES | {"infra-manifest.json"}, "Missing infra sources")
+  # Stored pre-Nginx bundles must remain readable for existing scopes.
+  mappings = MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS
+  sources = {source for source, _, _, _ in mappings}
+  require(set(entries) == sources | {"infra-manifest.json"}, "Missing infra sources")
   manifest = json.loads(entries.pop("infra-manifest.json"))
   expected_manifest = {
     "kind": "infra", "revision": expected["revision"], "release": expected["release"],
     "files": [{"source": source, "scope": scope, "target": target,
                "mode": mode, "sha256": sha(entries[source])}
-              for source, scope, target, mode in MAPPINGS],
+              for source, scope, target, mode in mappings],
   }
   require(manifest == expected_manifest, "Infra manifest, target mapping or checksum differs")
   return entries
@@ -315,6 +328,173 @@ class Revisions:
             "reloadRestartReviewRequired": self.scope != "operator"}
 
 
+def nginx_dump():
+  result = subprocess.run([NGINX, "-T"], capture_output=True, text=True, timeout=45, check=False)
+  require(result.returncode == 0, "Shared nginx configuration test failed")
+  require(not any("conflicting server name" in line and NGINX_HOST in line
+                  for line in result.stderr.splitlines()), "Conflicting PFC nginx hostname")
+  return result.stdout
+
+
+def nginx_host_count(dump):
+  # Only exact names are counted; nginx itself checks conflicting listeners.
+  return sum(NGINX_HOST in names.split()
+             for names in re.findall(r"(?m)^\s*server_name\s+([^;]+);", dump))
+
+
+def validate_nginx_candidate(entries, _scope):
+  require(NGINX_SOURCE in entries, "Revision predates Nginx support")
+  with tempfile.TemporaryDirectory(prefix="pfc-nginx-check-") as directory:
+    root = Path(directory)
+    # Validate the candidate with the actual installed TLS material, but route
+    # isolated syntax-check logs to temporary files (no real log file creation).
+    file = root / "site.conf"
+    candidate = entries[NGINX_SOURCE].decode()
+    for suffix in ("access", "error"):
+      candidate = candidate.replace(f"/var/log/nginx/pfc-production.{suffix}.log",
+                                    str(root / f"{suffix}.log"))
+    file.write_text(candidate)
+    config = root / "nginx.conf"
+    config.write_text(f"pid {root}/nginx.pid;\nerror_log stderr;\nevents {{}}\n"
+                      f"http {{ access_log off; client_body_temp_path {root}/body; "
+                      f"proxy_temp_path {root}/proxy; fastcgi_temp_path {root}/fastcgi; "
+                      f"uwsgi_temp_path {root}/uwsgi; scgi_temp_path {root}/scgi; include {file}; }}\n")
+    engine.command(NGINX, "-t", "-e", "stderr", "-p", str(root), "-c", str(config))
+
+
+class NginxRevisions(Revisions):
+  """Single project vhost; no Nginx service reload or global file mutation."""
+  def __init__(self, root, validate=validate_nginx_candidate, dump=nginx_dump, write=write_atomic):
+    super().__init__("nginx", root, validate=validate, system=lambda: None, write=write)
+    self.dump = dump
+
+  def check_shared(self, installed):
+    _, path, _ = self.targets[0]
+    engine.protected_dir(path.parent)
+    dump = self.dump()
+    loaded = f"# configuration file {path}:" in dump
+    require(loaded == installed, "Unexpected PFC nginx include state")
+    require(nginx_host_count(dump) == (2 if installed else 0),
+            "Unexpected PFC nginx hostname or duplicate vhost")
+
+  def status(self):
+    result = super().status()
+    _, target, _ = self.targets[0]
+    if result["revision"] is None and os.path.lexists(target):
+      result["drift"] = True
+    result["nginxConfigValid"] = False
+    try:
+      self.check_shared(result["revision"] is not None)
+      result["nginxConfigValid"] = True
+    except (engine.Refusal, OSError, subprocess.SubprocessError):
+      result["drift"] = True
+    # Disk validation cannot prove which configuration workers are running.
+    result["nginxReloadRequired"] = None
+    return result
+
+  def plan(self, meta, entries):
+    require(NGINX_SOURCE in entries, "Revision predates Nginx support")
+    require(not os.path.lexists(self.pending), "Interrupted infra install; use recover")
+    _, target, _ = self.targets[0]
+    current = self.active()
+    if current:
+      self.check_shared(True)
+      plan = super().plan(meta, entries)
+    else:
+      require(not os.path.lexists(target), "Existing unmanaged nginx vhost; refuse adoption")
+      self.check_shared(False)
+      self.validate(entries, self.scope)
+      plan = {"scope": self.scope, "before": None, "revision": meta["revision"],
+              "sha256": meta["sha256"], "changed": [str(target)], "adoption": False,
+              "daemonReloadRequired": False, "restartReviewRequired": False, "service": None}
+    return {**plan, "nginxReloadRequired": bool(plan["changed"])}
+
+  def switch(self, meta, entries, plan):
+    previous, revision = plan["before"], meta["revision"]
+    if previous == revision:
+      return
+    if not plan["changed"]:
+      self.write(self.current, json_bytes({"revision": revision}), 0o600)
+      return
+    source, target, mode = self.targets[0]
+    self.write(self.pending, json_bytes({"previous": previous, "target": revision}), 0o600)
+    try:
+      if previous is None:
+        require(not os.path.lexists(target), "Existing unmanaged nginx vhost")
+      else:
+        self.require_clean(self.stored(previous)[1])
+      self.write(target, entries[source], mode)
+      self.require_clean(entries)
+      # Verify actual combined Shared config, including TLS and site inclusion,
+      # before committing the on-disk revision. Running workers stay unchanged.
+      self.check_shared(True)
+      self.write(self.current, json_bytes({"revision": revision}), 0o600)
+      self.pending.unlink()
+      engine.sync_directory(self.root)
+    except BaseException:
+      if os.path.lexists(self.pending):
+        self.recover()
+      raise
+
+  def disable(self, check):
+    require(not os.path.lexists(self.pending), "Interrupted infra install; use recover")
+    previous = self.active()
+    require(previous is not None, "No active nginx revision")
+    _, target, _ = self.targets[0]
+    self.require_clean(self.stored(previous)[1])
+    self.check_shared(True)
+    result = {"scope": self.scope, "before": previous, "revision": None,
+              "changed": [str(target)], "nginxReloadRequired": True,
+              "status": "planned" if check else "disabled"}
+    if check:
+      return result
+    self.write(self.pending, json_bytes({"previous": previous, "target": None}), 0o600)
+    try:
+      target.unlink()
+      engine.sync_directory(target.parent)
+      self.check_shared(False)
+      self.current.unlink()
+      self.pending.unlink()
+      engine.sync_directory(self.root)
+    except BaseException:
+      if os.path.lexists(self.pending):
+        self.recover()
+      raise
+    return result
+
+  def recover(self):
+    record = read_json(self.pending)
+    require(set(record) == {"previous", "target"}, "Invalid pending record")
+    previous, revision = record["previous"], record["target"]
+    require(self.active() in (previous, revision), "Unexpected active revision")
+    source, target, mode = self.targets[0]
+    require(previous is not None or revision is not None, "Invalid pending nginx operation")
+    after = self.stored(revision)[1] if revision else None
+    before = self.stored(previous)[1] if previous else None
+    if os.path.lexists(target):
+      actual = read_protected(target, mode)
+      require((after is not None and actual == after[source])
+              or (before is not None and actual == before[source]),
+              "Unexpected recovery drift")
+    else:
+      require(previous is None or revision is None, "Missing managed nginx vhost")
+    if before is None:
+      if os.path.lexists(target):
+        target.unlink()
+        engine.sync_directory(target.parent)
+      self.check_shared(False)
+      self.current.unlink(missing_ok=True)
+    else:
+      self.validate(before, self.scope)
+      self.write(target, before[source], mode)
+      self.require_clean(before)
+      self.check_shared(True)
+      self.write(self.current, json_bytes({"revision": previous}), 0o600)
+    self.pending.unlink()
+    engine.sync_directory(self.root)
+    return {"scope": self.scope, "revision": previous, "status": "recovered",
+            "nginxReloadRequired": True}
+
 @contextlib.contextmanager
 def operation_locks(scope, mutation):
   engine.protected_dir(Path("/run"))
@@ -325,7 +505,8 @@ def operation_locks(scope, mutation):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
-      for env in (("staging", "production") if scope == "operator" else (scope,)):
+      for env in (("staging", "production") if scope == "operator" else
+                  ("production",) if scope == "nginx" else (scope,)):
         root = Path("/srv/pfc") / env
         if not root.exists():
           continue
@@ -348,17 +529,19 @@ def operation_locks(scope, mutation):
 def main():
   os.umask(0o077)
   parser = argparse.ArgumentParser(prog="pfc-infra", allow_abbrev=False)
-  parser.add_argument("action", choices=["install", "status", "rollback", "recover"])
+  parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable"])
   scope = parser.add_mutually_exclusive_group(required=True)
   scope.add_argument("--environment", choices=["staging", "production"])
-  scope.add_argument("--scope", choices=["operator"])
+  scope.add_argument("--scope", choices=["operator", "nginx"])
   parser.add_argument("--revision")
   parser.add_argument("--sha256")
   parser.add_argument("--check", action="store_true")
   args = parser.parse_args()
   selected = args.environment or args.scope
+  require(args.action != "disable" or selected == "nginx", "Disable is nginx-only")
+  require(args.action != "disable" or args.revision is None, "Unexpected revision")
   require(args.action == "install" or args.sha256 is None, "SHA-256 only applies to delivery")
-  require(args.action in ("install", "rollback") or not (args.revision or args.check), "Unexpected options")
+  require(args.action in ("install", "rollback", "disable") or not (args.revision or args.check), "Unexpected options")
   if args.revision:
     require(engine.REVISION.fullmatch(args.revision), "Specify a full Git revision")
   if args.action == "rollback":
@@ -367,15 +550,19 @@ def main():
     require(args.sha256 and engine.DIGEST.fullmatch(args.sha256),
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   engine.verify_host(socket.gethostname())
-  root = LIB / "infra-operator" if selected == "operator" else Path("/srv/pfc") / selected / "infra"
+  root = (LIB / "infra-operator" if selected == "operator" else
+          Path("/srv/pfc/production/infra/nginx") if selected == "nginx" else
+          Path("/srv/pfc") / selected / "infra")
   with operation_locks(selected, args.action != "status"):
-    revisions = Revisions(selected, root)
+    revisions = NginxRevisions(root) if selected == "nginx" else Revisions(selected, root)
     if args.action == "status":
       result = revisions.status()
     elif args.action == "recover":
       result = revisions.recover()
     elif args.action == "rollback":
       result = revisions.rollback(args.revision, args.check)
+    elif args.action == "disable":
+      result = revisions.disable(args.check)
     else:
       with commands.delivery("infra", revision=args.revision) as (meta, archive):
         require(meta["sha256"] == args.sha256, "Receipt differs from approved archive digest")
