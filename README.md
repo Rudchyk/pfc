@@ -217,7 +217,37 @@ curl -i http://127.0.0.1:3017/api/health/ready
 curl -i http://127.0.0.1:3017/api/version
 ```
 
-Очікування: 200, 503, 200 відповідно; `revision` має точно збігатися з `revision.txt`, а `release` — з назвою запущеної директорії релізу. Для перевірки readiness=200 та поведінки при недоступній БД потрібен окремо погоджений ізольований тестовий runtime. Metrics реалізуються в #41, а не тут.
+Очікування: 200, 503, 200 відповідно; `revision` має точно збігатися з `revision.txt`, а `release` — з назвою запущеної директорії релізу. Для перевірки readiness=200 та поведінки при недоступній БД потрібен окремо погоджений ізольований тестовий runtime. Метрики експортуються окремим endpoint (див. наступний розділ).
+
+### HTTP metrics Web (#41)
+
+Внутрішній `GET /api/metrics` експортує Prometheus text format 0.0.4 з `Cache-Control: no-store`. Працює в тому самому Node.js процесі, що й Web; не потребує окремого сервісу, порту, конфігурації або секретів. Використовується `@prometheus-io/client` — наступник `prom-client`; реєстр створюється один раз на процес.
+
+| Метрики                                                                                           | Семантика                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `process_start_time_seconds`                                                                      | Unix timestamp запуску процесу (gauge)                                                      |
+| `process_cpu_seconds_total`, `process_cpu_user_seconds_total`, `process_cpu_system_seconds_total` | Накопичений CPU time (counter) від ініціалізації колектора                                  |
+| `process_resident_memory_bytes`, `nodejs_heap_size_used_bytes`, `nodejs_heap_size_total_bytes`    | Поточний RSS та Node.js heap (gauge, bytes)                                                 |
+| `process_open_fds`, `process_max_fds`                                                             | Відкриті та максимально доступні файлові дескриптори (gauge, Linux)                         |
+| `nodejs_eventloop_lag_seconds`, `nodejs_eventloop_lag_p99_seconds`                                | Затримка event loop, p99 за інтервал збору (gauge, seconds)                                 |
+| `nodejs_gc_duration_seconds`                                                                      | GC duration histogram, label `kind` від Node.js; samples з'являються після GC               |
+| `pfc_web_ready`                                                                                   | 1 — readiness пройдено, 0 — ні; gauge, спільний з health/ready probe                        |
+| `pfc_web_request_errors_total`                                                                    | Counter сповіщень Next.js onRequestError; label `kind`: render, route, action, proxy, other |
+
+Останній counter не є лічильником HTTP 5xx або всіх запитів: рахує лише серверні помилки, які перехопив Next.js. Не експортуємо маршрути, параметри URL, заголовки, ідентифікатори, SQL або повідомлення помилок. Дозволений перелік runtime metric families фіксований; цільовий бюджет — не більше 100 samples та 16 KiB на scrape. Не додавайте змінні labels із даних запиту.
+
+Scrape виконує ту саму readiness-перевірку з TTL 1 с та deadline 2 с; паралельні scrape об'єднуються без додаткових DB connections. Недоступність БД означає `pfc_web_ready 0` у валідній HTTP 200 відповіді; лише збій експорту повертає 503 без діагностичних деталей. `up` створює сам Prometheus, застосунок його не експортує. Метрики не замінюють health/version або migration gate.
+
+Локальна перевірка після запуску DB-free Linux smoke (`pnpm start:linux`):
+
+```bash
+curl -fsS http://127.0.0.1:3017/api/metrics
+curl -fsS http://127.0.0.1:3017/api/metrics | promtool check metrics
+```
+
+`promtool` — окремо встановлений інструмент Prometheus, не runtime dependency. Очікування: HTTP 200, readiness 0, counters від 0. Для контрольованої серверної помилки відкрийте на локальному smoke `/demo/error` і повторіть scrape: counter з `kind="render"` має зрости. У нормальному погодженому staging runtime readiness має бути 1. Не запускайте навмисні помилки в production.
+
+На `shared` Prometheus може збирати production з `http://127.0.0.1:7100/api/metrics` (15 с, timeout 5 с); staging — опційно `127.0.0.1:7101`, без алертів на штатно зупинене середовище. Labels `job`, `instance`, `environment` задає центральний Prometheus. Nginx блокує метрики публічно (404); перевіряємо локальний scrape та зовнішній 404 після окремо погодженого deployment. Центральний scrape config належить Shared Infrastructure; app-specific alert rules — #42. Ця задача не змінює живу конфігурацію Prometheus.
 
 ### Серверні середовища: systemd service Web
 
