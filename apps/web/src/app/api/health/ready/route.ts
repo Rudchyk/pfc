@@ -1,11 +1,9 @@
-import { probeRuntimeDatabase } from '@pfc/db';
-import { createReadinessProbe, readyResponse } from '@/features/health/probes';
+import { readyResponse } from '@/features/health/probes';
+import { runtimeReadinessProbe } from '@/features/health/runtime-probe';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-const probe = createReadinessProbe(() => probeRuntimeDatabase(process.env));
-
 export function GET() {
-  return readyResponse(probe);
+  return readyResponse(runtimeReadinessProbe);
 }

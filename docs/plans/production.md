@@ -45,3 +45,9 @@ Install the reverse-proxy configuration as an independent infrastructure scope. 
 ### Database backup
 
 Keep ordinary verified dumps separate from migration backup evidence. Use manual backup in staging, a persistent daily timer and bounded retention in production, and explicit empty-target recovery. Offsite copies and central alerting are separate infrastructure responsibilities. See the [server backup runbook](../runbooks/server-backup.md).
+
+## Application metrics (#41)
+
+Each HTTP application owns its internal Prometheus scrape endpoint and process-local instrumentation, not a separate exporter service by default. Reuse the same bounded dependency readiness check used by the health endpoint; failed readiness remains an observable gauge value, not a scrape failure or a restart trigger. Use the maintained Node Prometheus client and native Next.js instrumentation for server error notifications. Keep the runtime metric families explicit and application labels limited to fixed categories; never include request identifiers, raw paths, queries, credentials, SQL or error messages. Use base units and cumulative counters that reset on process restart. Prometheus generates scrape health and target identity labels itself.
+
+The Web reference exposes `/api/metrics` on its existing loopback listener; the reverse proxy denies public access. Collection interval and timeout, optional staging collection and the concrete metric contract are documented in the README. The shared infrastructure repository owns the central scrape configuration; project alert rules are a separate task (#42). Validate exposition, bounded cardinality, readiness transitions, controlled error increments and private access without implicitly changing live shared monitoring or database state.
