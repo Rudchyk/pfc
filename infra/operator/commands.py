@@ -501,10 +501,7 @@ def deploy(db, port, release, check):
         # Never implicitly migrate beneath a running or previously selected app.
         require(not previous or not plan["status"]["pending"],
                 "Existing release needs a separate compatible migration window; deploy refused")
-        if previous:
-          deployer.healthy(previous)
-        else:
-          require(deployer.service_state()["ActiveState"] == "inactive", "Unexpected active service")
+        deployer.previous_mode(previous)
         print(json.dumps(deployer.install(meta["release"], meta["revision"], meta["sha256"], archive)))
         migrate(db, port, db_meta, payload, False)
         approve("Activate installed application?", db)

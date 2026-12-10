@@ -15,6 +15,7 @@ from release import Deployment, Refusal, extract_archive, identity, node_support
 REV = "a" * 40
 FIRST = "2026-12-07T09-00-00-000Z_aaaaaaaaaaaa"
 SECOND = "2026-12-07T09-01-00-000Z_aaaaaaaaaaaa"
+COLD = {"ActiveState": "inactive", "SubState": "dead", "Result": "success", "MainPID": "0"}
 
 
 def archive(release, extra=None):
@@ -119,13 +120,85 @@ class InstallerTest(unittest.TestCase):
   def test_success_and_explicit_rollback(self):
     self.install(FIRST)
     self.install(SECOND)
-    with patch.object(self.deploy, "service_state", return_value={"ActiveState": "inactive"}), \
+    with patch.object(self.deploy, "service_state", side_effect=[COLD, {"ActiveState": "active"}, {"ActiveState": "active"}]), \
          patch.object(self.deploy, "healthy"), patch.object(self.deploy, "system"), \
          patch.object(self.deploy, "wait_healthy"):
       self.deploy.activation(FIRST)
       self.deploy.activation(SECOND)
       self.deploy.activation(FIRST, rollback=True)
     self.assertEqual(self.deploy.selected(), FIRST)
+
+  def test_cold_activation_and_same_release_start(self):
+    self.install(FIRST)
+    self.install(SECOND)
+    self.deploy.point(FIRST)
+    with patch.object(self.deploy, "service_state", return_value=COLD), \
+         patch.object(self.deploy, "healthy") as healthy, patch.object(self.deploy, "system") as system, \
+         patch.object(self.deploy, "wait_healthy") as wait:
+      self.assertFalse(self.deploy.activation(SECOND)["unchanged"])
+      self.assertFalse(self.deploy.activation(SECOND)["unchanged"])
+      self.assertEqual(system.call_count, 2)
+      system.assert_called_with("restart")
+      healthy.assert_not_called()
+      wait.assert_called_with(SECOND)
+    self.assertEqual(self.deploy.selected(), SECOND)
+    self.assertFalse(self.deploy.pending.exists())
+
+  def test_cold_failure_restores_stopped_pointer(self):
+    self.install(FIRST)
+    self.install(SECOND)
+    self.deploy.point(FIRST)
+    with patch.object(self.deploy, "service_state", return_value=COLD), \
+         patch.object(self.deploy, "system") as system, \
+         patch.object(self.deploy, "wait_healthy", side_effect=Refusal("failed")) as wait:
+      with self.assertRaisesRegex(Refusal, "restored-stopped"):
+        self.deploy.activation(SECOND)
+      self.assertEqual([call.args for call in system.call_args_list], [("restart",), ("stop",)])
+      wait.assert_called_once_with(SECOND)
+    self.assertEqual(self.deploy.selected(), FIRST)
+    self.assertFalse(self.deploy.pending.exists())
+
+  def test_cold_interruption_recovery(self):
+    self.install(FIRST)
+    self.install(SECOND)
+    self.deploy.point(SECOND)
+    self.deploy.record_pending(FIRST, SECOND, True)
+    saved = json.loads(self.deploy.pending.read_text())
+    self.assertTrue(saved["previousCold"])
+    failed = {**COLD, "Result": "exit-code"}
+    with patch.object(self.deploy, "service_state", side_effect=[failed, failed, COLD]), \
+         patch.object(self.deploy, "system") as system:
+      self.assertEqual(self.deploy.recover(saved["previous"], saved["previousCold"]), "restored-stopped")
+      self.assertEqual([call.args for call in system.call_args_list], [("stop",), ("reset-failed",)])
+    self.assertEqual(self.deploy.selected(), FIRST)
+    self.assertFalse(self.deploy.pending.exists())
+
+  def test_cold_rejects_bad_state_and_occupied_port(self):
+    self.install(FIRST)
+    self.install(SECOND)
+    self.deploy.point(FIRST)
+    for state in ({**COLD, "ActiveState": "failed"}, {**COLD, "ActiveState": "activating"},
+                  {**COLD, "MainPID": "123"}, {**COLD, "Result": "exit-code"}):
+      with patch.object(self.deploy, "service_state", return_value=state), \
+           patch.object(self.deploy, "system") as system:
+        with self.assertRaises(Refusal):
+          self.deploy.activation(SECOND)
+        system.assert_not_called()
+    with patch.object(self.deploy, "service_state", return_value=COLD), \
+         patch("release.command", return_value="listener"), patch.object(self.deploy, "system") as system:
+      with self.assertRaisesRegex(Refusal, "port already in use"):
+        self.deploy.activation(SECOND)
+      system.assert_not_called()
+    self.assertEqual(self.deploy.selected(), FIRST)
+    self.assertFalse(self.deploy.pending.exists())
+
+  def test_production_does_not_accept_cold_previous(self):
+    with patch.object(self.deploy, "environment", "production"), \
+         patch.object(self.deploy, "service_state", return_value=COLD), \
+         patch.object(self.deploy, "healthy", side_effect=Refusal("Service not active")) as healthy:
+      with self.assertRaisesRegex(Refusal, "Previous release is unhealthy"):
+        self.deploy.previous_mode(FIRST)
+      healthy.assert_called_once_with(FIRST)
 
   def test_failed_stop_preserves_pending(self):
     self.install(FIRST)
