@@ -138,3 +138,5 @@ validation and recovery contract.
 ## Backup extension (#40)
 
 The independent `backup` scope manages the project backup/restore operator entry points and production systemd timer/service. The existing Nginx-aware trusted installer (including the first #40 backup anchor) can be extended with `--upgrade-backup` from a verified archive. On an already installed host, adopt the compatible operator revision using `pfc-infra install --scope=operator` before installing backup or web infrastructure. Pure infrastructure maintenance does not require the Node runtime; application and DB operations enforce stable Node >=24.23.0 <25. No installer modifies the shared Node package. Installation does not run or enable backups. See [server backup runbook](server-backup.md) for the separate approval, toolkit pin and scheduling workflow.
+
+Prometheus has an independent project-owned fragment scope. See the [server Prometheus runbook](server-prometheus.md) for installation, validation, explicit reload and removal.

@@ -38,6 +38,9 @@ function fixture(t) {
     'infra/backup/backup.py',
     'infra/systemd/pfc-db-backup.service',
     'infra/systemd/pfc-db-backup.timer',
+    'infra/prometheus/scrape/pfc.yml',
+    'infra/prometheus/rules/57-pfc-web.yml',
+    'infra/prometheus/tests/pfc-web.test.yml',
   ];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -66,6 +69,8 @@ test('infra package is deterministic and reads only explicit committed sources',
   assert.ok(tar.includes('"target":"/etc/systemd/system/pfc-web-staging.service"'));
   assert.ok(tar.includes('committed infra/bootstrap.sh'));
   assert.ok(tar.includes('"scope":"nginx"'));
+  assert.ok(tar.includes('"scope":"prometheus"'));
+  assert.ok(tar.includes('"target":"/etc/prometheus/scrape.d/pfc.yml"'));
   assert.ok(tar.includes('"target":"/etc/nginx/sites-enabled/pfc-production.conf"'));
   assert.ok(!tar.includes('dirty-source-fixture'));
   assert.ok(!tar.includes('untracked-secret-fixture'));
@@ -81,6 +86,9 @@ test('explicit pre-Nginx revisions retain their original manifest schema', (t) =
     'infra/backup/backup.py',
     'infra/systemd/pfc-db-backup.service',
     'infra/systemd/pfc-db-backup.timer',
+    'infra/prometheus/scrape/pfc.yml',
+    'infra/prometheus/rules/57-pfc-web.yml',
+    'infra/prometheus/tests/pfc-web.test.yml',
   );
   git('commit', '-qm', 'legacy');
   const revision = git('rev-parse', 'HEAD');
@@ -129,4 +137,22 @@ test('infra delivery shares SSH transport, pins Git SHA and refuses wrong option
     }),
     /Git artifact/,
   );
+});
+
+test('partial Prometheus bundle is refused and explicit older backup revisions remain valid', (t) => {
+  const { root, git } = fixture(t);
+  git('rm', 'infra/prometheus/scrape/pfc.yml');
+  git('commit', '-qm', 'partial');
+  assert.throws(() => buildInfraArtifact(root), /missing Prometheus sources/);
+  assert.throws(
+    () => buildInfraArtifact(root, git('rev-parse', 'HEAD')),
+    /missing Prometheus sources/,
+  );
+  git('rm', 'infra/prometheus/rules/57-pfc-web.yml', 'infra/prometheus/tests/pfc-web.test.yml');
+  git('commit', '-qm', 'pre-prometheus');
+  const result = buildInfraArtifact(root, git('rev-parse', 'HEAD'));
+  t.after(result.cleanup);
+  const tar = gunzipSync(readFileSync(join(result.directory, 'infra.tar.gz'))).toString();
+  assert.ok(tar.includes('"scope":"backup"'));
+  assert.ok(!tar.includes('"scope":"prometheus"'));
 });

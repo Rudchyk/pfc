@@ -19,9 +19,9 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
-  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.MAPPINGS)
+  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.BACKUP_MAPPINGS if pre_prometheus else infra.MAPPINGS)
   files = {name: (name + value).encode() for name, _, _, _ in mappings}
   if not legacy:
     hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
@@ -375,6 +375,77 @@ class BackupRevisionTest(unittest.TestCase):
     self.lifecycle.recover()
     self.assertFalse(path.exists())
     self.assertIsNone(self.lifecycle.active())
+    self.assertFalse(self.lifecycle.pending.exists())
+
+
+class PrometheusLifecycleTest(unittest.TestCase):
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    (self.root / "revisions").mkdir()
+    for mock in [patch.object(infra.engine, "protected_dir"),
+                 patch.object(infra, "read_protected", local_read),
+                 patch.object(infra, "write_atomic", local_write)]:
+      mock.start()
+      self.addCleanup(mock.stop)
+    self.live_calls = []
+    self.validations = []
+    self.lifecycle = infra.PrometheusRevisions(
+      self.root, validate=lambda entries, _: self.validations.append(entries),
+      live=lambda: self.live_calls.append(True), write=local_write)
+    self.lifecycle.targets = [(source, self.root / Path(target).name, mode)
+                              for source, target, mode in self.lifecycle.targets]
+    self.one = bundle("a"*40, "one")
+    self.two = bundle("b"*40, "two")
+
+  def install(self, item, check=False):
+    meta, data = item
+    return self.lifecycle.install(meta, data, infra.parse_bundle(data, meta), check)
+
+  def test_full_lifecycle_and_noop(self):
+    self.assertEqual(len(self.install(self.one, True)["changed"]), 2)
+    self.assertFalse(self.lifecycle.current.exists())
+    self.install(self.one)
+    self.assertFalse(self.lifecycle.status()["drift"])
+    self.assertEqual(self.install(self.one)["changed"], [])
+    self.install(self.two)
+    self.lifecycle.rollback("a"*40, False)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+    self.assertEqual(len(self.lifecycle.disable(True)["changed"]), 2)
+    self.lifecycle.disable(False)
+    self.assertIsNone(self.lifecycle.active())
+    self.assertTrue(all(not path.exists() for _, path, _ in self.lifecycle.targets))
+    self.assertFalse(self.lifecycle.status()["drift"])
+    self.install(self.one)
+
+  def test_refuses_unmanaged_drift_and_legacy(self):
+    self.assertRaises(infra.engine.Refusal, self.install, bundle("c"*40, "old", pre_prometheus=True))
+    source, path, mode = self.lifecycle.targets[0]
+    local_write(path, b"other", mode)
+    with self.assertRaisesRegex(infra.engine.Refusal, "drifted"):
+      self.install(self.one)
+    self.assertEqual(path.read_bytes(), b"other")
+
+  def test_interrupted_first_install_recovers(self):
+    meta, data = self.one
+    entries = infra.parse_bundle(data, meta)
+    self.lifecycle.save(meta, data)
+    local_write(self.lifecycle.pending, infra.json_bytes({"previous": None, "target": meta["revision"]}), 0o600)
+    source, path, mode = self.lifecycle.targets[0]
+    local_write(path, entries[source], mode)
+    self.lifecycle.recover()
+    self.assertFalse(path.exists())
+    self.assertFalse(self.lifecycle.pending.exists())
+
+  def test_invalid_candidate_leaves_existing_state(self):
+    self.install(self.one)
+    def refuse(*_):
+      raise infra.engine.Refusal("invalid config")
+    self.lifecycle.validate = refuse
+    with self.assertRaisesRegex(infra.engine.Refusal, "invalid config"):
+      self.install(self.two)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
     self.assertFalse(self.lifecycle.pending.exists())
 
 

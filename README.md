@@ -247,7 +247,7 @@ curl -fsS http://127.0.0.1:3017/api/metrics | promtool check metrics
 
 `promtool` — окремо встановлений інструмент Prometheus, не runtime dependency. Очікування: HTTP 200, readiness 0, counters від 0. Для контрольованої серверної помилки відкрийте на локальному smoke `/demo/error` і повторіть scrape: counter з `kind="render"` має зрости. У нормальному погодженому staging runtime readiness має бути 1. Не запускайте навмисні помилки в production.
 
-На `shared` Prometheus може збирати production з `http://127.0.0.1:7100/api/metrics` (15 с, timeout 5 с); staging — опційно `127.0.0.1:7101`, без алертів на штатно зупинене середовище. Labels `job`, `instance`, `environment` задає центральний Prometheus. Nginx блокує метрики публічно (404); перевіряємо локальний scrape та зовнішній 404 після окремо погодженого deployment. Центральний scrape config належить Shared Infrastructure; app-specific alert rules — #42. Ця задача не змінює живу конфігурацію Prometheus.
+На `shared` Prometheus може збирати production з `http://127.0.0.1:7100/api/metrics` (15 с, timeout 5 с); staging — опційно `127.0.0.1:7101`, без алертів на штатно зупинене середовище. Labels `job`, `instance`, `environment` задає центральний Prometheus. Nginx блокує метрики публічно (404); перевіряємо локальний scrape та зовнішній 404 після окремо погодженого deployment. Shared Infrastructure володіє центральним конфігом і загальними правилами; PFC володіє власним scrape-фрагментом і правилами. Інсталяція, оновлення та видалення: [server Prometheus runbook](docs/runbooks/server-prometheus.md).
 
 ### Серверні середовища: systemd service Web
 
