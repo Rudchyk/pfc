@@ -154,6 +154,27 @@ class OperatorTest(unittest.TestCase):
       self.assertEqual(commands.migrate("pfc_staging", 5432, {}, Path("."), True), plan)
       cli.assert_called_once_with("pfc_staging", 5432, {}, Path("."), "plan")
 
+  def test_deploy_accepts_cold_previous_without_starting_it(self):
+    import contextlib
+    from unittest.mock import MagicMock
+    @contextlib.contextmanager
+    def delivery(kind, *args, **kwargs):
+      yield {"release": NEW, "revision": REV, "sha256": "a" * 64}, None
+    deployer = MagicMock()
+    deployer.selected.return_value = OLD
+    deployer.pending.exists.return_value = False
+    deployer.previous_mode.return_value = "cold"
+    deployer.install.return_value = {"installed": NEW}
+    deployer.activation.return_value = {"active": NEW}
+    with patch.object(commands, "delivery", delivery), patch.object(commands, "approve"), \
+         patch.object(commands, "toolkit"), patch.object(commands, "db_cli", return_value={"status": {"pending": []}}), \
+         patch.object(commands, "migrate"), patch.object(commands.engine, "Deployment", return_value=deployer):
+      commands.deploy("pfc_staging", 5432, None, False)
+      deployer.previous_mode.assert_called_once_with(OLD)
+      deployer.healthy.assert_not_called()
+      deployer.system.assert_not_called()
+      deployer.activation.assert_called_once_with(NEW)
+
   def test_existing_release_pending_migrations_refused(self):
     plan = {"status": {"pending": ["example"]}}
     import contextlib

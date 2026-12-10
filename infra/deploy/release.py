@@ -290,7 +290,7 @@ class Deployment:
 
   def service_state(self):
     output = command("/usr/bin/systemctl", "show", self.service, "-p",
-                     "LoadState,ActiveState,MainPID,User,Group,WorkingDirectory,FragmentPath,NeedDaemonReload")
+                     "LoadState,ActiveState,SubState,Result,MainPID,User,Group,WorkingDirectory,FragmentPath,NeedDaemonReload")
     values = dict(line.split("=", 1) for line in output.splitlines())
     require(values.get("LoadState") == "loaded" and values.get("User") == self.account
             and values.get("Group") == self.account
@@ -370,11 +370,38 @@ class Deployment:
           raise Refusal("Service health/identity verification timed out") from None
         time.sleep(1)
 
-  def record_pending(self, previous, target):
+  def verify_cold(self, state):
+    require(state["ActiveState"] == "inactive" and state["SubState"] == "dead"
+            and state["Result"] == "success" and state["MainPID"] == "0",
+            "Staging service is not cleanly stopped")
+    require(self.port is None or not command("/usr/bin/ss", "-H", "-ltn", "sport", "=", ":" + str(self.port)),
+            "Approved port already in use")
+
+  def previous_mode(self, previous, rollback=False):
+    state = self.service_state()
+    if previous is None:
+      require(state["ActiveState"] == "inactive", "No selected release but service is not inactive")
+      require(self.port is None or not command("/usr/bin/ss", "-H", "-ltn", "sport", "=", ":" + str(self.port)),
+              "Approved port already in use")
+      return "none"
+    if self.environment == "staging" and state["ActiveState"] == "inactive":
+      self.verify_cold(state)
+      return "cold"
+    if self.environment == "staging":
+      require(state["ActiveState"] == "active" or rollback,
+              "Staging service is not active or cleanly stopped")
+    try:
+      self.healthy(previous)
+      return "hot"
+    except (Refusal, OSError, ValueError, http.client.HTTPException, subprocess.TimeoutExpired):
+      require(rollback, "Previous release is unhealthy; use explicit rollback")
+      return "none"
+
+  def record_pending(self, previous, target, cold=False):
     with tempfile.TemporaryDirectory(dir=self.directory, prefix=".pending-") as temp:
       record = pathlib.Path(temp) / "pending.json"
       with record.open("x") as file:
-        json.dump({"previous": previous, "target": target}, file)
+        json.dump({"previous": previous, "target": target, "previousCold": cold}, file)
         file.flush()
         os.fsync(file.fileno())
       os.replace(record, self.pending)
@@ -388,7 +415,18 @@ class Deployment:
     self.system("stop")
     require(self.service_state()["ActiveState"] == "inactive", "Service is not stopped")
 
-  def recover(self, previous):
+  def recover(self, previous, cold=False):
+    if cold:
+      require(self.environment == "staging" and previous, "Invalid cold recovery target")
+      self.metadata(previous)
+      self.stop()
+      # A failed target can leave a failure result even after being stopped.
+      if self.service_state()["Result"] != "success":
+        self.system("reset-failed")
+      self.verify_cold(self.service_state())
+      self.point(previous)
+      self.clear_pending()
+      return "restored-stopped"
     if previous:
       try:
         self.verify_port()
@@ -409,27 +447,19 @@ class Deployment:
     self.verify_port()
     require(not self.pending.exists(), "Interrupted activation; use recover")
     previous = self.selected()
-    state = self.service_state()["ActiveState"]
-    if previous is None:
-      require(state == "inactive", "No selected release but service is not inactive")
-      require(self.port is None or not command("/usr/bin/ss", "-H", "-ltn", "sport", "=", ":" + str(self.port)),
-              "Approved port already in use")
-    else:
-      # Only an actually healthy previous release qualifies for automatic restoration.
-      try:
-        self.healthy(previous)
-      except (Refusal, OSError, ValueError, http.client.HTTPException, subprocess.TimeoutExpired):
-        require(rollback, "Previous release is unhealthy; use explicit rollback")
-        previous = None
-    if previous == target:
+    mode = self.previous_mode(previous, rollback)
+    if mode == "hot" and previous == target:
       return {"active": self.metadata(target), "unchanged": True}
-    self.record_pending(previous, target)
+    if mode == "none":
+      previous = None
+    cold = mode == "cold"
+    self.record_pending(previous, target, cold)
     try:
       self.point(target)
       self.system("restart")
       self.wait_healthy(target)
     except (Refusal, OSError, ValueError, subprocess.TimeoutExpired):
-      outcome = self.recover(previous)
+      outcome = self.recover(previous, cold)
       raise Refusal("Activation failed; recovery=" + outcome) from None
     self.clear_pending()
     return {"active": self.metadata(target), "unchanged": False}
@@ -493,7 +523,8 @@ def main():
     elif args.operation == "recover":
       require(deployment.pending.exists(), "No interrupted activation")
       pending = json.loads(deployment.pending.read_text())
-      result = {"recovery": deployment.recover(None if args.stop else pending["previous"])}
+      result = {"recovery": deployment.recover(
+        None if args.stop else pending["previous"], not args.stop and pending.get("previousCold", False))}
     else:
       result = deployment.status()
   print(json.dumps({"environment": args.environment, "app": args.app, **result}))

@@ -175,7 +175,12 @@ identities and hashes, presents the migration plan, installs the immutable
 release, applies approved initial migrations if needed, verifies runtime
 permissions and activates via the existing health-checked installer. No
 seed/content import, nginx changes or service enable is implicit. Existing
-healthy releases can be updated when no migrations are pending. An existing
+healthy releases can be updated when no migrations are pending. Staging also
+accepts a cleanly stopped previous release (inactive/dead, successful stop, no
+PID or listener). A cold deploy starts the selected release directly, verifies
+health and identity, and leaves staging running without enabling boot startup.
+If activation fails, it restores the previous selected release without starting
+it. Production still requires a healthy running previous release. An existing
 release with pending schema changes is deliberately refused until a separate
 compatibility and maintenance-window procedure is approved. Do not bypass
 the guard by applying standalone migrations underneath a running release.
