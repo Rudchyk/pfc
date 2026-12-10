@@ -58,6 +58,16 @@ MAPPINGS.extend([
   ("infra/systemd/pfc-db-backup.service", "backup", "/etc/systemd/system/pfc-db-backup.service", "0644"),
   ("infra/systemd/pfc-db-backup.timer", "backup", "/etc/systemd/system/pfc-db-backup.timer", "0644"),
 ])
+BACKUP_MAPPINGS = tuple(MAPPINGS)
+PROMETHEUS_SCRAPE = "infra/prometheus/scrape/pfc.yml"
+PROMETHEUS_RULE = "infra/prometheus/rules/57-pfc-web.yml"
+PROMETHEUS_SCRAPE_TARGET = "/etc/prometheus/scrape.d/pfc.yml"
+PROMETHEUS_RULE_TARGET = "/etc/prometheus/rules/57-pfc-web.yml"
+MAPPINGS.extend([
+  (PROMETHEUS_SCRAPE, "prometheus", PROMETHEUS_SCRAPE_TARGET, "0644"),
+  (PROMETHEUS_RULE, "prometheus", PROMETHEUS_RULE_TARGET, "0644"),
+  ("infra/prometheus/tests/pfc-web.test.yml", "bootstrap", None, "0644"),
+])
 SOURCES = {source for source, _, _, _ in MAPPINGS}
 DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
 require = engine.require
@@ -88,7 +98,9 @@ def parse_bundle(data, expected):
       with tar.extractfile(member) as stream:
         entries[name] = stream.read()
   # Stored pre-Nginx bundles must remain readable for existing scopes.
-  mappings = MAPPINGS if BACKUP_SOURCE in entries else (NGINX_MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS)
+  mappings = (MAPPINGS if PROMETHEUS_SCRAPE in entries or PROMETHEUS_RULE in entries else
+              BACKUP_MAPPINGS if BACKUP_SOURCE in entries else
+              NGINX_MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS)
   sources = {source for source, _, _, _ in mappings}
   require(set(entries) == sources | {"infra-manifest.json"}, "Missing infra sources")
   manifest = json.loads(entries.pop("infra-manifest.json"))
@@ -653,6 +665,171 @@ class BackupRevisions(Revisions):
     return {"scope": self.scope, "revision": previous, "status": "recovered", "daemonReloadRequired": True}
 
 
+PROMETHEUS_CONFIG = Path("/etc/prometheus/prometheus.yml")
+PROMTOOL = "/usr/bin/promtool"
+
+
+def validate_prometheus_candidate(entries, _scope):
+  """Validate the complete prospective configuration without touching live files."""
+  engine.protected_dir(PROMETHEUS_CONFIG.parent)
+  info = PROMETHEUS_CONFIG.lstat()
+  require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+          "Untrusted shared Prometheus configuration")
+  config = PROMETHEUS_CONFIG.read_text()
+  with tempfile.TemporaryDirectory(prefix="pfc-prometheus-check-") as directory:
+    candidate = Path(directory)
+    for key, source, target in (
+        ("scrape_config_files", PROMETHEUS_SCRAPE, Path(PROMETHEUS_SCRAPE_TARGET)),
+        ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET))):
+      engine.protected_dir(target.parent)
+      stanza = f'{key}:\n  - "{target.parent}/*.yml"\n'
+      require(config.count(stanza) == 1, "Shared Prometheus fragment contract missing")
+      paths = [path for path in sorted(target.parent.glob("*.yml")) if path != target]
+      if entries is not None:
+        require(source in entries, "Revision predates Prometheus support")
+        path = candidate / target.name
+        path.write_bytes(entries[source])
+        paths.append(path)
+      replacement = key + ":" + ("\n" + "".join("  - " + json.dumps(str(path)) + "\n" for path in paths)
+                                   if paths else " []\n")
+      config = config.replace(stanza, replacement)
+    # Shared configuration uses absolute paths; future incompatible relative
+    # references fail validation. Promtool never reloads the running service.
+    file = candidate / "prometheus.yml"
+    file.write_text(config)
+    engine.command(PROMTOOL, "check", "config", str(file))
+
+
+def validate_prometheus_live():
+  engine.command(PROMTOOL, "check", "config", str(PROMETHEUS_CONFIG))
+
+
+class PrometheusRevisions(Revisions):
+  """Only own the two project fragments. Never rewrite shared config or reload."""
+  def __init__(self, root, validate=validate_prometheus_candidate,
+               live=validate_prometheus_live, write=write_atomic):
+    super().__init__("prometheus", root, validate=validate, system=lambda: None, write=write)
+    self.live = live
+
+  def entries(self, revision):
+    if revision is None:
+      return None
+    entries = self.stored(revision)[1]
+    require(all(source in entries for source, _, _ in self.targets), "Revision predates Prometheus support")
+    return entries
+
+  def observed(self, path, mode):
+    return read_protected(path, mode) if os.path.lexists(path) else None
+
+  def expected(self, entries, source):
+    return entries[source] if entries is not None else None
+
+  def clean(self, entries):
+    require(all(self.observed(path, mode) == self.expected(entries, source)
+                for source, path, mode in self.targets), "Unmanaged or drifted Prometheus fragments")
+
+  def status(self):
+    result = super().status()
+    try:
+      entries = self.entries(result["revision"])
+      self.clean(entries)
+      self.validate(entries, self.scope)
+      self.live()
+      valid = True
+    except (engine.Refusal, OSError, subprocess.SubprocessError):
+      valid = False
+    return {**result, "drift": result["drift"] or not valid,
+            "prometheusConfigValid": valid, "prometheusReloadRequired": None}
+
+  def plan(self, meta, entries):
+    require(not os.path.lexists(self.pending), "Interrupted Prometheus operation; use recover")
+    require(all(source in entries for source, _, _ in self.targets), "Revision predates Prometheus support")
+    previous = self.active()
+    before = self.entries(previous)
+    self.clean(before)
+    self.live()
+    self.validate(entries, self.scope)
+    changed = [str(path) for source, path, _ in self.targets
+               if self.expected(before, source) != self.expected(entries, source)]
+    return {"scope": self.scope, "before": previous, "revision": meta["revision"],
+            "sha256": meta["sha256"], "changed": changed, "adoption": False,
+            "prometheusReloadRequired": bool(changed), "daemonReloadRequired": False,
+            "restartReviewRequired": False, "service": None}
+
+  def publish(self, entries, revision):
+    for source, path, mode in self.targets:
+      desired = self.expected(entries, source)
+      if self.observed(path, mode) == desired:
+        continue
+      if desired is None:
+        path.unlink()
+        engine.sync_directory(path.parent)
+      else:
+        self.write(path, desired, mode)
+    self.clean(entries)
+    self.live()
+    if revision is None:
+      self.current.unlink(missing_ok=True)
+    else:
+      self.write(self.current, json_bytes({"revision": revision}), 0o600)
+    self.pending.unlink()
+    engine.sync_directory(self.root)
+
+  def switch(self, meta, entries, plan):
+    previous, revision = plan["before"], meta["revision"]
+    if previous == revision:
+      return
+    self.clean(self.entries(previous))
+    self.write(self.pending, json_bytes({"previous": previous, "target": revision}), 0o600)
+    try:
+      self.publish(entries, revision)
+    except BaseException:
+      if os.path.lexists(self.pending):
+        self.recover()
+      raise
+
+  def disable(self, check):
+    require(not os.path.lexists(self.pending), "Interrupted Prometheus operation; use recover")
+    previous = self.active()
+    before = self.entries(previous)
+    self.clean(before)
+    self.live()
+    self.validate(None, self.scope)
+    changed = [str(path) for _, path, _ in self.targets] if previous else []
+    if not check and previous:
+      self.switch({"revision": None}, None, {"before": previous})
+    return {"scope": self.scope, "before": previous, "revision": None,
+            "changed": changed, "prometheusReloadRequired": bool(changed),
+            "status": "planned" if check else "disabled"}
+
+  def recover(self):
+    record = read_json(self.pending)
+    require(set(record) == {"previous", "target"}, "Invalid pending record")
+    previous, revision = record["previous"], record["target"]
+    require(previous != revision and self.active() in (previous, revision), "Unexpected active revision")
+    before, after = self.entries(previous), self.entries(revision)
+    for source, path, mode in self.targets:
+      require(self.observed(path, mode) in (self.expected(before, source), self.expected(after, source)),
+              "Unexpected Prometheus recovery drift")
+    self.validate(before, self.scope)
+    self.publish(before, previous)
+    return {"scope": self.scope, "revision": previous, "status": "recovered",
+            "prometheusReloadRequired": True}
+
+
+@contextlib.contextmanager
+def prometheus_lock():
+  fd = os.open("/run/shared-prometheus-config.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+  try:
+    info = os.fstat(fd)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted Prometheus lock")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    yield
+  finally:
+    os.close(fd)
+
+
 @contextlib.contextmanager
 def operation_locks(scope, mutation):
   engine.protected_dir(Path("/run"))
@@ -663,6 +840,10 @@ def operation_locks(scope, mutation):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
+      if scope == "prometheus":
+        stack.enter_context(prometheus_lock())
+        yield
+        return
       for env in (("staging", "production") if scope in ("operator", "nginx", "backup") else (scope,)):
         root = Path("/srv/pfc") / env
         if not root.exists():
@@ -709,13 +890,13 @@ def main():
   parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable"])
   scope = parser.add_mutually_exclusive_group(required=True)
   scope.add_argument("--environment", choices=["staging", "production"])
-  scope.add_argument("--scope", choices=["operator", "nginx", "backup"])
+  scope.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus"])
   parser.add_argument("--revision")
   parser.add_argument("--sha256")
   parser.add_argument("--check", action="store_true")
   args = parser.parse_args()
   selected = args.environment or args.scope
-  require(args.action != "disable" or selected == "nginx", "Disable is nginx-only")
+  require(args.action != "disable" or selected in ("nginx", "prometheus"), "Disable is nginx or prometheus only")
   require(args.action != "disable" or args.revision is None, "Unexpected revision")
   require(args.action == "install" or args.sha256 is None, "SHA-256 only applies to delivery")
   require(args.action in ("install", "rollback", "disable") or not (args.revision or args.check), "Unexpected options")
@@ -728,11 +909,12 @@ def main():
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   verify_infra_host(selected, args.action)
   root = (LIB / "infra-operator" if selected == "operator" else
-          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup") else
+          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup", "prometheus") else
           Path("/srv/pfc") / selected / "infra")
   with operation_locks(selected, args.action != "status"):
     revisions = (NginxRevisions(root) if selected == "nginx" else
-                 BackupRevisions(root) if selected == "backup" else Revisions(selected, root))
+                 BackupRevisions(root) if selected == "backup" else
+                 PrometheusRevisions(root) if selected == "prometheus" else Revisions(selected, root))
     if args.action == "status":
       result = revisions.status()
     elif args.action == "recover":

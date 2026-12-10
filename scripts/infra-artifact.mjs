@@ -61,6 +61,17 @@ const backupMappings = [
   ],
 ];
 
+const prometheusMappings = [
+  ['infra/prometheus/scrape/pfc.yml', 'prometheus', '/etc/prometheus/scrape.d/pfc.yml', '0644'],
+  [
+    'infra/prometheus/rules/57-pfc-web.yml',
+    'prometheus',
+    '/etc/prometheus/rules/57-pfc-web.yml',
+    '0644',
+  ],
+  ['infra/prometheus/tests/pfc-web.test.yml', 'bootstrap', null, '0644'],
+];
+
 function git(root, args) {
   const result = spawnSync('git', args, {
     cwd: root,
@@ -90,10 +101,19 @@ export function buildInfraArtifact(root, requested) {
   const hasBackup = git(root, ['ls-tree', revision, '--', backupMappings[0][0]]).length > 0;
   if (!hasBackup && requested === undefined)
     throw new Error('Current infra revision is missing backup source.');
+  const prometheusSources = prometheusMappings.filter(
+    ([source]) => git(root, ['ls-tree', revision, '--', source]).length > 0,
+  );
+  if (
+    prometheusSources.length !== prometheusMappings.length &&
+    (requested === undefined || prometheusSources.length > 0)
+  )
+    throw new Error('Infra revision is missing Prometheus sources.');
   const mappings = [
     ...legacyMappings,
     ...(hasNginx ? nginxMappings : []),
     ...(hasBackup ? backupMappings : []),
+    ...prometheusSources,
   ];
   const sources = [...new Set(mappings.map(([source]) => source))];
   const files = new Map();
