@@ -7,12 +7,12 @@ configuration change, database access or backup service change is required.
 
 ## Files and contract
 
-| Managed source                                     | Target                                                     |
-| -------------------------------------------------- | ---------------------------------------------------------- |
-| `infra/backup-monitoring/collect.py`               | `/usr/local/libexec/pfc/backup-monitoring.py`              |
-| `infra/systemd/pfc-backup-monitoring.service`      | `/etc/systemd/system/pfc-backup-monitoring.service`        |
-| `infra/systemd/pfc-backup-monitoring.timer`        | `/etc/systemd/system/pfc-backup-monitoring.timer`          |
-| `infra/prometheus/rules/58-pfc-backup.yml`         | `/etc/prometheus/rules/58-pfc-backup.yml`                  |
+| Managed source                                | Target                                              |
+| --------------------------------------------- | --------------------------------------------------- |
+| `infra/backup-monitoring/collect.py`          | `/usr/local/libexec/pfc/backup-monitoring.py`       |
+| `infra/systemd/pfc-backup-monitoring.service` | `/etc/systemd/system/pfc-backup-monitoring.service` |
+| `infra/systemd/pfc-backup-monitoring.timer`   | `/etc/systemd/system/pfc-backup-monitoring.timer`   |
+| `infra/prometheus/rules/58-pfc-backup.yml`    | `/etc/prometheus/rules/58-pfc-backup.yml`           |
 
 The root oneshot publishes `/var/lib/prometheus/node-exporter/pfc_backup.prom`
 atomically, every five minutes. It reads bounded root-owned
@@ -38,11 +38,11 @@ recorded success timestamp, but do not invent a fresh successful outcome.
 A missing/untrusted input yields invalid/unknown metrics; output publication
 failure leaves an aging previous sample. A missing timestamp is not zero.
 
-| Alert                       | Severity | Condition / persistence                 |
-| --------------------------- | -------- | --------------------------------------- |
-| PFCBackupFailed             | critical | Confirmed completed failure / 5 min     |
-| PFCBackupOverdue            | critical | Success, attempt or trigger >30h / 10m  |
-| PFCBackupTelemetryInvalid   | warning  | Missing, invalid, stale (>15m) / 10 min |
+| Alert                     | Severity | Condition / persistence                 |
+| ------------------------- | -------- | --------------------------------------- |
+| PFCBackupFailed           | critical | Confirmed completed failure / 5 min     |
+| PFCBackupOverdue          | critical | Success, attempt or trigger >30h / 10m  |
+| PFCBackupTelemetryInvalid | warning  | Missing, invalid, stale (>15m) / 10 min |
 
 ## Approved delivery only
 
