@@ -1,0 +1,15 @@
+[Unit]
+Description=PFC backup monitoring textfile collector
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/pfc/backup-monitoring.py
+TimeoutStartSec=30s
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/prometheus/node-exporter

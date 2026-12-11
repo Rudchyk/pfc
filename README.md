@@ -249,6 +249,8 @@ curl -fsS http://127.0.0.1:3017/api/metrics | promtool check metrics
 
 На `shared` Prometheus може збирати production з `http://127.0.0.1:7100/api/metrics` (15 с, timeout 5 с); staging — опційно `127.0.0.1:7101`, без алертів на штатно зупинене середовище. Labels `job`, `instance`, `environment` задає центральний Prometheus. Nginx блокує метрики публічно (404); перевіряємо локальний scrape та зовнішній 404 після окремо погодженого deployment. Shared Infrastructure володіє центральним конфігом і загальними правилами; PFC володіє власним scrape-фрагментом і правилами. Інсталяція, оновлення та видалення: [server Prometheus runbook](docs/runbooks/server-prometheus.md).
 
+Моніторинг production-бекапів (#103) має незалежний scope `backup-monitoring`: PFC володіє oneshot/timer, textfile-метриками та alert rules; наявні Shared Prometheus і Node Exporter лише підхоплюють файли. Порядок доставки, перевірки та видалення — у [backup monitoring runbook](docs/runbooks/server-backup-monitoring.md).
+
 ### Серверні середовища: systemd service Web
 
 План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #66; колишня #55).

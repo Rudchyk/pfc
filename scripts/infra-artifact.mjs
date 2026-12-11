@@ -72,6 +72,28 @@ const prometheusMappings = [
   ['infra/prometheus/tests/pfc-web.test.yml', 'bootstrap', null, '0644'],
 ];
 
+const backupMonitoringMappings = [
+  [
+    'infra/backup-monitoring/collect.py',
+    'backup-monitoring',
+    '/usr/local/libexec/pfc/backup-monitoring.py',
+    '0644',
+  ],
+  ...['pfc-backup-monitoring.service', 'pfc-backup-monitoring.timer'].map((unit) => [
+    'infra/systemd/' + unit,
+    'backup-monitoring',
+    '/etc/systemd/system/' + unit,
+    '0644',
+  ]),
+  [
+    'infra/prometheus/rules/58-pfc-backup.yml',
+    'backup-monitoring',
+    '/etc/prometheus/rules/58-pfc-backup.yml',
+    '0644',
+  ],
+  ['infra/prometheus/tests/pfc-backup.test.yml', 'bootstrap', null, '0644'],
+];
+
 function git(root, args) {
   const result = spawnSync('git', args, {
     cwd: root,
@@ -109,11 +131,20 @@ export function buildInfraArtifact(root, requested) {
     (requested === undefined || prometheusSources.length > 0)
   )
     throw new Error('Infra revision is missing Prometheus sources.');
+  const backupMonitoringSources = backupMonitoringMappings.filter(
+    ([source]) => git(root, ['ls-tree', revision, '--', source]).length > 0,
+  );
+  if (
+    backupMonitoringSources.length !== backupMonitoringMappings.length &&
+    (requested === undefined || backupMonitoringSources.length > 0)
+  )
+    throw new Error('Infra revision is missing backup monitoring sources.');
   const mappings = [
     ...legacyMappings,
     ...(hasNginx ? nginxMappings : []),
     ...(hasBackup ? backupMappings : []),
     ...prometheusSources,
+    ...backupMonitoringSources,
   ];
   const sources = [...new Set(mappings.map(([source]) => source))];
   const files = new Map();

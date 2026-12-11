@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect PFC backup monitoring every five minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=15s
+Unit=pfc-backup-monitoring.service
+
+[Install]
+WantedBy=timers.target

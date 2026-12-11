@@ -1,0 +1,41 @@
+groups:
+  - name: pfc-backup
+    rules:
+      - alert: PFCBackupFailed
+        expr: |
+          (pfc_backup_last_run_success == 0)
+          and (pfc_backup_last_run_known == 1)
+          and (pfc_backup_running == 0)
+          and (time() - pfc_backup_collection_timestamp_seconds < 900)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: PFC production backup failed
+      - alert: PFCBackupOverdue
+        expr: |
+          (
+            (time() - pfc_backup_last_success_timestamp_seconds > 108000)
+            or (time() - pfc_backup_last_attempt_timestamp_seconds > 108000)
+            or (time() - pfc_backup_last_trigger_timestamp_seconds > 108000)
+          )
+          and (time() - pfc_backup_collection_timestamp_seconds < 900)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: PFC production backup success, attempt or timer trigger is overdue
+      - alert: PFCBackupTelemetryInvalid
+        expr: |
+          absent(pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production"})
+          or (time() - pfc_backup_collection_timestamp_seconds >= 900)
+          or (pfc_backup_status_valid == 0)
+          or (pfc_backup_service_state_valid == 0)
+          or (pfc_backup_timer_state_valid == 0)
+          or ((pfc_backup_last_run_known == 0) unless (pfc_backup_running == 1))
+          or absent(pfc_backup_last_success_timestamp_seconds{backup="postgres",environment="production"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: PFC production backup telemetry is missing, stale or unconfirmed

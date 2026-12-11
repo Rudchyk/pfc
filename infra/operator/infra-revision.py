@@ -68,6 +68,19 @@ MAPPINGS.extend([
   (PROMETHEUS_RULE, "prometheus", PROMETHEUS_RULE_TARGET, "0644"),
   ("infra/prometheus/tests/pfc-web.test.yml", "bootstrap", None, "0644"),
 ])
+PROMETHEUS_MAPPINGS = tuple(MAPPINGS)
+MONITOR_SOURCE = "infra/backup-monitoring/collect.py"
+MONITOR_RULE = "infra/prometheus/rules/58-pfc-backup.yml"
+MONITOR_RULE_TARGET = "/etc/prometheus/rules/58-pfc-backup.yml"
+MONITOR_UNITS = ("pfc-backup-monitoring.service", "pfc-backup-monitoring.timer")
+MONITOR_OUTPUT = Path("/var/lib/prometheus/node-exporter/pfc_backup.prom")
+MAPPINGS.extend([
+  (MONITOR_SOURCE, "backup-monitoring", str(LIB / "backup-monitoring.py"), "0644"),
+  *((f"infra/systemd/{unit}", "backup-monitoring", f"/etc/systemd/system/{unit}", "0644")
+    for unit in MONITOR_UNITS),
+  (MONITOR_RULE, "backup-monitoring", MONITOR_RULE_TARGET, "0644"),
+  ("infra/prometheus/tests/pfc-backup.test.yml", "bootstrap", None, "0644"),
+])
 SOURCES = {source for source, _, _, _ in MAPPINGS}
 DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
 require = engine.require
@@ -98,7 +111,9 @@ def parse_bundle(data, expected):
       with tar.extractfile(member) as stream:
         entries[name] = stream.read()
   # Stored pre-Nginx bundles must remain readable for existing scopes.
-  mappings = (MAPPINGS if PROMETHEUS_SCRAPE in entries or PROMETHEUS_RULE in entries else
+  monitor_sources = {source for source, scope, _, _ in MAPPINGS if scope == "backup-monitoring" or source == "infra/prometheus/tests/pfc-backup.test.yml"}
+  mappings = (MAPPINGS if monitor_sources.intersection(entries) else
+              PROMETHEUS_MAPPINGS if PROMETHEUS_SCRAPE in entries or PROMETHEUS_RULE in entries else
               BACKUP_MAPPINGS if BACKUP_SOURCE in entries else
               NGINX_MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS)
   sources = {source for source, _, _, _ in mappings}
@@ -669,7 +684,7 @@ PROMETHEUS_CONFIG = Path("/etc/prometheus/prometheus.yml")
 PROMTOOL = "/usr/bin/promtool"
 
 
-def validate_prometheus_candidate(entries, _scope):
+def validate_prometheus_candidate(entries, scope):
   """Validate the complete prospective configuration without touching live files."""
   engine.protected_dir(PROMETHEUS_CONFIG.parent)
   info = PROMETHEUS_CONFIG.lstat()
@@ -678,9 +693,10 @@ def validate_prometheus_candidate(entries, _scope):
   config = PROMETHEUS_CONFIG.read_text()
   with tempfile.TemporaryDirectory(prefix="pfc-prometheus-check-") as directory:
     candidate = Path(directory)
-    for key, source, target in (
+    fragments = (("rule_files", MONITOR_RULE, Path(MONITOR_RULE_TARGET)),) if scope == "backup-monitoring" else (
         ("scrape_config_files", PROMETHEUS_SCRAPE, Path(PROMETHEUS_SCRAPE_TARGET)),
-        ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET))):
+        ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET)))
+    for key, source, target in fragments:
       engine.protected_dir(target.parent)
       stanza = f'{key}:\n  - "{target.parent}/*.yml"\n'
       require(config.count(stanza) == 1, "Shared Prometheus fragment contract missing")
@@ -707,8 +723,8 @@ def validate_prometheus_live():
 class PrometheusRevisions(Revisions):
   """Only own the two project fragments. Never rewrite shared config or reload."""
   def __init__(self, root, validate=validate_prometheus_candidate,
-               live=validate_prometheus_live, write=write_atomic):
-    super().__init__("prometheus", root, validate=validate, system=lambda: None, write=write)
+               live=validate_prometheus_live, write=write_atomic, scope="prometheus"):
+    super().__init__(scope, root, validate=validate, system=lambda: None, write=write)
     self.live = live
 
   def entries(self, revision):
@@ -817,6 +833,116 @@ class PrometheusRevisions(Revisions):
             "prometheusReloadRequired": True}
 
 
+def validate_monitor_candidate(entries, scope):
+  validate_prometheus_candidate(entries, scope)
+  if entries is None:
+    return
+  ast.parse(entries[MONITOR_SOURCE])
+  with tempfile.TemporaryDirectory(prefix="pfc-backup-monitor-check-") as directory:
+    files = []
+    for unit, lines in zip(MONITOR_UNITS, (
+      ("Type=oneshot", "User=root", "Group=root",
+       "ExecStart=/usr/bin/python3 -I /usr/local/libexec/pfc/backup-monitoring.py",
+       "ReadWritePaths=/var/lib/prometheus/node-exporter"),
+      ("OnBootSec=1min", "OnUnitActiveSec=5min", "Unit=pfc-backup-monitoring.service"),
+    )):
+      file = Path(directory) / unit
+      file.write_bytes(entries[f"infra/systemd/{unit}"])
+      require(all(file.read_text().splitlines().count(line) == 1 for line in lines),
+              "Unexpected backup monitoring unit contract")
+      files.append(str(file))
+    engine.command("/usr/bin/systemd-analyze", "verify", *files)
+
+
+def monitor_unit_state():
+  state = {}
+  for unit in MONITOR_UNITS:
+    result = subprocess.run(["/usr/bin/systemctl", "show", unit, "-p",
+                             "LoadState,ActiveState,UnitFileState,NeedDaemonReload,DropInPaths,FragmentPath"],
+                            capture_output=True, text=True, timeout=15, check=False)
+    values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    require(values.get("LoadState") in ("loaded", "not-found")
+            and values.get("ActiveState") in ("active", "inactive", "failed", "activating", "deactivating")
+            and not values.get("DropInPaths")
+            and values.get("FragmentPath") in ("", "/etc/systemd/system/" + unit),
+            "Unexpected backup monitoring systemd contract")
+    state[unit] = values
+  return state
+
+
+class BackupMonitoringRevisions(PrometheusRevisions):
+  """Project-owned collector and rules. Activation/removal is explicitly reviewed."""
+  def __init__(self, root, validate=validate_monitor_candidate, live=validate_prometheus_live,
+               units=monitor_unit_state, write=write_atomic, output=MONITOR_OUTPUT):
+    super().__init__(root, validate=validate, live=live, write=write, scope="backup-monitoring")
+    self.units = units
+    self.output = output
+
+  def idle(self, removing=False):
+    state = self.units()
+    require(all(unit["ActiveState"] in ("inactive", "failed") for unit in state.values()),
+            "Stop monitoring timer and wait for collector before changing scope")
+    if removing:
+      require(state[MONITOR_UNITS[1]].get("UnitFileState") in ("disabled", "", None),
+              "Disable monitoring timer before removing scope")
+    return state
+
+  def status(self):
+    result = super().status()
+    try:
+      state = self.units()
+      result.update(units=state, daemonReloadRequired=any(
+        unit.get("NeedDaemonReload") == "yes" for unit in state.values()))
+    except (engine.Refusal, OSError, subprocess.SubprocessError):
+      result.update(drift=True, units=None)
+    return result
+
+  def plan(self, meta, entries):
+    result = super().plan(meta, entries)
+    if result["before"] is None:
+      require(not self.output_present(), "Unmanaged monitoring output")
+    state = self.idle() if result["changed"] else self.units()
+    result.update(units=state, daemonReloadRequired=bool(result["changed"]) or any(
+      unit.get("NeedDaemonReload") == "yes" for unit in state.values()))
+    return result
+
+  def switch(self, meta, entries, plan):
+    if self.active() != meta["revision"] and (entries is None or plan.get("changed")):
+      self.idle(removing=entries is None)
+    return super().switch(meta, entries, plan)
+
+  def recover(self):
+    self.idle()
+    result = super().recover()
+    return {**result, "daemonReloadRequired": True}
+
+  def output_present(self):
+    engine.protected_dir(self.output.parent)
+    if not os.path.lexists(self.output):
+      return False
+    read_protected(self.output, 0o644)
+    return True
+
+  def disable(self, check):
+    self.idle(removing=True)
+    previous = self.active()
+    has_output = self.output_present()
+    require(previous is not None or not has_output, "Unmanaged monitoring output; inspect manually")
+    result = super().disable(True)
+    if has_output:
+      result["changed"].append(str(self.output))
+      # Output is disposable; removing it before transactional config removal
+      # leaves a recoverable missing sample if the config change fails.
+      if not check:
+        self.idle(removing=True)
+        self.output.unlink()
+        engine.sync_directory(self.output.parent)
+    if not check:
+      super().disable(False)
+    return {**result, "status": "planned" if check else "disabled",
+            "daemonReloadRequired": previous is not None}
+
+
 @contextlib.contextmanager
 def prometheus_lock():
   fd = os.open("/run/shared-prometheus-config.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -840,7 +966,7 @@ def operation_locks(scope, mutation):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
-      if scope == "prometheus":
+      if scope in ("prometheus", "backup-monitoring"):
         stack.enter_context(prometheus_lock())
         yield
         return
@@ -890,13 +1016,13 @@ def main():
   parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable"])
   scope = parser.add_mutually_exclusive_group(required=True)
   scope.add_argument("--environment", choices=["staging", "production"])
-  scope.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus"])
+  scope.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus", "backup-monitoring"])
   parser.add_argument("--revision")
   parser.add_argument("--sha256")
   parser.add_argument("--check", action="store_true")
   args = parser.parse_args()
   selected = args.environment or args.scope
-  require(args.action != "disable" or selected in ("nginx", "prometheus"), "Disable is nginx or prometheus only")
+  require(args.action != "disable" or selected in ("nginx", "prometheus", "backup-monitoring"), "Disable requires a removable scope")
   require(args.action != "disable" or args.revision is None, "Unexpected revision")
   require(args.action == "install" or args.sha256 is None, "SHA-256 only applies to delivery")
   require(args.action in ("install", "rollback", "disable") or not (args.revision or args.check), "Unexpected options")
@@ -909,12 +1035,13 @@ def main():
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   verify_infra_host(selected, args.action)
   root = (LIB / "infra-operator" if selected == "operator" else
-          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup", "prometheus") else
+          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup", "prometheus", "backup-monitoring") else
           Path("/srv/pfc") / selected / "infra")
   with operation_locks(selected, args.action != "status"):
     revisions = (NginxRevisions(root) if selected == "nginx" else
                  BackupRevisions(root) if selected == "backup" else
-                 PrometheusRevisions(root) if selected == "prometheus" else Revisions(selected, root))
+                 PrometheusRevisions(root) if selected == "prometheus" else
+                 BackupMonitoringRevisions(root) if selected == "backup-monitoring" else Revisions(selected, root))
     if args.action == "status":
       result = revisions.status()
     elif args.action == "recover":

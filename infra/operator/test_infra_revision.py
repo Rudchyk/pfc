@@ -19,9 +19,9 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False, pre_monitor=False):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
-  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.BACKUP_MAPPINGS if pre_prometheus else infra.MAPPINGS)
+  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.BACKUP_MAPPINGS if pre_prometheus else infra.PROMETHEUS_MAPPINGS if pre_monitor else infra.MAPPINGS)
   files = {name: (name + value).encode() for name, _, _, _ in mappings}
   if not legacy:
     hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
@@ -447,6 +447,50 @@ class PrometheusLifecycleTest(unittest.TestCase):
       self.install(self.two)
     self.assertEqual(self.lifecycle.active(), "a"*40)
     self.assertFalse(self.lifecycle.pending.exists())
+
+
+class BackupMonitoringLifecycleTest(PrometheusLifecycleTest):
+  def setUp(self):
+    super().setUp()
+    self.state = {unit: {"ActiveState": "inactive", "UnitFileState": "disabled",
+                        "NeedDaemonReload": "no"} for unit in infra.MONITOR_UNITS}
+    self.lifecycle = infra.BackupMonitoringRevisions(
+      self.root, validate=lambda entries, _: self.validations.append(entries),
+      live=lambda: self.live_calls.append(True), write=local_write,
+      units=lambda: self.state, output=self.root / "pfc_backup.prom")
+    self.lifecycle.targets = [(source, self.root / Path(target).name, mode)
+                              for source, target, mode in self.lifecycle.targets]
+
+  def test_full_lifecycle_and_noop(self):
+    self.assertEqual(len(self.install(self.one, True)["changed"]), 4)
+    self.install(self.one)
+    self.assertFalse(self.lifecycle.status()["drift"])
+    self.assertEqual(self.install(self.one)["changed"], [])
+    self.install(self.two)
+    self.lifecycle.rollback("a"*40, False)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+    self.lifecycle.output.write_text("test metrics")
+    self.lifecycle.output.chmod(0o644)
+    self.assertEqual(len(self.lifecycle.disable(True)["changed"]), 5)
+    self.assertTrue(self.lifecycle.output.exists())
+    self.lifecycle.disable(False)
+    self.assertFalse(self.lifecycle.output.exists())
+    self.assertIsNone(self.lifecycle.active())
+    self.assertTrue(all(not path.exists() for _, path, _ in self.lifecycle.targets))
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_timer_guard_and_historical_bundle(self):
+    meta, data = bundle("c"*40, "old", pre_monitor=True)
+    self.assertIn(infra.PROMETHEUS_RULE, infra.parse_bundle(data, meta))
+    self.assertRaises(infra.engine.Refusal, self.install, (meta, data))
+    self.install(self.one)
+    self.state[infra.MONITOR_UNITS[1]]["ActiveState"] = "active"
+    self.assertRaises(infra.engine.Refusal, self.install, self.two)
+    self.assertRaises(infra.engine.Refusal, self.lifecycle.disable, False)
+    self.state[infra.MONITOR_UNITS[1]]["ActiveState"] = "inactive"
+    self.state[infra.MONITOR_UNITS[1]]["UnitFileState"] = "enabled"
+    self.assertRaises(infra.engine.Refusal, self.lifecycle.disable, False)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
 
 
 if __name__ == "__main__":
