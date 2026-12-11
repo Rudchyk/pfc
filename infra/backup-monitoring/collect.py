@@ -1,12 +1,14 @@
 #!/usr/bin/python3 -I
 """Read-only PFC backup telemetry; does not run or alter backups."""
+import contextlib
 import datetime
 import json
 import os
 from pathlib import Path
+import pwd
+import secrets
 import stat
 import subprocess
-import tempfile
 import time
 
 STATUS = Path("/srv/pfc/production/db/backup-status.json")
@@ -125,30 +127,75 @@ def safe_read(reader, *args):
     return None
 
 
-def publish(path, metrics):
-  trusted_directory(path.parent)
-  if os.path.lexists(path):
-    info = path.lstat()
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0
-        or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o644):
-      raise ValueError("Untrusted output")
-  fd, name = tempfile.mkstemp(prefix=".pfc_backup.", dir=path.parent)
+@contextlib.contextmanager
+def output_directory(path):
+  """Pin the root-owned textfile directory below the approved Prometheus parent."""
+  parent = path.parent.parent
+  base = parent.parent
+  trusted_directory(base)
+  account = pwd.getpwnam("prometheus")
+  flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+  base_fd = os.open(base, flags)
   try:
-    with os.fdopen(fd, "w") as stream:
-      for metric, value in sorted(metrics.items()):
-        stream.write(f"# TYPE pfc_backup_{metric} gauge\npfc_backup_{metric}{LABELS} {value}\n")
-      stream.flush()
-      os.fchmod(stream.fileno(), 0o644)
-      os.fsync(stream.fileno())
-    os.replace(name, path)
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    parent_fd = os.open(parent.name, flags, dir_fd=base_fd)
     try:
+      info = os.fstat(parent_fd)
+      if ((info.st_uid, info.st_gid) not in ((0, 0), (account.pw_uid, account.pw_gid))
+          or info.st_mode & 0o022):
+        raise ValueError("Untrusted Prometheus parent")
+      directory = os.open(path.parent.name, flags, dir_fd=parent_fd)
+      try:
+        info = os.fstat(directory)
+        if info.st_uid != 0 or info.st_gid != 0 or info.st_mode & 0o022:
+          raise ValueError("Untrusted textfile directory")
+
+        def attached():
+          current = os.stat(path.parent.name, dir_fd=parent_fd, follow_symlinks=False)
+          if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+            raise ValueError("Textfile directory changed")
+
+        attached()
+        yield directory, attached
+        attached()
+      finally:
+        os.close(directory)
+    finally:
+      os.close(parent_fd)
+  finally:
+    os.close(base_fd)
+
+
+def output_present(path, directory):
+  try:
+    info = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+  except FileNotFoundError:
+    return False
+  if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0
+      or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o644):
+    raise ValueError("Untrusted monitoring output")
+  return True
+
+
+def publish(path, metrics):
+  with output_directory(path) as (directory, attached):
+    output_present(path, directory)
+    name = ".pfc_backup." + secrets.token_hex(16)
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+    try:
+      with os.fdopen(fd, "w") as stream:
+        for metric, value in sorted(metrics.items()):
+          stream.write(f"# TYPE pfc_backup_{metric} gauge\npfc_backup_{metric}{LABELS} {value}\n")
+        stream.flush()
+        os.fchmod(stream.fileno(), 0o644)
+        os.fsync(stream.fileno())
+      attached()
+      os.replace(name, path.name, src_dir_fd=directory, dst_dir_fd=directory)
       os.fsync(directory)
     finally:
-      os.close(directory)
-  finally:
-    if os.path.exists(name):
-      os.unlink(name)
+      try:
+        os.unlink(name, dir_fd=directory)
+      except FileNotFoundError:
+        pass
 
 
 def main():

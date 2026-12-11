@@ -1,9 +1,13 @@
 """DB-free collector behavior with synthetic systemd snapshots."""
+import contextlib
 import datetime
 import json
+import os
+import stat
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import collect
@@ -24,6 +28,15 @@ def service(**overrides):
 
 STATUS = {"lastRunTimestamp": NOW - 100, "lastRunSuccess": True, "lastSuccessTimestamp": NOW - 97}
 TIMER = {"LoadState": "loaded", "ActiveState": "active", "LastTriggerUSec": stamp(NOW - 101)}
+
+
+@contextlib.contextmanager
+def local_output_directory(path):
+  fd = os.open(path.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+  try:
+    yield fd, lambda: None
+  finally:
+    os.close(fd)
 
 
 class CollectorTest(unittest.TestCase):
@@ -94,11 +107,70 @@ class CollectorTest(unittest.TestCase):
   def test_atomic_output_has_only_fixed_metrics(self):
     with tempfile.TemporaryDirectory() as directory:
       output = Path(directory) / "pfc_backup.prom"
-      with patch.object(collect, "trusted_directory"):
+      with patch.object(collect, "output_directory", local_output_directory):
         collect.publish(output, self.metrics())
       self.assertEqual(output.stat().st_mode & 0o777, 0o644)
       self.assertIn('pfc_backup_last_run_success{backup="postgres",environment="production"} 1', output.read_text())
       self.assertEqual(list(Path(directory).iterdir()), [output])
+
+
+class DirectoryContractTest(unittest.TestCase):
+  def setUp(self):
+    self.temp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.temp.cleanup)
+    self.base = Path(self.temp.name)
+    self.parent = self.base / "prometheus"
+    self.parent.mkdir(mode=0o755)
+    self.leaf = self.parent / "node-exporter"
+    self.leaf.mkdir(mode=0o755)
+    self.output = self.leaf / "pfc_backup.prom"
+    original_fstat = os.fstat
+
+    def fstat(fd):
+      info = original_fstat(fd)
+      path = Path(os.readlink(f"/proc/self/fd/{fd}"))
+      owner = 12345 if path == self.parent else 0
+      return SimpleNamespace(st_uid=owner, st_gid=owner, st_mode=info.st_mode,
+                             st_dev=info.st_dev, st_ino=info.st_ino)
+
+    for mock in (patch.object(collect, "trusted_directory"),
+                 patch.object(collect.pwd, "getpwnam", return_value=SimpleNamespace(pw_uid=12345, pw_gid=12345)),
+                 patch.object(collect.os, "fstat", side_effect=fstat)):
+      mock.start()
+      self.addCleanup(mock.stop)
+
+  def test_prometheus_owned_parent_and_root_textfile_directory(self):
+    collect.publish(self.output, {"collection_timestamp_seconds": NOW})
+    self.assertTrue(self.output.exists())
+
+  def test_replaced_directory_is_not_followed(self):
+    outside = self.base / "outside"
+    outside.mkdir()
+    with self.assertRaises(ValueError):
+      with collect.output_directory(self.output) as (fd, attached):
+        self.leaf.rename(self.parent / "old")
+        self.leaf.symlink_to(outside, target_is_directory=True)
+        attached()
+    self.assertFalse((outside / self.output.name).exists())
+    with self.assertRaises(OSError):
+      collect.publish(self.output, {"collection_timestamp_seconds": NOW})
+
+  def test_writable_directory_refused(self):
+    self.leaf.chmod(0o777)
+    with self.assertRaises(ValueError):
+      collect.publish(self.output, {})
+    self.leaf.chmod(0o755)
+    self.parent.chmod(0o777)
+    with self.assertRaises(ValueError):
+      collect.publish(self.output, {})
+
+  def test_symlink_output_refused(self):
+    outside = self.base / "outside"
+    outside.write_text("unchanged")
+    self.output.symlink_to(outside)
+    with self.assertRaises(ValueError):
+      collect.publish(self.output, {})
+    self.assertEqual(outside.read_text(), "unchanged")
 
 
 if __name__ == "__main__":

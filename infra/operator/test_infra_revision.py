@@ -1,8 +1,10 @@
 """Isolated infrastructure revision tests; no actual root or systemd actions."""
+import contextlib
 import gzip
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import stat
 import sys
@@ -454,6 +456,24 @@ class BackupMonitoringLifecycleTest(PrometheusLifecycleTest):
     super().setUp()
     self.state = {unit: {"ActiveState": "inactive", "UnitFileState": "disabled",
                         "NeedDaemonReload": "no"} for unit in infra.MONITOR_UNITS}
+    @contextlib.contextmanager
+    def local_directory(path):
+      fd = os.open(path.parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+      try:
+        yield fd, lambda: None
+      finally:
+        os.close(fd)
+
+    def local_output(path, directory):
+      if not os.path.lexists(path):
+        return False
+      local_read(path, 0o644)
+      return True
+
+    for mock in (patch.object(infra, "output_directory", local_directory),
+                 patch.object(infra, "output_present", local_output)):
+      mock.start()
+      self.addCleanup(mock.stop)
     self.lifecycle = infra.BackupMonitoringRevisions(
       self.root, validate=lambda entries, _: self.validations.append(entries),
       live=lambda: self.live_calls.append(True), write=local_write,
@@ -491,6 +511,46 @@ class BackupMonitoringLifecycleTest(PrometheusLifecycleTest):
     self.state[infra.MONITOR_UNITS[1]]["UnitFileState"] = "enabled"
     self.assertRaises(infra.engine.Refusal, self.lifecycle.disable, False)
     self.assertEqual(self.lifecycle.active(), "a"*40)
+
+
+class BackupMonitoringDirectoryTest(unittest.TestCase):
+  def test_owned_parent_and_replacement_refusal(self):
+    with tempfile.TemporaryDirectory() as temp:
+      parent = Path(temp) / "prometheus"
+      parent.mkdir(mode=0o755)
+      leaf = parent / "node-exporter"
+      leaf.mkdir(mode=0o755)
+      output = leaf / "pfc_backup.prom"
+      original_fstat = os.fstat
+
+      def fstat(fd):
+        info = original_fstat(fd)
+        path = Path(os.readlink(f"/proc/self/fd/{fd}"))
+        owner = 12345 if path == parent else 0
+        return types.SimpleNamespace(st_uid=owner, st_gid=owner, st_mode=info.st_mode,
+                                     st_dev=info.st_dev, st_ino=info.st_ino)
+
+      with patch.object(infra.engine, "protected_dir"), \
+           patch.object(infra.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=12345, pw_gid=12345)), \
+           patch.object(infra.os, "fstat", side_effect=fstat):
+        with infra.output_directory(output) as (fd, _):
+          self.assertFalse(infra.output_present(output, fd))
+          outside = Path(temp) / "outside"
+          outside.write_text("unrelated")
+          output.symlink_to(outside)
+          with self.assertRaises(infra.engine.Refusal):
+            infra.output_present(output, fd)
+          self.assertEqual(outside.read_text(), "unrelated")
+          output.unlink()
+        with self.assertRaises(infra.engine.Refusal):
+          with infra.output_directory(output) as (_, attached):
+            leaf.rename(parent / "old")
+            leaf.mkdir()
+            attached()
+        leaf.chmod(0o777)
+        with self.assertRaises(infra.engine.Refusal):
+          with infra.output_directory(output):
+            self.fail("Writable directory accepted")
 
 
 if __name__ == "__main__":

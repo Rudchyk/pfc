@@ -10,6 +10,7 @@ import io
 import json
 import os
 import platform
+import pwd
 import re
 from pathlib import Path, PurePosixPath
 import socket
@@ -870,6 +871,55 @@ def monitor_unit_state():
   return state
 
 
+@contextlib.contextmanager
+def output_directory(path):
+  """Pin the root-owned textfile directory below the approved Prometheus parent."""
+  parent = path.parent.parent
+  base = parent.parent
+  engine.protected_dir(base)
+  account = pwd.getpwnam("prometheus")
+  flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+  base_fd = os.open(base, flags)
+  try:
+    parent_fd = os.open(parent.name, flags, dir_fd=base_fd)
+    try:
+      info = os.fstat(parent_fd)
+      if ((info.st_uid, info.st_gid) not in ((0, 0), (account.pw_uid, account.pw_gid))
+          or info.st_mode & 0o022):
+        raise engine.Refusal("Untrusted Prometheus parent")
+      directory = os.open(path.parent.name, flags, dir_fd=parent_fd)
+      try:
+        info = os.fstat(directory)
+        if info.st_uid != 0 or info.st_gid != 0 or info.st_mode & 0o022:
+          raise engine.Refusal("Untrusted textfile directory")
+
+        def attached():
+          current = os.stat(path.parent.name, dir_fd=parent_fd, follow_symlinks=False)
+          if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+            raise engine.Refusal("Textfile directory changed")
+
+        attached()
+        yield directory, attached
+        attached()
+      finally:
+        os.close(directory)
+    finally:
+      os.close(parent_fd)
+  finally:
+    os.close(base_fd)
+
+
+def output_present(path, directory):
+  try:
+    info = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+  except FileNotFoundError:
+    return False
+  if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0
+      or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o644):
+    raise engine.Refusal("Untrusted monitoring output")
+  return True
+
+
 class BackupMonitoringRevisions(PrometheusRevisions):
   """Project-owned collector and rules. Activation/removal is explicitly reviewed."""
   def __init__(self, root, validate=validate_monitor_candidate, live=validate_prometheus_live,
@@ -891,6 +941,9 @@ class BackupMonitoringRevisions(PrometheusRevisions):
     result = super().status()
     try:
       state = self.units()
+      has_output = self.output_present()
+      if result["revision"] is None and has_output:
+        result["drift"] = True
       result.update(units=state, daemonReloadRequired=any(
         unit.get("NeedDaemonReload") == "yes" for unit in state.values()))
     except (engine.Refusal, OSError, subprocess.SubprocessError):
@@ -899,8 +952,9 @@ class BackupMonitoringRevisions(PrometheusRevisions):
 
   def plan(self, meta, entries):
     result = super().plan(meta, entries)
+    has_output = self.output_present()
     if result["before"] is None:
-      require(not self.output_present(), "Unmanaged monitoring output")
+      require(not has_output, "Unmanaged monitoring output")
     state = self.idle() if result["changed"] else self.units()
     result.update(units=state, daemonReloadRequired=bool(result["changed"]) or any(
       unit.get("NeedDaemonReload") == "yes" for unit in state.values()))
@@ -917,11 +971,8 @@ class BackupMonitoringRevisions(PrometheusRevisions):
     return {**result, "daemonReloadRequired": True}
 
   def output_present(self):
-    engine.protected_dir(self.output.parent)
-    if not os.path.lexists(self.output):
-      return False
-    read_protected(self.output, 0o644)
-    return True
+    with output_directory(self.output) as (directory, _):
+      return output_present(self.output, directory)
 
   def disable(self, check):
     self.idle(removing=True)
@@ -935,8 +986,11 @@ class BackupMonitoringRevisions(PrometheusRevisions):
       # leaves a recoverable missing sample if the config change fails.
       if not check:
         self.idle(removing=True)
-        self.output.unlink()
-        engine.sync_directory(self.output.parent)
+        with output_directory(self.output) as (directory, attached):
+          require(output_present(self.output, directory), "Monitoring output changed")
+          attached()
+          os.unlink(self.output.name, dir_fd=directory)
+          os.fsync(directory)
     if not check:
       super().disable(False)
     return {**result, "status": "planned" if check else "disabled",

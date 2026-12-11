@@ -53,8 +53,13 @@ and verification. Before the one-time anchor extension, verify the source and
 installed anchor hash; do not bootstrap an untrusted checkout.
 
 On Shared, check that the existing rule glob and Node Exporter textfile
-collector are installed, the output path is unused, all directory ancestors are
-root-owned and not group/world writable, and the backup timer is healthy.
+collector are installed, the output path is unused, and the backup timer is healthy.
+The observed `/var/lib/prometheus` parent may be owned by the local
+`prometheus:prometheus` account (or root); all other ancestors and the
+`node-exporter` directory must be root-owned and not group/world writable.
+The collector and operator open directories without following symlinks, pin
+the root-owned textfile directory by file descriptor, and use descriptor-relative
+output writes/removal. A directory replacement is detected and fails closed.
 If the directory trust contract differs, stop; do not change Shared permissions.
 
 From the reviewed extracted archive, run the explicit operator upgrade:
