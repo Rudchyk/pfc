@@ -9,7 +9,7 @@ tests:
       - series: 'pfc_backup_last_run_known{backup="postgres",environment="production",job="node"}'
         values: '1x15'
       - series: 'pfc_backup_last_run_success{backup="postgres",environment="production",job="node"}'
-        values: '0x15'
+        values: '0x5 1x9'
       - series: 'pfc_backup_running{backup="postgres",environment="production",job="node"}'
         values: '0x15'
     alert_rule_test:
@@ -26,6 +26,9 @@ tests:
               severity: critical
             exp_annotations:
               summary: PFC production backup failed
+      - eval_time: 6m
+        alertname: PFCBackupFailed
+        exp_alerts: []
   - interval: 1m
     input_series:
       - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node"}'
@@ -56,11 +59,11 @@ tests:
       - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node"}'
         values: '0+60x1900'
       - series: 'pfc_backup_last_success_timestamp_seconds{backup="postgres",environment="production",job="node"}'
-        values: '1x1900'
+        values: '1x1811 108720x88'
       - series: 'pfc_backup_last_attempt_timestamp_seconds{backup="postgres",environment="production",job="node"}'
-        values: '1x1900'
+        values: '1x1811 108720x88'
       - series: 'pfc_backup_last_trigger_timestamp_seconds{backup="postgres",environment="production",job="node"}'
-        values: '1x1900'
+        values: '1x1811 108720x88'
     alert_rule_test:
       - eval_time: 30h10m
         alertname: PFCBackupOverdue
@@ -75,10 +78,13 @@ tests:
               severity: critical
             exp_annotations:
               summary: PFC production backup success, attempt or timer trigger is overdue
+      - eval_time: 30h12m
+        alertname: PFCBackupOverdue
+        exp_alerts: []
   - interval: 1m
     input_series:
       - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node"}'
-        values: '0x30'
+        values: '0x25 1560+60x4'
       - series: 'pfc_backup_last_success_timestamp_seconds{backup="postgres",environment="production",job="node"}'
         values: '1x30'
     alert_rule_test:
@@ -95,6 +101,9 @@ tests:
               severity: warning
             exp_annotations:
               summary: PFC production backup telemetry is missing, stale or unconfirmed
+      - eval_time: 26m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
   - interval: 1m
     input_series: []
     alert_rule_test:
