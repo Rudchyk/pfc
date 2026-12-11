@@ -28,6 +28,18 @@
 
 - Before build, pull request or merge verification, run the project-wide quality gate `pnpm check`. Follow [Build and Runtime](docs/agents/build.md) for the gate, isolated target-compatible builds and artifact verification.
 
+## Architecture
+
+- Follow [Architecture and Module Boundaries](docs/agents/architecture.md) for data and contract ownership, dependency direction, runtime boundaries and significant architecture decisions; adapt the topology to the actual project brief.
+
+## Application Security
+
+- Follow [Application Security](docs/agents/security.md) for all projects; apply relevant controls to the actual trust boundaries and features without making optional implementation plans mandatory.
+
+## Production Incidents
+
+- Follow [Production Incident Management](docs/agents/incident-management.md) for authorized read-only triage, evidence-based diagnosis, controlled recovery and verification of deployed incidents.
+
 ## Environment Configuration
 
 - Before proposing or implementing any environment configuration changes, follow the [Environment Configuration](docs/agents/environment.md) rules.

@@ -44,7 +44,7 @@ Install the reverse-proxy configuration as an independent infrastructure scope. 
 
 ### Database backup
 
-Keep ordinary verified dumps separate from migration backup evidence. Use manual backup in staging, a persistent daily timer and bounded retention in production, and explicit empty-target recovery. Offsite copies and central alerting are separate infrastructure responsibilities. See the [server backup runbook](../runbooks/server-backup.md).
+Keep ordinary verified dumps separate from migration backup evidence. Use manual backup in staging, a persistent daily timer and bounded retention in production, and explicit empty-target recovery. Offsite copies and central alerting are separate infrastructure responsibilities. The local backup reference does not provide host-loss recovery; encrypted offsite backup (#97) and central backup alert integration (Rudchyk/shared-infrastructure#54) remain separate work. See the [server backup runbook](../runbooks/server-backup.md).
 
 ## Application metrics (#41)
 
