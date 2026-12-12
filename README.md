@@ -352,7 +352,7 @@ sudo pfc-staging-deploy
 
 #### Резервні копії PostgreSQL
 
-Окремий інфраструктурний scope `backup`: ручні копії обох середовищ, автоматичний production backup о 03:15 Europe/Kyiv, retention 14 днів, незалежно від migration backups. Див. [server backup runbook](docs/runbooks/server-backup.md). Локальний backup не захищає від втрати хоста; encrypted offsite backup (#97) та централізовані backup alerts (Rudchyk/shared-infrastructure#54) є окремими задачами.
+Окремий інфраструктурний scope `backup`: ручні копії обох середовищ, автоматичний production backup о 03:15 Europe/Kyiv, retention 14 днів, незалежно від migration backups. Див. [server backup runbook](docs/runbooks/server-backup.md). Локальний backup не захищає від втрати хоста; encrypted offsite backup (#97) залишається окремою задачею. Production backup metrics та алерти належать незалежному scope `backup-monitoring` (#103).
 
 ```bash
 sudo pfc-db-backup --db=pfc_staging

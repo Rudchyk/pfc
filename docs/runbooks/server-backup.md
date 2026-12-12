@@ -1,6 +1,6 @@
 # Server database backup (#40)
 
-This is the local, project-owned PostgreSQL backup layer. It is independent of application, migration and reverse-proxy revisions. Offsite copies, restore from offsite and central monitoring/alerts are separate work. A backup on the same host does not protect against loss of that host.
+This is the local, project-owned PostgreSQL backup layer. It is independent of application, migration and reverse-proxy revisions. Offsite copies and restore from offsite remain separate work (#97). The project-owned backup metrics and alerts use an independent scope; see [backup monitoring](server-backup-monitoring.md). A backup on the same host does not protect against loss of that host.
 
 ## Policy
 
