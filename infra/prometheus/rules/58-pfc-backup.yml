@@ -27,13 +27,15 @@ groups:
           summary: PFC production backup success, attempt or timer trigger is overdue
       - alert: PFCBackupTelemetryInvalid
         expr: |
-          absent(pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production"})
-          or (time() - pfc_backup_collection_timestamp_seconds >= 900)
-          or (pfc_backup_status_valid == 0)
-          or (pfc_backup_service_state_valid == 0)
-          or (pfc_backup_timer_state_valid == 0)
-          or ((pfc_backup_last_run_known == 0) unless (pfc_backup_running == 1))
-          or absent(pfc_backup_last_success_timestamp_seconds{backup="postgres",environment="production"})
+          max by (backup, environment) (
+            absent(pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production"})
+            or (time() - pfc_backup_collection_timestamp_seconds >= 900)
+            or (pfc_backup_status_valid == 0)
+            or (pfc_backup_service_state_valid == 0)
+            or (pfc_backup_timer_state_valid == 0)
+            or ((pfc_backup_last_run_known == 0) unless (pfc_backup_running == 1))
+            or ((pfc_backup_last_success_known == 0) unless (pfc_backup_running == 1))
+          )
         for: 10m
         labels:
           severity: warning

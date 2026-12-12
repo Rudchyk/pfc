@@ -845,7 +845,7 @@ def validate_monitor_candidate(entries, scope):
       ("Type=oneshot", "User=root", "Group=root",
        "ExecStart=/usr/bin/python3 -I /usr/local/libexec/pfc/backup-monitoring.py",
        "ReadWritePaths=/var/lib/prometheus/node-exporter"),
-      ("OnBootSec=1min", "OnUnitActiveSec=5min", "Unit=pfc-backup-monitoring.service"),
+      ("OnBootSec=1min", "OnCalendar=*:0/5", "Unit=pfc-backup-monitoring.service"),
     )):
       file = Path(directory) / unit
       file.write_bytes(entries[f"infra/systemd/{unit}"])
@@ -877,16 +877,21 @@ def output_directory(path):
   parent = path.parent.parent
   base = parent.parent
   engine.protected_dir(base)
-  account = pwd.getpwnam("prometheus")
   flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
   base_fd = os.open(base, flags)
   try:
     parent_fd = os.open(parent.name, flags, dir_fd=base_fd)
     try:
       info = os.fstat(parent_fd)
-      if ((info.st_uid, info.st_gid) not in ((0, 0), (account.pw_uid, account.pw_gid))
-          or info.st_mode & 0o022):
+      if info.st_mode & 0o022:
         raise engine.Refusal("Untrusted Prometheus parent")
+      if (info.st_uid, info.st_gid) != (0, 0):
+        try:
+          account = pwd.getpwnam("prometheus")
+        except KeyError as error:
+          raise engine.Refusal("Missing Prometheus account for non-root parent") from error
+        if (info.st_uid, info.st_gid) != (account.pw_uid, account.pw_gid):
+          raise engine.Refusal("Untrusted Prometheus parent")
       directory = os.open(path.parent.name, flags, dir_fd=parent_fd)
       try:
         info = os.fstat(directory)

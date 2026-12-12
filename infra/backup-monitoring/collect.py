@@ -19,6 +19,19 @@ SERVICE_PROPERTIES = ("LoadState", "ActiveState", "Result", "ExecMainCode", "Exe
                       "ExecMainStartTimestamp", "ExecMainExitTimestamp")
 TIMER_PROPERTIES = ("LoadState", "ActiveState", "LastTriggerUSec")
 LABELS = '{backup="postgres",environment="production"}'
+METRIC_HELP = {
+  "collection_timestamp_seconds": "Unix time of the latest collection.",
+  "status_valid": "Whether the backup status record is valid.",
+  "service_state_valid": "Whether the backup service state is consistent.",
+  "timer_state_valid": "Whether the backup timer is active with a known trigger.",
+  "last_run_known": "Whether the latest completed backup result is known.",
+  "last_run_success": "Whether the latest known completed backup succeeded.",
+  "last_success_known": "Whether a successful backup timestamp is known.",
+  "last_success_timestamp_seconds": "Unix time of the last recorded successful backup.",
+  "last_attempt_timestamp_seconds": "Unix time of the latest known backup attempt.",
+  "last_trigger_timestamp_seconds": "Unix time of the latest backup timer trigger.",
+  "running": "Whether the backup service is currently running.",
+}
 
 
 def trusted_directory(path):
@@ -78,10 +91,12 @@ def timestamp(value, now):
 
 def classify(status, before, after, timer, now):
   metrics = {"collection_timestamp_seconds": now, "status_valid": int(status is not None),
-             "service_state_valid": 0, "timer_state_valid": 0, "last_run_known": 0}
+             "service_state_valid": 0, "timer_state_valid": 0, "last_run_known": 0,
+             "last_success_known": 0}
   if status is not None:
     metrics["last_attempt_timestamp_seconds"] = status["lastRunTimestamp"]
     if status["lastSuccessTimestamp"] is not None:
+      metrics["last_success_known"] = 1
       metrics["last_success_timestamp_seconds"] = status["lastSuccessTimestamp"]
   if timer:
     try:
@@ -133,16 +148,21 @@ def output_directory(path):
   parent = path.parent.parent
   base = parent.parent
   trusted_directory(base)
-  account = pwd.getpwnam("prometheus")
   flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
   base_fd = os.open(base, flags)
   try:
     parent_fd = os.open(parent.name, flags, dir_fd=base_fd)
     try:
       info = os.fstat(parent_fd)
-      if ((info.st_uid, info.st_gid) not in ((0, 0), (account.pw_uid, account.pw_gid))
-          or info.st_mode & 0o022):
+      if info.st_mode & 0o022:
         raise ValueError("Untrusted Prometheus parent")
+      if (info.st_uid, info.st_gid) != (0, 0):
+        try:
+          account = pwd.getpwnam("prometheus")
+        except KeyError as error:
+          raise ValueError("Missing Prometheus account for non-root parent") from error
+        if (info.st_uid, info.st_gid) != (account.pw_uid, account.pw_gid):
+          raise ValueError("Untrusted Prometheus parent")
       directory = os.open(path.parent.name, flags, dir_fd=parent_fd)
       try:
         info = os.fstat(directory)
@@ -184,6 +204,7 @@ def publish(path, metrics):
     try:
       with os.fdopen(fd, "w") as stream:
         for metric, value in sorted(metrics.items()):
+          stream.write(f"# HELP pfc_backup_{metric} {METRIC_HELP[metric]}\n")
           stream.write(f"# TYPE pfc_backup_{metric} gauge\npfc_backup_{metric}{LABELS} {value}\n")
         stream.flush()
         os.fchmod(stream.fileno(), 0o644)

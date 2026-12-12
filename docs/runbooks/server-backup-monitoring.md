@@ -15,7 +15,8 @@ configuration change, database access or backup service change is required.
 | `infra/prometheus/rules/58-pfc-backup.yml`    | `/etc/prometheus/rules/58-pfc-backup.yml`           |
 
 The root oneshot publishes `/var/lib/prometheus/node-exporter/pfc_backup.prom`
-atomically, every five minutes. It reads bounded root-owned
+atomically, every five minutes on a calendar timer that re-arms independently
+of the previous collector result. It reads bounded root-owned
 `/srv/pfc/production/db/backup-status.json` and read-only systemd properties.
 It never invokes a backup or opens a DB connection. No secret or variable
 cardinality label is exported. All gauges have fixed `backup="postgres"` and
@@ -28,6 +29,7 @@ cardinality label is exported. All gauges have fixed `backup="postgres"` and
   evidence; success is omitted when unknown or in flight; a completed nonzero
   service result reports failure even if the job never obtained its lock.
 - `pfc_backup_running`: emitted when service state is available and consistent.
+- `pfc_backup_last_success_known`: explicit availability of a previous successful backup.
 - `pfc_backup_last_success_timestamp_seconds`: last recorded successful backup,
   independent of the current attempt.
 - `pfc_backup_last_attempt_timestamp_seconds`: latest known attempt.
@@ -37,6 +39,10 @@ After reboot systemd may no longer prove the previous result. Retain the last
 recorded success timestamp, but do not invent a fresh successful outcome.
 A missing/untrusted input yields invalid/unknown metrics; output publication
 failure leaves an aging previous sample. A missing timestamp is not zero.
+Telemetry warnings use the stable backup/environment label set, not scrape
+labels, so simultaneous invalid inputs and missing samples cannot duplicate
+the alert. A valid first backup in progress without a prior success does not
+raise an unknown-outcome warning.
 
 | Alert                     | Severity | Condition / persistence                 |
 | ------------------------- | -------- | --------------------------------------- |

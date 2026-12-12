@@ -39,8 +39,8 @@ tests:
         values: '0x15'
       - series: 'pfc_backup_running{backup="postgres",environment="production",job="node"}'
         values: '1x15'
-      - series: 'pfc_backup_last_success_timestamp_seconds{backup="postgres",environment="production",job="node"}'
-        values: '1x15'
+      - series: 'pfc_backup_last_success_known{backup="postgres",environment="production",job="node"}'
+        values: '0x15'
       - series: 'pfc_backup_status_valid{backup="postgres",environment="production",job="node"}'
         values: '1x15'
       - series: 'pfc_backup_service_state_valid{backup="postgres",environment="production",job="node"}'
@@ -97,7 +97,6 @@ tests:
           - exp_labels:
               backup: postgres
               environment: production
-              job: node
               severity: warning
             exp_annotations:
               summary: PFC production backup telemetry is missing, stale or unconfirmed
@@ -116,3 +115,163 @@ tests:
               severity: warning
             exp_annotations:
               summary: PFC production backup telemetry is missing, stale or unconfirmed
+  - interval: 1m
+    input_series:
+      - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0+60x15'
+      - series: 'pfc_backup_status_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x10 1x4'
+      - series: 'pfc_backup_service_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_timer_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_last_run_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x10 1x4'
+      - series: 'pfc_backup_last_success_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x10 1x4'
+      - series: 'pfc_backup_running{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts:
+          - exp_labels:
+              backup: postgres
+              environment: production
+              severity: warning
+            exp_annotations:
+              summary: PFC production backup telemetry is missing, stale or unconfirmed
+      - eval_time: 11m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0+60x15'
+      - series: 'pfc_backup_status_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_service_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x10 1x4'
+      - series: 'pfc_backup_timer_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_last_run_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_last_success_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_running{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts:
+          - exp_labels:
+              backup: postgres
+              environment: production
+              severity: warning
+            exp_annotations:
+              summary: PFC production backup telemetry is missing, stale or unconfirmed
+      - eval_time: 11m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0+60x15'
+      - series: 'pfc_backup_status_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_service_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_timer_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x10 1x4'
+      - series: 'pfc_backup_last_run_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_last_success_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_running{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts:
+          - exp_labels:
+              backup: postgres
+              environment: production
+              severity: warning
+            exp_annotations:
+              summary: PFC production backup telemetry is missing, stale or unconfirmed
+      - eval_time: 11m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0+60x15'
+      - series: 'pfc_backup_status_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_service_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_timer_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_last_run_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x10 1x4'
+      - series: 'pfc_backup_last_success_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_running{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts:
+          - exp_labels:
+              backup: postgres
+              environment: production
+              severity: warning
+            exp_annotations:
+              summary: PFC production backup telemetry is missing, stale or unconfirmed
+      - eval_time: 11m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'pfc_backup_collection_timestamp_seconds{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0+60x15'
+      - series: 'pfc_backup_status_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_service_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_timer_state_valid{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_last_run_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '1x15'
+      - series: 'pfc_backup_last_success_known{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x10 1x4'
+      - series: 'pfc_backup_running{backup="postgres",environment="production",job="node",instance="shared:9100"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts:
+          - exp_labels:
+              backup: postgres
+              environment: production
+              severity: warning
+            exp_annotations:
+              summary: PFC production backup telemetry is missing, stale or unconfirmed
+      - eval_time: 11m
+        alertname: PFCBackupTelemetryInvalid
+        exp_alerts: []

@@ -48,6 +48,7 @@ class CollectorTest(unittest.TestCase):
     metrics = self.metrics()
     self.assertEqual(metrics["last_run_success"], 1)
     self.assertEqual(metrics["last_run_known"], 1)
+    self.assertEqual(metrics["last_success_known"], 1)
     self.assertEqual(metrics["last_trigger_timestamp_seconds"], NOW - 101)
 
   def test_running_false_is_not_failure(self):
@@ -57,6 +58,21 @@ class CollectorTest(unittest.TestCase):
     self.assertEqual(metrics["running"], 1)
     self.assertNotIn("last_run_success", metrics)
     self.assertEqual(metrics["last_success_timestamp_seconds"], NOW - 86400)
+
+  def test_initial_running_backup_has_no_recorded_success(self):
+    running = service(ActiveState="activating", ExecMainExitTimestamp="")
+    metrics = self.metrics(dict(STATUS, lastRunSuccess=False, lastSuccessTimestamp=None), running, running)
+    self.assertEqual(metrics["last_success_known"], 0)
+    self.assertEqual(metrics["running"], 1)
+    self.assertNotIn("last_success_timestamp_seconds", metrics)
+    self.assertNotIn("last_run_success", metrics)
+    self.assertEqual(self.metrics(None)["last_success_known"], 0)
+
+  def test_signal_exit_is_failure_even_if_reported_result_success(self):
+    killed = service(ExecMainCode="2", ExecMainStatus="9")
+    metrics = self.metrics(STATUS, killed, killed)
+    self.assertEqual(metrics["last_run_known"], 1)
+    self.assertEqual(metrics["last_run_success"], 0)
 
   def test_prelock_failure_does_not_reuse_old_success(self):
     failed = service(ActiveState="failed", Result="exit-code", ExecMainStatus="1")
@@ -83,19 +99,28 @@ class CollectorTest(unittest.TestCase):
     for timer in (dict(TIMER, ActiveState="inactive"), dict(TIMER, LastTriggerUSec="oops"), None):
       self.assertEqual(self.metrics(timer=timer)["timer_state_valid"], 0)
 
+  def test_ancestor_contract_refuses_unsafe_ownership_mode_and_symlink(self):
+    for mode, owner in ((stat.S_IFDIR | 0o755, 12345), (stat.S_IFDIR | 0o775, 0), (stat.S_IFLNK | 0o777, 0)):
+      with patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=mode, st_uid=owner)):
+        with self.assertRaises(ValueError):
+          collect.trusted_directory(Path("/srv/pfc/production/db"))
+    with patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)):
+      collect.trusted_directory(Path("/srv/pfc/production/db"))
+
   def test_untrusted_status_and_duplicates(self):
     with tempfile.TemporaryDirectory() as directory:
       file = Path(directory) / "status.json"
       file.write_text(json.dumps(STATUS))
       file.chmod(0o600)
       with patch.object(collect, "trusted_directory"), patch.object(collect.os, "fstat") as fake:
-        from types import SimpleNamespace
-        import stat
         fake.return_value = SimpleNamespace(st_uid=0, st_gid=0, st_mode=stat.S_IFREG | 0o600,
                                             st_nlink=1, st_size=100)
         self.assertEqual(collect.read_status(file, NOW), STATUS)
         for raw in ('{"lastRunTimestamp":1,"lastRunTimestamp":2}', json.dumps(dict(STATUS, lastRunSuccess=1)),
-                    json.dumps(dict(STATUS, lastRunTimestamp=NOW + 1)), "x" * 4097):
+                    json.dumps(dict(STATUS, lastRunTimestamp=NOW + 1)),
+                    json.dumps(dict(STATUS, lastSuccessTimestamp=NOW - 101)),
+                    json.dumps(dict(STATUS, lastRunSuccess=False)),
+                    json.dumps(dict(STATUS, lastSuccessTimestamp=None)), "x" * 4097):
           file.write_text(raw)
           with self.assertRaises(ValueError):
             collect.read_status(file, NOW)
@@ -110,6 +135,7 @@ class CollectorTest(unittest.TestCase):
       with patch.object(collect, "output_directory", local_output_directory):
         collect.publish(output, self.metrics())
       self.assertEqual(output.stat().st_mode & 0o777, 0o644)
+      self.assertIn("# HELP pfc_backup_last_run_success ", output.read_text())
       self.assertIn('pfc_backup_last_run_success{backup="postgres",environment="production"} 1', output.read_text())
       self.assertEqual(list(Path(directory).iterdir()), [output])
 
@@ -124,12 +150,13 @@ class DirectoryContractTest(unittest.TestCase):
     self.leaf = self.parent / "node-exporter"
     self.leaf.mkdir(mode=0o755)
     self.output = self.leaf / "pfc_backup.prom"
+    self.parent_owner = 12345
     original_fstat = os.fstat
 
     def fstat(fd):
       info = original_fstat(fd)
       path = Path(os.readlink(f"/proc/self/fd/{fd}"))
-      owner = 12345 if path == self.parent else 0
+      owner = self.parent_owner if path == self.parent else 0
       return SimpleNamespace(st_uid=owner, st_gid=owner, st_mode=info.st_mode,
                              st_dev=info.st_dev, st_ino=info.st_ino)
 
@@ -142,6 +169,18 @@ class DirectoryContractTest(unittest.TestCase):
   def test_prometheus_owned_parent_and_root_textfile_directory(self):
     collect.publish(self.output, {"collection_timestamp_seconds": NOW})
     self.assertTrue(self.output.exists())
+
+  def test_root_parent_does_not_require_prometheus_account(self):
+    self.parent_owner = 0
+    with patch.object(collect.pwd, "getpwnam", side_effect=KeyError("prometheus")) as lookup:
+      collect.publish(self.output, {"collection_timestamp_seconds": NOW})
+      lookup.assert_not_called()
+
+  def test_missing_account_refuses_non_root_parent(self):
+    with patch.object(collect.pwd, "getpwnam", side_effect=KeyError("prometheus")):
+      with self.assertRaisesRegex(ValueError, "Missing Prometheus account"):
+        collect.publish(self.output, {})
+    self.assertFalse(self.output.exists())
 
   def test_replaced_directory_is_not_followed(self):
     outside = self.base / "outside"

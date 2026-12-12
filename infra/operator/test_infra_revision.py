@@ -64,10 +64,10 @@ class RuntimeMaintenanceTest(unittest.TestCase):
   def test_infra_operations_remain_available_without_compatible_node(self):
     with patch.object(infra.engine, "verify_platform") as platform_check, \
          patch.object(infra.engine, "verify_host", side_effect=infra.engine.Refusal("Node mismatch")) as runtime:
-      for scope in ("operator", "nginx", "backup"):
+      for scope in ("operator", "nginx", "backup", "prometheus", "backup-monitoring"):
         infra.verify_infra_host(scope, "install")
       infra.verify_infra_host("production", "status")
-      self.assertEqual(platform_check.call_count, 4)
+      self.assertEqual(platform_check.call_count, 6)
       runtime.assert_not_called()
       with self.assertRaisesRegex(infra.engine.Refusal, "Node mismatch"):
         infra.verify_infra_host("production", "install")
@@ -522,17 +522,28 @@ class BackupMonitoringDirectoryTest(unittest.TestCase):
       leaf.mkdir(mode=0o755)
       output = leaf / "pfc_backup.prom"
       original_fstat = os.fstat
+      parent_owner = 12345
 
       def fstat(fd):
         info = original_fstat(fd)
         path = Path(os.readlink(f"/proc/self/fd/{fd}"))
-        owner = 12345 if path == parent else 0
+        owner = parent_owner if path == parent else 0
         return types.SimpleNamespace(st_uid=owner, st_gid=owner, st_mode=info.st_mode,
                                      st_dev=info.st_dev, st_ino=info.st_ino)
 
       with patch.object(infra.engine, "protected_dir"), \
            patch.object(infra.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=12345, pw_gid=12345)), \
            patch.object(infra.os, "fstat", side_effect=fstat):
+        with patch.object(infra.pwd, "getpwnam", side_effect=KeyError("prometheus")) as lookup:
+          with self.assertRaisesRegex(infra.engine.Refusal, "Missing Prometheus account"):
+            with infra.output_directory(output):
+              self.fail("Untrusted parent accepted")
+          parent_owner = 0
+          lookup.reset_mock()
+          with infra.output_directory(output) as (fd, _):
+            self.assertFalse(infra.output_present(output, fd))
+          lookup.assert_not_called()
+        parent_owner = 12345
         with infra.output_directory(output) as (fd, _):
           self.assertFalse(infra.output_present(output, fd))
           outside = Path(temp) / "outside"
