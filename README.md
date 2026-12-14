@@ -90,15 +90,16 @@ pnpm exec playwright test --config=apps/astro/playwright.config.ts
 
 ### Запуск та збірка
 
-| Команда            | Призначення                                                            |
-| ------------------ | ---------------------------------------------------------------------- |
-| `pnpm dev`         | Запуск усіх застосунків у режимі розробки.                             |
-| `pnpm dev:web`     | Запуск вебзастосунку в режимі розробки.                                |
-| `pnpm build`       | Збірка всіх workspace-пакетів із командою build.                       |
-| `pnpm build:web`   | Збірка вебзастосунку та його залежностей.                              |
-| `pnpm start:web`   | Запуск зібраного вебзастосунку.                                        |
-| `pnpm build:linux` | Підготовка Linux-артефакту обраного застосунку (web за замовчуванням). |
-| `pnpm start:linux` | Локальний запуск Linux-релізу обраного застосунку через Docker.        |
+| Команда            | Призначення                                                                 |
+| ------------------ | --------------------------------------------------------------------------- |
+| `pnpm dev`         | Запуск усіх застосунків у режимі розробки.                                  |
+| `pnpm dev:web`     | Запуск вебзастосунку в режимі розробки.                                     |
+| `pnpm build`       | Збірка всіх workspace-пакетів із командою build.                            |
+| `pnpm build:web`   | Збірка вебзастосунку та його залежностей.                                   |
+| `pnpm start:web`   | Запуск зібраного вебзастосунку.                                             |
+| `pnpm build:linux` | Підготовка Linux-артефакту обраного застосунку (web за замовчуванням).      |
+| `pnpm start:linux` | Локальний запуск Linux-релізу обраного застосунку через Docker.             |
+| `pnpm deliver`     | Доставка перевіреного Linux-релізу через SSH (найновіший за замовчуванням). |
 
 ### Налаштування порту
 
@@ -191,7 +192,7 @@ pnpm start:linux
 pnpm start:linux --app=web
 ```
 
-Команда використовує той самий `RELEASES_DIR`, перевіряє SHA-256 та ревізію, запускає Linux/amd64 контейнер з Node 24.20.0 і розпаковує архів у тимчасовий каталог контейнера. Вихідний реліз монтується лише для читання. Повторна збірка, встановлення залежностей і підключення робочої копії не потрібні; smoke не потребує доступу до БД. Найновіший реліз визначається за UTC timestamp у назві каталогу, а не за датою зміни файлів. Пошкоджений найновіший реліз блокує запуск — автоматичного переходу до старішого немає. Для явного вибору іншого релізу, навіть якщо поточна Git-ревізія змінилася:
+Команда використовує той самий `RELEASES_DIR`, перевіряє SHA-256 та ревізію, запускає Linux/amd64 контейнер з Node 24.23.0 і розпаковує архів у тимчасовий каталог контейнера. Вихідний реліз монтується лише для читання. Повторна збірка, встановлення залежностей і підключення робочої копії не потрібні; smoke не потребує доступу до БД. Найновіший реліз визначається за UTC timestamp у назві каталогу, а не за датою зміни файлів. Пошкоджений найновіший реліз блокує запуск — автоматичного переходу до старішого немає. Для явного вибору іншого релізу, навіть якщо поточна Git-ревізія змінилася:
 
 ```bash
 pnpm start:linux --release="<timestamp>_<commit>"
@@ -212,11 +213,178 @@ pnpm start:linux --env="D:/configs/pfc/web.env.qa"
 
 Для smoke перевірте `/`, `/demo`, `/demo/envs` (передані значення), `/mark.svg`, `/favicon.ico`, `/apple-touch-icon.png`, CSS/JS з `/_next/static/`, `/demo/404` та демонстрації помилок і завантаження відповідно до їхнього призначення. У smoke модуль TODO вимкнений; головна має відображати відповідне повідомлення без доступу до БД. Для звичайного запуску функціонал однаковий незалежно від середовища; `NODE_ENV` визначає режим фреймворку, а не бізнес-логіку.
 
-Архів зберігає Linux symlinks і права доступу. Не розпаковуйте артефакт на Windows для подальшого перенесення файлів. На сумісному Linux достатньо перевірити checksum, розпакувати архів у новий каталог та запустити `node apps/web/server.js` від непривілейованого користувача з Node 24.20.0 і погодженим середовищем процесу. На сервер передається той самий перевірений артефакт, без повторної збірки або `pnpm install`.
+Архів зберігає Linux symlinks і права доступу. Не розпаковуйте артефакт на Windows для подальшого перенесення файлів. На сумісному Linux достатньо перевірити checksum, розпакувати архів у новий каталог та запустити `node apps/web/server.js` від непривілейованого користувача з Node >=24.23.0 <25 і погодженим середовищем процесу. На сервер передається той самий перевірений артефакт, без повторної збірки або `pnpm install`.
 
 Фінальні Playwright E2E і Lighthouse перевірки проводьте на запущеному Linux-артефакті в production-режимі з погодженою runtime-конфігурацією та ізольованими тестовими ресурсами. Канонічна команда Lighthouse: `pnpm test:linux:lighthouse` (#18). Канонічна команда Playwright: `pnpm test:linux:e2e` (#19). Локальний dev/start та Lighthouse у dev-режимі залишаються допоміжними для діагностики.
 
 Це не деплой і не CI/CD. Загальний план: [Linux Build Implementation Plan](docs/plans/linux-build.md).
+
+### HTTP health та ідентичність Web-релізу
+
+Внутрішні маршрути (loopback; публічний доступ має закрити reverse proxy у #38):
+
+| Метод і маршрут       | Успіх | Відмова | Призначення                              |
+| --------------------- | ----- | ------- | ---------------------------------------- |
+| GET /api/health/live  | 200   | —       | HTTP-процес відповідає, незалежно від БД |
+| GET /api/health/ready | 200   | 503     | Доступна й перевірена критична БД        |
+| GET /api/version      | 200   | 503     | Вбудовані app, revision та release       |
+
+Усі відповіді мають `Cache-Control: no-store`. Readiness використовує окреме read-only підключення з лімітом 750 мс на connect і query, один активний probe на процес, внутрішній TTL 1 с і HTTP deadline 2 с. Помилка БД не є причиною рестарту служби. Smoke без БД повертає 503 на readiness; readiness не замінює перевірку міграцій.
+
+`pnpm build:linux` пакує `apps/web/release.json` всередині standalone-архіву з повним Git SHA та ID директорії релізу. Файл не потребує Git або runtime-конфігурації. Звичайний native build не містить production identity, тому version закономірно повертає 503.
+
+Після запуску погодженого DB-free Linux-релізу локально (`pnpm start:linux`):
+
+```bash
+curl -i http://127.0.0.1:3017/api/health/live
+curl -i http://127.0.0.1:3017/api/health/ready
+curl -i http://127.0.0.1:3017/api/version
+```
+
+Очікування: 200, 503, 200 відповідно; `revision` має точно збігатися з `revision.txt`, а `release` — з назвою запущеної директорії релізу. Для перевірки readiness=200 та поведінки при недоступній БД потрібен окремо погоджений ізольований тестовий runtime. Метрики експортуються окремим endpoint (див. наступний розділ).
+
+### HTTP metrics Web (#41)
+
+Внутрішній `GET /api/metrics` експортує Prometheus text format 0.0.4 з `Cache-Control: no-store`. Працює в тому самому Node.js процесі, що й Web; не потребує окремого сервісу, порту, конфігурації або секретів. Використовується `@prometheus-io/client` — наступник `prom-client`; реєстр створюється один раз на процес.
+
+| Метрики                                                                                           | Семантика                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `process_start_time_seconds`                                                                      | Unix timestamp запуску процесу (gauge)                                                      |
+| `process_cpu_seconds_total`, `process_cpu_user_seconds_total`, `process_cpu_system_seconds_total` | Накопичений CPU time (counter) від ініціалізації колектора                                  |
+| `process_resident_memory_bytes`, `nodejs_heap_size_used_bytes`, `nodejs_heap_size_total_bytes`    | Поточний RSS та Node.js heap (gauge, bytes)                                                 |
+| `process_open_fds`, `process_max_fds`                                                             | Відкриті та максимально доступні файлові дескриптори (gauge, Linux)                         |
+| `nodejs_eventloop_lag_seconds`, `nodejs_eventloop_lag_p99_seconds`                                | Затримка event loop, p99 за інтервал збору (gauge, seconds)                                 |
+| `nodejs_gc_duration_seconds`                                                                      | GC duration histogram, label `kind` від Node.js; samples з'являються після GC               |
+| `pfc_web_ready`                                                                                   | 1 — readiness пройдено, 0 — ні; gauge, спільний з health/ready probe                        |
+| `pfc_web_request_errors_total`                                                                    | Counter сповіщень Next.js onRequestError; label `kind`: render, route, action, proxy, other |
+
+Останній counter не є лічильником HTTP 5xx або всіх запитів: рахує лише серверні помилки, які перехопив Next.js. Не експортуємо маршрути, параметри URL, заголовки, ідентифікатори, SQL або повідомлення помилок. Дозволений перелік runtime metric families фіксований; цільовий бюджет — не більше 100 samples та 16 KiB на scrape. Не додавайте змінні labels із даних запиту.
+
+Scrape виконує ту саму readiness-перевірку з TTL 1 с та deadline 2 с; паралельні scrape об'єднуються без додаткових DB connections. Недоступність БД означає `pfc_web_ready 0` у валідній HTTP 200 відповіді; лише збій експорту повертає 503 без діагностичних деталей. `up` створює сам Prometheus, застосунок його не експортує. Метрики не замінюють health/version або migration gate.
+
+Локальна перевірка після запуску DB-free Linux smoke (`pnpm start:linux`):
+
+```bash
+curl -fsS http://127.0.0.1:3017/api/metrics
+curl -fsS http://127.0.0.1:3017/api/metrics | promtool check metrics
+```
+
+`promtool` — окремо встановлений інструмент Prometheus, не runtime dependency. Очікування: HTTP 200, readiness 0, counters від 0. Для контрольованої серверної помилки відкрийте на локальному smoke `/demo/error` і повторіть scrape: counter з `kind="render"` має зрости. У нормальному погодженому staging runtime readiness має бути 1. Не запускайте навмисні помилки в production.
+
+На `shared` Prometheus може збирати production з `http://127.0.0.1:7100/api/metrics` (15 с, timeout 5 с); staging — опційно `127.0.0.1:7101`, без алертів на штатно зупинене середовище. Labels `job`, `instance`, `environment` задає центральний Prometheus. Nginx блокує метрики публічно (404); перевіряємо локальний scrape та зовнішній 404 після окремо погодженого deployment. Shared Infrastructure володіє центральним конфігом і загальними правилами; PFC володіє власним scrape-фрагментом і правилами. Інсталяція, оновлення та видалення: [server Prometheus runbook](docs/runbooks/server-prometheus.md).
+
+Моніторинг production-бекапів (#103) має незалежний scope `backup-monitoring`: PFC володіє oneshot/timer, textfile-метриками та alert rules; наявні Shared Prometheus і Node Exporter лише підхоплюють файли. Порядок доставки, перевірки та видалення — у [backup monitoring runbook](docs/runbooks/server-backup-monitoring.md).
+
+### Серверні середовища: systemd service Web
+
+План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #66; колишня #55).
+
+Передумови на погодженому Linux/amd64-сервері: сумісні системні бібліотеки, systemd як PID 1, стабільний Node >=24.23.0 <25 за шляхом `/usr/bin/node` (точна версія з `.nvmrc` використовується для розробки та Docker build/smoke; підтримуються новіші minor/patch в межах тієї ж major) та погоджений вільний TCP-порт. Bootstrap створює непривілейованого користувача і групу `pfc-web-staging` або `pfc-web-production` без інтерактивного входу та окремі root-owned каталоги. Обліковий запис застосунку має лише читацький доступ до артефакту, його батьківських каталогів, unit і preflight; не може змінювати `current`, інфраструктуру або env-файл. Не надавайте йому sudo. Операції з БД та production-сервером погоджуються окремо.
+
+| Призначення                                                 | Шлях                                                     |
+| ----------------------------------------------------------- | -------------------------------------------------------- |
+| Незмінні розпаковані релізи Web                             | `/srv/pfc/<environment>/apps/web/releases/<release-id>/` |
+| Активний реліз (symlink, керований deployment-користувачем) | `/srv/pfc/<environment>/apps/web/current`                |
+| Майбутнє сховище infra-ревізій (незалежне від релізів)      | `/srv/pfc/<environment>/infra/revisions/<revision-id>/`  |
+| Приватна конфігурація (root-owned, mode `0600`)             | `/srv/pfc/<environment>/shared/config/web.env`           |
+| Встановлений unit (root-owned, mode `0644`)                 | `/etc/systemd/system/pfc-web-<environment>.service`      |
+| Встановлений preflight (root-owned, mode `0644`)            | `/usr/local/libexec/pfc/<environment>/web-preflight.mjs` |
+
+Серверні staging і production мають незалежні release pointers, infra revision, env-файли, бази та service accounts. Використовується той самий Linux-артефакт і `NODE_ENV=production` в обох середовищах. Staging — спрощене середовище без регулярного production backup та відповідних alert rules; перевірки безпечності міграцій і відокремлення БД залишаються чинними. Ні staging, ні production не використовують локальні dev/QA credentials.
+
+Зберігайте unit обраного середовища та preflight з `infra/systemd/` однієї погодженої infra-ревізії. Встановлюйте їх разом через bootstrap, не редагуйте встановлені копії вручну. Для кожного іншого застосунку додається власний unit, runtime-конфігурація та release/entrypoint контракт; не копіюйте Web-specific перевірку PostgreSQL до сервісів без БД. Bootstrap підтримує явні `--environment=staging|production` і `--app=web`; непідтримувані застосунки відхиляються.
+
+#### Перший bootstrap сервера
+
+Покрокова процедура доставки bootstrap, первинного встановлення та перевірки: [Production deployment runbook](docs/runbooks/production-deploy.md).
+
+Погодьте порт із власником shared host (не лише за відсутністю активного listener: перевірте зарезервовані для інших сервісів порти). Приклад read-only інвентаризації: `sudo ss -ltnp`, `sudo systemctl list-sockets --all --no-pager`, `cat /proc/sys/net/ipv4/ip_local_port_range`. Приклади портів: production 7100, staging 7101. На конкретному сервері погодьте allocation окремо.
+
+Доставте перевірену Git-ревізію `infra/` разом із `.nvmrc` (наприклад, через `git archive` та SSH/SCP) у приватний staging-каталог адміністратора. Виконуйте лише перевірений власником код із довіреної ревізії, не запускайте завантажені з неперевірених джерел скрипти через sudo. З кореня доставленої структури спочатку виконайте read-only перевірку:
+
+```bash
+sudo bash infra/bootstrap.sh --environment=staging --app=web --port=7101 --check
+```
+
+Після приймання результату та явного погодження встановлення:
+
+```bash
+sudo bash infra/bootstrap.sh --environment=staging --app=web --port=7101 --apply
+```
+
+Для production замініть `--environment=staging --port=7101` на погоджені `--environment=production --port=7100`. Bootstrap перевіряє також порт, зарезервований конфігурацією іншого середовища, навіть якщо його служба зупинена.
+
+Bootstrap створює лише початкові project-owned каталоги, локального runtime-користувача/групу, `web.env` з одним рядком `PORT`, unit та preflight. Він перевіряє Node, зайнятість TCP-порту, права й наявну конфігурацію; не перезаписує наявні файли, не змінює права існуючих каталогів, не створює `current`, не розпаковує реліз, не створює БД, не виконує `daemon-reload`, `enable` або `start`. Повторний запуск до першої активації можливий за ідентичної конфігурації; існуючий `current` або drift — відмова, а не мовчазне виправлення. У разі часткової помилки перевірте стан та повторіть з тією ж ревізією після погодження; installer не видаляє вже створені ресурси. Подальші app та infra оновлення належать #54 і #55.
+
+Після окремого погодження конфігурації, доповніть створений `web.env` на сервері (не передавайте credentials через CLI або Git). Зберігайте один простий `PORT=<ціле число>` без повторів та погоджені runtime-ключі. Нижче синтетичний приклад, не готові credentials:
+
+```dotenv
+PORT=7101
+DATABASE_URL=postgresql://<staging-runtime-role>:<encoded-password>@127.0.0.1:5432/pfc_staging
+```
+
+Для production використовуйте окрему роль, `pfc_prod` та погоджений production-порт. Unit встановлює `NODE_ENV=production` та `HOSTNAME=127.0.0.1`; preflight відхиляє перевизначення цих значень, відсутній/неправильний порт, `SMOKE_MODE` та URL іншої БД, зокрема production у staging і навпаки. Він не підключається до PostgreSQL та не виводить значення env. systemd завантажує приватний файл перед стартом непривілейованого процесу. Перевірка URL не створює і не мігрує БД. Сервіс перезапускається після збою з паузою 5 секунд і обмеженням частоти; ручний stop залишається зупинкою. Вивід — journal. Реліз доступний лише для читання; якщо функціонал потребує runtime-cache або uploads, погодьте конкретний зовнішній writable path та перевірте його під hardening, не відкривайте запис до всього релізу.
+
+#### Активація та перевірка служби
+
+Доставка та активація розділені: `pnpm deliver` перевіряє та передає вибраний Linux-реліз через SSH; окремо встановлений root-owned `infra/deploy/release.py` приймає його через stdin, перевіряє SHA-256 та identity, безпечно розпаковує і зберігає immutable release. Операції `activate`, `status`, `rollback` і `recover` використовують явні environment/app/host, блокування та HTTP-перевірки. Активація не створює БД, не мігрує її, не змінює unit-файли і не вмикає автозапуск. Потрібні окремо погоджені runtime-конфігурація та сумісність схеми.
+
+```bash
+pnpm deliver
+pnpm deliver --app=web --host=shared --release="<exact-release-id>"
+```
+
+Доставка не завантажує `.env.local` і не потребує runtime credentials. Типове сховище — `releases/`; для зовнішнього сховища передайте `RELEASES_DIR` явно через середовище процесу. Для автоматизації з чистим JSON stdout використовуйте `pnpm --silent deliver` з тими самими параметрами. За замовчуванням — застосунок `web`, host із `delivery.config.json` (для PFC — `shared`) і найновіший опублікований реліз за UTC timestamp. Усі три параметри можна перевизначити; для CD явно фіксуйте release, app і host. Неоднозначний або пошкоджений найновіший реліз блокує доставку без fallback. Середовище визначається лише серверним installer.
+
+Host може бути SSH-аліасом, DNS-іменем, IPv4 або IPv6. Необов'язкові `--user` та `--port` перевизначають SSH-конфігурацію; при зміні host не успадковуються user/port іншого сервера з конфігурації проєкту. Наприклад:
+
+```bash
+pnpm deliver --host=192.0.2.10 --user=deploy --port=2222
+pnpm deliver:db --host=shared
+```
+
+Команди доставки релізів та інфраструктури використовують спільний SSH-транспорт і публікують перевірений архів та квитанцію доставки. Інфраструктура доставляється з погодженої Git-ревізії (HEAD за замовчуванням), незалежно від релізу застосунку та DB toolkit:
+
+```bash
+pnpm deliver:infra
+pnpm deliver:infra --host=shared --revision='<full-Git-SHA>'
+```
+
+Одноразовий trusted bootstrap і подальші `sudo pfc-infra install`, `status`, `rollback`, `recover` описані в [server infrastructure runbook](docs/runbooks/server-infrastructure.md). Явний SHA-256 з Work підтверджує привілейовані байти. Ревізії staging, production, Nginx, backup, Prometheus та спільних операторських інструментів незалежні; доставка не інсталює конфігурацію, не мігрує БД та не перезапускає застосунок.
+
+Web reverse proxy (поточний reference: production `https://pfc.viking-r.pp.ua` → `127.0.0.1:7100`; staging `https://pfc-staging.viking-r.pp.ua` → `127.0.0.1:7101`) належить окремому scope `nginx`. Головний домен пісочниці не належить PFC. Staging можна зупинити, його піддомен тоді повертає 503 без впливу на production. Потрібні Cloudflare Proxy, Full (strict), приватний origin key і сертифікат на Shared. Встановлення та rollback конфігу не перезапускають застосунок і не перезавантажують Nginx автоматично. Див. [Nginx runbook](docs/runbooks/server-nginx.md).
+
+Контент доставляється незалежно від Git, застосунку та DB toolkit, через той самий SSH-транспорт:
+
+```bash
+pnpm deliver:content --package=todo-example
+```
+
+Доставлений пакет залишається у приватному каталозі SSH-користувача до явного видалення. Серверний імпорт перевіряє SHA-256 та використовує тимчасову приватну копію. Якщо доставлено різні версії одного пакета, вкажіть `--sha256` потрібної версії. Видалення доставлених файлів: `sudo pfc-db-content --package=todo-example --remove-delivery` (з підтвердженням; без видалення записів із БД).
+
+Серверні операторські команди після одноразової інсталяції (див. [server database runbook](docs/runbooks/server-database.md)):
+
+```bash
+sudo pfc-db-create --db=pfc_staging
+sudo pfc-db-migrate --db=pfc_staging
+sudo pfc-db-seed --db=pfc_staging --set=todo-categories
+sudo pfc-db-content --db=pfc_staging --package=todo-example
+sudo pfc-staging-deploy
+```
+
+Додайте `--check` для перевірки; `sudo pfc-db-seed --list` показує доступні сіди. Вибір точного артефакту підтримує `--release`. Деплой використовує DB toolkit тієї самої ревізії, не імпортує дані та не вмикає автозапуск. Видалення дозволене лише для порожньої початкової staging БД через `sudo pfc-db-drop --db=pfc_staging` з інтерактивним підтвердженням. Production налаштовується окремо; його БД не можна видалити цією командою.
+
+#### Резервні копії PostgreSQL
+
+Окремий інфраструктурний scope `backup`: ручні копії обох середовищ, автоматичний production backup о 03:15 Europe/Kyiv, retention 14 днів, незалежно від migration backups. Див. [server backup runbook](docs/runbooks/server-backup.md). Локальний backup не захищає від втрати хоста; encrypted offsite backup (#97) залишається окремою задачею. Production backup metrics та алерти належать незалежному scope `backup-monitoring` (#103).
+
+```bash
+sudo pfc-db-backup --db=pfc_staging
+sudo pfc-db-backup --db=pfc_prod
+sudo pfc-db-backup --db=pfc_prod --list
+```
+
+Покрокові команди, вимоги до сервера, старт/stop/restart, перевірка фактичного PID, loopback, journal та відновлення описані в [deployment runbook](docs/runbooks/production-deploy.md#6-install-the-trusted-release-tool-54). Спочатку перевіряйте staging, потім окремо погоджуйте promotion того самого артефакту в production.
 
 ### Середовища застосунку та локальна staging БД
 

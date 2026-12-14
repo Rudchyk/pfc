@@ -107,3 +107,14 @@ test('restore and migration reject nonregular archive or sidecar entries', async
   await assert.rejects(resolveRestoreArchive(older, root), /regular, non-symlink/);
   await assert.rejects(assertRegularBackupFile(file + '.sha256'), /regular, non-symlink/);
 });
+
+test('production filename is server-only and can be selected by exact production target', async (t) => {
+  const { root } = await fixture(t);
+  const name = older.replace('pfc_', 'pfc_prod_');
+  assert.throws(() => parseBackupArchiveName(name));
+  assert.equal(parseBackupArchiveName(name, true).source, 'pfc_prod');
+  const dir = join(root, 'pfc_prod');
+  await mkdir(dir);
+  await writeFile(join(dir, name), 'fixture');
+  assert.equal(await selectLatestMigrationArchive('pfc_prod', root), join(dir, name));
+});

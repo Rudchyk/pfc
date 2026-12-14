@@ -58,3 +58,6 @@ coverage/
 
 # Astro generated types and cache
 .astro/
+
+# Python server installer bytecode
+__pycache__/
