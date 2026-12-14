@@ -123,7 +123,7 @@ export function isLocalTestDatabaseName(name: string): boolean {
 }
 
 export function requiresMigrationBackup(name: string): boolean {
-  return name === 'pfc' || name === 'pfc_staging';
+  return name === 'pfc' || name === 'pfc_staging' || name === 'pfc_prod';
 }
 
 export function assertStagingContentTarget(name: string): void {

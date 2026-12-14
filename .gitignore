@@ -55,3 +55,6 @@ coverage/
 
 # Private release runtime configuration
 /runtime-env/
+
+# Python server installer bytecode
+__pycache__/

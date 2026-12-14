@@ -36,7 +36,7 @@ export async function runMigrationFlow(
           'Initial database is no longer pristine; migration refused.',
         );
       }
-      console.log('Verified pristine initial database; migration backup not required.');
+      console.error('Verified pristine initial database; migration backup not required.');
     }
   }
 
