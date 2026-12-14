@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseApp } from './release-apps.mjs';
+import { startStaticRelease } from './start-static-release.mjs';
 import {
   checksum,
   csvField,
@@ -25,7 +26,8 @@ export function parseStartOptions(args) {
     options[key] = value;
   }
   const app = releaseApp(options.app);
-  if (app.kind !== 'node') throw new Error('Static release runtime is not yet supported.');
+  if (app.kind === 'static' && options.env !== undefined)
+    throw new Error('Static releases do not accept --env.');
   options.port ??= app.defaultPort;
   if (options.release !== undefined && !releasePattern.test(options.release)) {
     throw new Error(
@@ -141,12 +143,14 @@ function runDocker(args, options) {
 export async function startLinux(
   root,
   args,
-  { releasesDir = process.env.RELEASES_DIR, run = runDocker } = {},
+  { releasesDir = process.env.RELEASES_DIR, run = runDocker, assertDaemon } = {},
 ) {
   const options = parseStartOptions(args);
   const app = releaseApp(options.app);
   const name = options.release ?? latestRelease(root, releasesDir, app.name);
   const release = await verifyRelease(root, name, releasesDir, app.name);
+  if (app.kind === 'static')
+    return startStaticRelease(root, app, options, name, release, run, assertDaemon);
   const runtime = runtimeEnvironment(root, options.env, app.name);
   const profile = options.env === undefined ? 'smoke' : 'explicit';
   const env = { ...process.env };

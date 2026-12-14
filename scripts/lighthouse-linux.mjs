@@ -29,7 +29,9 @@ import {
 } from './lighthouse-policy.mjs';
 
 export function parseAuditOptions(args) {
-  return parseStartOptions(args);
+  const options = parseStartOptions(args);
+  if (options.app !== 'web') throw new Error('Static release Lighthouse is not yet supported.');
+  return options;
 }
 
 export function readMeasurement(report, url, profile) {

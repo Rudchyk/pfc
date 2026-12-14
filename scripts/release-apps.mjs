@@ -58,6 +58,8 @@ const applications = {
     buildOutput: 'apps/astro/dist',
     artifactName: 'astro-static.tar.gz',
     documentRoot: 'site',
+    internalPort: 8080,
+    defaultPort: 4323,
     requiredFiles: [
       'index.html',
       'about/index.html',

@@ -26,6 +26,7 @@ const profiles = ['desktop', 'mobile'];
 
 export function parseE2eOptions(args) {
   const options = parseStartOptions(args);
+  if (options.app !== 'web') throw new Error('Static release E2E is not yet supported.');
   if (options.env === undefined) throw new Error('Explicit staging-test --env=<path> is required.');
   return options;
 }

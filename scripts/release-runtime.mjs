@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { parseStartOptions } from './start-linux.mjs';
 import { releaseApp } from './release-apps.mjs';
+import { requireLocalDocker } from './docker-local.mjs';
 
 const labelPrefix = 'pfc.release.';
 const labelKeys = ['app', 'name', 'revision', 'sha256', 'profile', 'port'];
@@ -18,13 +19,7 @@ function docker(args) {
 
 // Read only non-secret fields. Never inspect container environment variables.
 export function findRuntime(options, run = docker, env = process.env, profile = 'smoke') {
-  // A remote Docker daemon cannot establish identity of a listener on this host.
-  const endpoint =
-    !env.DOCKER_CONTEXT && env.DOCKER_HOST
-      ? env.DOCKER_HOST
-      : run(['context', 'inspect', '--format', '{{(index .Endpoints "docker").Host}}']);
-  if (!/^(unix:\/\/|npipe:\/\/)/.test(endpoint))
-    throw new Error('Release verification requires a local Docker daemon.');
+  requireLocalDocker(run, env);
   const matches = run([
     'ps',
     '--no-trunc',
