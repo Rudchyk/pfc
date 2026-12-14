@@ -290,6 +290,15 @@ test('unsupported applications cannot start another application release or invok
   }
 });
 
+test('static artifacts cannot enter the existing Node runtime or its environment loader', async (t) => {
+  const { root } = fixture(t);
+  await assert.rejects(
+    startLinux(root, ['--app=astro'], { run: () => assert.fail('must not start Docker') }),
+    /Static release runtime is not yet supported/,
+  );
+  assert.throws(() => runtimeEnvironment(root, undefined, 'astro'), /do not have a runtime/);
+});
+
 test('explicit staging runtime forwards only its own validated target and never production or working DB', async (t) => {
   const { root } = fixture(t);
   const file = join(root, 'web.env.staging');

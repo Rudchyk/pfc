@@ -79,7 +79,27 @@ pnpm exec playwright test --config=apps/astro/playwright.config.ts
 
 Тестовий preview використовує окремий loopback-порт 4322 (має бути вільним); перевірки не потребують БД. `pnpm dev` та `pnpm build` охоплюють також Astro, тоді як `pnpm dev:web` і `pnpm build:web` залишаються Next.js-специфічними.
 
-Структура: `src/pages/` — маршрути, `src/layouts/` — оболонка та метадані, `src/components/` — спільні компоненти, `src/styles/` — CSS, `public/` — статичні assets. Демо завжди noindex, не містить публічного sitemap чи аналітики. Статичний `dist/` можна розмістити на погодженому статичному хостингу без Node.js runtime; preview не є production-сервером. Cloudflare deployment та реальна CMS/admin інтеграція не входять до локального демо. Існуючий `build:linux` призначений для зареєстрованих Linux runtime-застосунків, не для цього static workspace.
+Структура: `src/pages/` — маршрути, `src/layouts/` — оболонка та метадані, `src/components/` — спільні компоненти, `src/styles/` — CSS, `public/` — статичні assets. Демо завжди noindex, не містить публічного sitemap чи аналітики. Статичний `dist/` можна розмістити на погодженому статичному хостингу без Node.js runtime; preview не є production-сервером.
+
+### Незалежний реліз Astro
+
+З чистої закоміченої робочої копії, з установленим Docker:
+
+```bash
+pnpm build:linux --app=astro
+```
+
+Команда використовує той самий pinned builder, повну перевірку PFC, але компілює тільки `@pfc/astro`. Публікує окремий незмінний реліз у `releases/astro/<release-id>/` (або погодженому `RELEASES_DIR`):
+
+```text
+astro-static.tar.gz
+astro-static.tar.gz.sha256
+revision.txt
+```
+
+Архів містить `release.json` з ідентичністю та `site/` із шістьма явно визначеними файлами демонстраційного сайту: три HTML-сторінки, дві іконки та `robots.txt`. Лише `site/` є document root. Зайві файли, symlinks, невідповідна ідентичність або відсутні очікувані файли блокують пакування; список файлів референсу змінюється явно разом із його контрактом. Немає Node.js entrypoint, `node_modules`, конфігурації середовища чи БД. `build:linux` без параметра й надалі збирає `web`.
+
+Погоджена архітектура повного циклу: [ADR 083](docs/architecture/adr-083-astro-static-delivery.md). `start:linux --app=astro`, серверний інсталятор, Nginx і реальний деплой ще потребують окремої реалізації й приймання; не доставляйте цей артефакт на сервер до готовності статичного серверного контракту. Cloudflare Workers/Pages та CMS/admin залишаються окремими варіантами для реальних продуктів.
 
 Опційний план: [Astro Foundation](docs/plans/astro-foundation.md).
 
@@ -161,7 +181,7 @@ pnpm build:linux --app=web
 
 Команда виконує локальний `pnpm check`, перевіряє чистоту checkout, передає лише закомічений Git archive до builder, повторює `pnpm check` усередині Docker і компілює лише обраний workspace-застосунок та необхідні залежності через Turbo filter. `pnpm check` залишається загальним для всього монорепозиторію. Після встановлення залежностей перевірка та компіляція не мають доступу до мережі. Локальні env, backup, CMS-дані, попередні релізи та згенеровані файли не входять до контексту збірки. Секрети не передаються під час збірки.
 
-Параметр `--app=<name>` є спільним для `build:linux` і `start:linux`. Підтримувані застосунки та їхні контракти (workspace package, вихідний каталог, ім’я артефакту, runtime entrypoint, необхідні каталоги, порти та дозволені runtime-змінні) описані в `scripts/release-apps.mjs`. Наразі зареєстрований лише `web`; API, Admin, Worker тощо додаються після реалізації відповідного застосунку та його Linux build/runtime контракту. Невідомий застосунок відхиляється до Docker, без fallback до web. Не вважайте всі майбутні застосунки Next.js standalone.
+Параметр `--app=<name>` є спільним для `build:linux` і `start:linux`. Підтримувані застосунки та їхні окремі контракти описані в `scripts/release-apps.mjs`. `web` підтримує Node.js standalone build/runtime; `astro` підтримує окрему статичну збірку (див. розділ Astro), але статичний runner ще не реалізовано. API, Admin, Worker тощо додаються після реалізації їхнього контракту. Невідомий застосунок або непідтримуваний runtime відхиляється до Docker, без fallback до web. Не вважайте всі майбутні застосунки Next.js standalone.
 
 За замовчуванням результат зберігається в кореневому `releases/`. За потреби задайте в кореневому `.env.local` (не в QA чи env застосунку):
 

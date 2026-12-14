@@ -9,6 +9,7 @@ const seoPreviewEnv = {
 // Only applications with an approved build and runtime artifact contract belong here.
 const applications = {
   web: {
+    kind: 'node',
     name: 'web',
     workspace: '@pfc/web',
     buildOutput: 'apps/web/.next/standalone',
@@ -49,6 +50,22 @@ const applications = {
       TEST_WEB_RUNTIME_VAR: 'smoke-web',
       NEXT_TEST_WEB_VAR: 'smoke-next',
     },
+  },
+  astro: {
+    kind: 'static',
+    name: 'astro',
+    workspace: '@pfc/astro',
+    buildOutput: 'apps/astro/dist',
+    artifactName: 'astro-static.tar.gz',
+    documentRoot: 'site',
+    requiredFiles: [
+      'index.html',
+      'about/index.html',
+      '404.html',
+      'favicon.svg',
+      'apple-touch-icon.png',
+      'robots.txt',
+    ],
   },
 };
 

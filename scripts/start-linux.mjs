@@ -25,6 +25,7 @@ export function parseStartOptions(args) {
     options[key] = value;
   }
   const app = releaseApp(options.app);
+  if (app.kind !== 'node') throw new Error('Static release runtime is not yet supported.');
   options.port ??= app.defaultPort;
   if (options.release !== undefined && !releasePattern.test(options.release)) {
     throw new Error(
@@ -92,6 +93,7 @@ export async function verifyArtifact(root, name, releasesDir, artifact) {
 
 export function runtimeEnvironment(root, envPath, appName) {
   const app = releaseApp(appName);
+  if (app.kind !== 'node') throw new Error('Static releases do not have a runtime environment.');
   const runtimeKeys = app.runtimeKeys;
   if (envPath === undefined) return { ...app.smokeEnv };
   const file = resolve(root, envPath);
