@@ -17,6 +17,9 @@ import { requireLocalDocker } from './docker-local.mjs';
 import { releaseApp } from './release-apps.mjs';
 import { parseStartOptions, startLinux } from './start-linux.mjs';
 import { staticNginxConfig } from './start-static-release.mjs';
+import { findRuntime } from './release-runtime.mjs';
+import { e2eLinux } from './e2e-linux.mjs';
+import { auditLinux } from './lighthouse-linux.mjs';
 
 const app = releaseApp('astro');
 const revision = 'a'.repeat(40);
@@ -203,5 +206,222 @@ test('refuses damaged archive or sidecar, including syntactically incomplete tar
       run: () => assert.fail('must not invoke Docker'),
     }),
     /checksum mismatch/,
+  );
+});
+
+const staticArgs = ['--app=astro', '--release=' + name];
+const staticUrl = 'http://127.0.0.1:4323';
+
+function runtimeFixture(digest) {
+  return { id: 'b'.repeat(64), name, revision, digest };
+}
+
+function staticResponse(url, { redirect, method }) {
+  assert.equal(new URL(url).origin, staticUrl);
+  assert.equal(redirect, 'manual');
+  const path = new URL(url).pathname;
+  const data = {
+    '/': ['index.html', 'text/html'],
+    '/about/': ['about/index.html', 'text/html'],
+    '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+    '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
+    '/robots.txt': ['robots.txt', 'text/plain'],
+  };
+  const status = method === 'POST' ? 405 : path === '/about' ? 301 : data[path] ? 200 : 404;
+  const [file, type] = data[path] ?? ['404.html', 'text/html'];
+  const body = 'fixture: ' + file;
+  return new Response(body, {
+    status,
+    headers: {
+      'Content-Type': type,
+      'Content-Length': String(Buffer.byteLength(body)),
+      'X-Robots-Tag': 'noindex, nofollow',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...(status === 301 ? { Location: '/about/' } : {}),
+    },
+  });
+}
+
+test('static Docker verification selects port 8080 and static profile only', () => {
+  const options = parseStartOptions(staticArgs);
+  const { id, digest } = runtimeFixture('c'.repeat(64));
+  const metadata = {
+    app: 'astro',
+    name,
+    revision,
+    sha256: digest,
+    profile: 'static',
+    running: true,
+    port: '4323',
+    ports: { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: '4323' }] },
+    mounts: [{ Type: 'bind', Destination: '/release', RW: false }],
+  };
+  const run =
+    (overrides = {}) =>
+    (args) => {
+      if (args[0] === 'context') return 'unix:///var/run/docker.sock';
+      if (args[0] === 'ps') return id;
+      assert.ok(!args.join(' ').includes('.Config.Env'));
+      return JSON.stringify({ ...metadata, ...overrides });
+    };
+  assert.deepEqual(findRuntime(options, run(), {}), runtimeFixture(digest));
+  for (const invalid of [
+    { app: 'web' },
+    { profile: 'smoke' },
+    { ports: { '3000/tcp': metadata.ports['8080/tcp'] } },
+    { ports: { '8080/tcp': [{ HostIp: '0.0.0.0', HostPort: '4323' }] } },
+    { mounts: [{ Type: 'bind', Destination: '/release', RW: true }] },
+  ])
+    assert.throws(() => findRuntime(options, run(invalid), {}));
+});
+
+test('Astro E2E verifies actual archive bytes in both profiles without database or env access', async (t) => {
+  const { root, digest } = fixture(t);
+  const runtime = runtimeFixture(digest);
+  const calls = [];
+  const dependencies = {
+    releasesDir: '',
+    runtime: () => runtime,
+    staticFetch: staticResponse,
+    loadRuntime: () => assert.fail('no runtime env'),
+    compareEnvironment: () => assert.fail('no runtime env'),
+    databaseRun: () => assert.fail('no database'),
+    browser: (ctx) => {
+      assert.equal(ctx.app, 'astro');
+      assert.equal(ctx.url, staticUrl);
+      assert.equal(ctx.marker, undefined);
+      calls.push(ctx.profile);
+    },
+  };
+  const summary = await e2eLinux(root, ['--app=astro'], dependencies);
+  assert.deepEqual(calls, ['desktop', 'mobile']);
+  assert.equal(summary.status, 'PASS');
+  assert.equal(summary.release, name);
+  for (const [pattern, staticFetch] of [
+    [
+      /archive bytes mismatch/,
+      (url, options) => {
+        const response = staticResponse(url, options);
+        if (url !== staticUrl + '/') return response;
+        return new Response('different!'.padEnd('fixture: index.html'.length), {
+          headers: response.headers,
+        });
+      },
+    ],
+    [
+      /HTTP contract mismatch/,
+      (url, options) => {
+        const response = staticResponse(url, options);
+        if (url === staticUrl + '/') response.headers.delete('x-robots-tag');
+        return response;
+      },
+    ],
+    [
+      /HTTP contract mismatch/,
+      (url, options) =>
+        url.endsWith('/about') ? new Response(null, { status: 302 }) : staticResponse(url, options),
+    ],
+  ]) {
+    await assert.rejects(
+      e2eLinux(root, staticArgs, {
+        ...dependencies,
+        staticFetch,
+        browser: () => assert.fail('must not launch'),
+      }),
+      pattern,
+    );
+  }
+  let checks = 0;
+  await assert.rejects(
+    e2eLinux(root, staticArgs, {
+      ...dependencies,
+      runtime: () => (++checks === 1 ? runtime : { ...runtime, id: 'd'.repeat(64) }),
+      browser: () => assert.fail('must not launch'),
+    }),
+    /changed during verification/,
+  );
+  const failed = [];
+  await assert.rejects(
+    e2eLinux(root, staticArgs, {
+      ...dependencies,
+      browser: ({ profile }) => {
+        failed.push(profile);
+        throw new Error('browser failed');
+      },
+    }),
+    /browser failed/,
+  );
+  assert.deepEqual(failed, ['desktop']);
+});
+
+function staticAuditReport(target, profile, crawlable = 0) {
+  return {
+    requestedUrl: target,
+    finalDisplayedUrl: target,
+    configSettings: { formFactor: profile },
+    categories: {
+      performance: { score: 0.75 },
+      accessibility: { score: 0.85 },
+      seo: { score: 0.65 },
+    },
+    audits: {
+      'http-status-code': { score: 1 },
+      'is-crawlable': { score: crawlable },
+      'largest-contentful-paint': { numericValue: 3000 },
+      'total-blocking-time': { numericValue: 0 },
+      'cumulative-layout-shift': { numericValue: 0 },
+      'resource-summary': {
+        details: {
+          items: [
+            { resourceType: 'script', transferSize: 0 },
+            { resourceType: 'stylesheet', transferSize: 0 },
+            { resourceType: 'total', transferSize: 5000 },
+          ],
+        },
+      },
+    },
+  };
+}
+
+test('Astro Lighthouse collects 12 baseline runs with medians and enforces noindex without unapproved budgets', async (t) => {
+  const { root, digest } = fixture(t);
+  let calls = 0;
+  const dependencies = {
+    releasesDir: '',
+    runtime: () => runtimeFixture(digest),
+    staticFetch: staticResponse,
+    preflight: () => assert.fail('use archive HTTP verification'),
+    loadRuntime: () => assert.fail('no runtime env'),
+    compareEnvironment: () => assert.fail('no runtime env'),
+    gather: (target, profile) => {
+      calls++;
+      return staticAuditReport(target, profile);
+    },
+  };
+  const result = await auditLinux(root, staticArgs, dependencies);
+  assert.equal(calls, 12);
+  assert.equal(result.status, 'BASELINE');
+  assert.equal(result.policy.mode, 'baseline-only');
+  assert.deepEqual(
+    result.results.map((r) => r.route),
+    ['/', '/', '/about/', '/about/'],
+  );
+  assert.equal(result.results[0].metrics.performance.median, 75);
+  assert.equal(result.results[0].transfers.script.median, 0);
+  assert.equal(result.results[0].transfers.total.median, 5000);
+  assert.equal(result.results[0].transfers.total.limit, undefined);
+  const failure = await auditLinux(root, staticArgs, {
+    ...dependencies,
+    gather: (url, profile) => staticAuditReport(url, profile, 1),
+  });
+  assert.equal(failure.status, 'FAIL');
+  await assert.rejects(
+    auditLinux(root, staticArgs, {
+      ...dependencies,
+      runtime: () => ({ ...runtimeFixture(digest), digest: 'f'.repeat(64) }),
+      gather: () => assert.fail('must not audit'),
+    }),
+    /does not match/,
   );
 });

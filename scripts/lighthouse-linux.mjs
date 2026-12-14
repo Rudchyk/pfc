@@ -17,6 +17,7 @@ import {
   findRuntime,
 } from './release-runtime.mjs';
 export { findRuntime } from './release-runtime.mjs';
+import { verifiedStaticTarget } from './static-release-verification.mjs';
 import {
   diagnosticLimits,
   profiles,
@@ -29,9 +30,7 @@ import {
 } from './lighthouse-policy.mjs';
 
 export function parseAuditOptions(args) {
-  const options = parseStartOptions(args);
-  if (options.app !== 'web') throw new Error('Static release Lighthouse is not yet supported.');
-  return options;
+  return parseStartOptions(args);
 }
 
 export function readMeasurement(report, url, profile) {
@@ -144,6 +143,28 @@ export function summarize(measurements, route) {
   };
 }
 
+// Collect the Astro baseline without inventing performance or transfer thresholds.
+// The approved noindex contract still gates each sample.
+const staticRoutes = ['/', '/about/'];
+
+export function summarizeStaticBaseline(measurements) {
+  if (measurements.length !== repetitions) throw new Error('Incomplete Astro baseline.');
+  const median = (key) => {
+    const values = measurements.map((m) => m[key]);
+    if (values.some((v) => !Number.isFinite(v) || v < 0))
+      throw new Error('Invalid Astro baseline measurement.');
+    return { median: values.toSorted((a, b) => a - b)[1], values };
+  };
+  const metrics = Object.fromEntries(
+    Object.keys({ ...scores, ...diagnosticLimits }).map((key) => [key, median(key)]),
+  );
+  const transfers = Object.fromEntries(
+    ['script', 'stylesheet', 'total'].map((type) => [type, median(type + '-transfer-bytes')]),
+  );
+  const seo = summarizeSeo(measurements, false);
+  return { metrics, transfers, seo, status: seo.status === 'FAIL' ? 'FAIL' : 'BASELINE' };
+}
+
 function reportDirectory(root) {
   let parent = root;
   for (const name of ['tmp', 'lighthouse']) {
@@ -201,10 +222,16 @@ export async function auditLinux(
   {
     releasesDir = process.env.RELEASES_DIR,
     runtime = (options) =>
-      findRuntime(options, undefined, undefined, options.env === undefined ? 'smoke' : 'explicit'),
+      findRuntime(
+        options,
+        undefined,
+        undefined,
+        options.app === 'astro' ? 'static' : options.env === undefined ? 'smoke' : 'explicit',
+      ),
     loadRuntime = runtimeEnvironment,
     compareEnvironment = assertRuntimeEnvironment,
     gather = collect,
+    staticFetch = fetch,
     preflight = async (url) => {
       const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
       await response.body?.cancel();
@@ -214,6 +241,7 @@ export async function auditLinux(
   } = {},
 ) {
   const options = parseAuditOptions(args);
+  const staticApp = options.app === 'astro';
   const explicit = options.env !== undefined;
   const config = explicit ? loadRuntime(root, options.env, options.app) : {};
   if (explicit) {
@@ -225,9 +253,14 @@ export async function auditLinux(
   }
   const expected = explicit ? expectedRuntimeEnvironment(options.app, config) : null;
   const indexable = config.SEO_INDEXABLE === 'true';
-  const container = runtime(options);
+  const staticTarget = staticApp
+    ? await verifiedStaticTarget(root, options, { releasesDir, runtime, request: staticFetch })
+    : null;
+  const container = staticTarget?.container ?? runtime(options);
   const name = options.release ?? container.name;
-  const release = await verifyRelease(root, name, releasesDir, options.app);
+  const release = staticApp
+    ? { revision: container.revision, digest: container.digest }
+    : await verifyRelease(root, name, releasesDir, options.app);
   if (
     container.name !== name ||
     container.revision !== release.revision ||
@@ -236,18 +269,20 @@ export async function auditLinux(
     throw new Error('Running Docker target does not match the verified release metadata.');
   // Pin the resolved name and identity throughout the entire audit, not the newest directory.
   options.release = name;
-  const checkRuntime = () => {
-    const current = runtime(options);
-    if (
-      current.id !== container.id ||
-      current.name !== name ||
-      current.revision !== release.revision ||
-      current.digest !== release.digest
-    )
-      throw new Error('Running release changed during audit.');
-    if (expected) compareEnvironment(current.id, expected);
-  };
-  checkRuntime();
+  const checkRuntime =
+    staticTarget?.check ??
+    (() => {
+      const current = runtime(options);
+      if (
+        current.id !== container.id ||
+        current.name !== name ||
+        current.revision !== release.revision ||
+        current.digest !== release.digest
+      )
+        throw new Error('Running release changed during audit.');
+      if (expected) compareEnvironment(current.id, expected);
+    });
+  await checkRuntime();
   console.log(
     '[PASS] Audit target verified: ' + release.revision + ' (' + options.app + '/' + name + ')',
   );
@@ -257,26 +292,28 @@ export async function auditLinux(
     revision: release.revision,
     sha256: release.digest,
     app: options.app,
-    runtimeProfile: explicit ? 'explicit' : 'smoke',
+    runtimeProfile: staticApp ? 'static' : explicit ? 'explicit' : 'smoke',
     target: 'http://127.0.0.1:' + options.port,
     measurement: 'lab',
     host: { node: process.version, platform: process.platform, arch: process.arch },
-    policy: { scores, diagnosticLimits, transferBudgets, repetitions, seoScores, seoRoutes },
+    policy: staticApp
+      ? { mode: 'baseline-only', routes: staticRoutes, repetitions, indexable: false }
+      : { scores, diagnosticLimits, transferBudgets, repetitions, seoScores, seoRoutes },
     status: 'INCOMPLETE',
     results: [],
   };
   try {
-    for (const route of explicit ? seoRoutes : routes) {
+    for (const route of staticApp ? staticRoutes : explicit ? seoRoutes : routes) {
       const url = summary.target + route;
-      checkRuntime();
-      await preflight(url);
+      await checkRuntime();
+      if (!staticApp) await preflight(url);
       for (const profile of profiles) {
         const measurements = [];
         const reports = [];
         for (let run = 1; run <= repetitions; run++) {
-          checkRuntime();
+          await checkRuntime();
           const name =
-            (route === '/' ? 'home' : route.slice(1).replaceAll('/', '-')) +
+            (route === '/' ? 'home' : route.slice(1).replace(/\/$/, '').replaceAll('/', '-')) +
             '-' +
             profile +
             '-' +
@@ -299,7 +336,9 @@ export async function auditLinux(
           profile,
           ...(seoOnly
             ? { seo: seoOnly, status: seoOnly.status, transfers: {} }
-            : summarize(measurements, route)),
+            : staticApp
+              ? summarizeStaticBaseline(measurements)
+              : summarize(measurements, route)),
           reports,
         });
         const result = summary.results.at(-1);
@@ -313,6 +352,11 @@ export async function auditLinux(
             (result.seo.indexable ? 'indexable' : 'noindex') +
             ')',
         );
+        if (staticApp) {
+          console.log(
+            '  ' + JSON.stringify({ metrics: result.metrics, transfers: result.transfers }),
+          );
+        }
         for (const [type, transfer] of Object.entries(result.transfers)) {
           if (transfer.status === 'FAIL')
             console.log(
@@ -327,12 +371,14 @@ export async function auditLinux(
         }
       }
     }
-    checkRuntime();
+    await checkRuntime();
     summary.status = summary.results.some((result) => result.status === 'FAIL')
       ? 'FAIL'
       : summary.results.some((result) => result.status === 'WARN')
         ? 'WARN'
-        : 'PASS';
+        : staticApp
+          ? 'BASELINE'
+          : 'PASS';
   } finally {
     writeFileSync(join(directory, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
     console.log('Lighthouse reports: ' + directory);

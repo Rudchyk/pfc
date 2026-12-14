@@ -121,7 +121,20 @@ curl -I http://127.0.0.1:4323/favicon.svg
 curl -i -X POST http://127.0.0.1:4323/
 ```
 
-Очікування: відповідно 200, 200, 301 з переходом на `/about/`, 404 із власною сторінкою, 404, 200 із SVG MIME type, 405. Усі відповіді містять noindex/no-store headers. Це окремий локальний Nginx-контракт, не production vhost; release-level E2E і Lighthouse для Astro потребують власних перевірок.
+Очікування: відповідно 200, 200, 301 з переходом на `/about/`, 404 із власною сторінкою, 404, 200 із SVG MIME type, 405. Усі відповіді містять noindex/no-store headers. Це окремий локальний Nginx-контракт, не production vhost.
+
+### E2E та Lighthouse для Astro-артефакту
+
+Не зупиняючи контейнер, після встановлення зафіксованого Chromium (`pnpm exec playwright install chromium`) виконайте в іншому терміналі:
+
+```bash
+pnpm test:linux:e2e --app=astro --release='<release-id>'
+pnpm test:linux:lighthouse --app=astro --release='<release-id>'
+```
+
+Обидві команди знаходять саме активний статичний контейнер на loopback (порт 4323 або явно заданий `--port`), перевіряють SHA-256 і внутрішню ідентичність архіву, фактичні байти HTML/assets/404, redirect, заголовки та недоступність метаданих до й після сценаріїв. Вони не стартують і не перебудовують сервер, не приймають `--env` і не звертаються до БД. Playwright перевіряє наявні Astro сценарії на Desktop Chrome і Pixel 7; звіти у `tmp/e2e/<run>/`.
+
+Lighthouse збирає **baseline**, окремо `/` і `/about/`, mobile та desktop, по три вимірювання (усього 12). Звіти HTML/JSON та медіани у `tmp/lighthouse/<run>/`. Статус `BASELINE` означає повний збір вимірів, а не приймання performance/accessibility або transfer budget. Невідповідність noindex, помилки чи неповні звіти блокують результат. Політику порогів та бюджетів погоджують за фактичним baseline; Web-бюджети не застосовуються до Astro. Для Web існуючі команди та політика не змінюються.
 
 Погоджена архітектура повного циклу: [ADR 083](docs/architecture/adr-083-astro-static-delivery.md). Серверний інсталятор, production Nginx та реальний деплой потребують окремої реалізації й приймання; не доставляйте цей артефакт на сервер до готовності статичного серверного контракту. Cloudflare Workers/Pages та CMS/admin залишаються окремими варіантами для реальних продуктів.
 

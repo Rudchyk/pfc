@@ -18,7 +18,12 @@ function docker(args) {
 }
 
 // Read only non-secret fields. Never inspect container environment variables.
-export function findRuntime(options, run = docker, env = process.env, profile = 'smoke') {
+export function findRuntime(
+  options,
+  run = docker,
+  env = process.env,
+  profile = releaseApp(options.app).kind === 'static' ? 'static' : 'smoke',
+) {
   requireLocalDocker(run, env);
   const matches = run([
     'ps',
@@ -51,7 +56,7 @@ export function findRuntime(options, run = docker, env = process.env, profile = 
   } catch {
     throw new Error('Cannot inspect selected Linux release.');
   }
-  const ports = data.ports?.['3000/tcp'];
+  const ports = data.ports?.[releaseApp(options.app).internalPort + '/tcp'];
   if (
     data.running !== true ||
     data.app !== options.app ||

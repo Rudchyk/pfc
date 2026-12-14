@@ -87,7 +87,7 @@ test('accepts optional release and accepts explicit env and refuses arbitrary UR
     [...args, '--seo-preview'],
     [...args, '--url=https://example.org'],
     [...args, '--app=api'],
-    ['--app=astro'],
+    ['--app=astro', '--env=private.env'],
     [...args, '--port=9999'],
     ['--release=../foo'],
   ])

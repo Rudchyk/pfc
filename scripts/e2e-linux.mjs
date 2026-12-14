@@ -20,14 +20,15 @@ import {
   findRuntime,
 } from './release-runtime.mjs';
 import { parseStartOptions, runtimeEnvironment, verifyRelease } from './start-linux.mjs';
+import { verifiedStaticTarget } from './static-release-verification.mjs';
 
 const dbName = 'pfc_staging_test';
 const profiles = ['desktop', 'mobile'];
 
 export function parseE2eOptions(args) {
   const options = parseStartOptions(args);
-  if (options.app !== 'web') throw new Error('Static release E2E is not yet supported.');
-  if (options.env === undefined) throw new Error('Explicit staging-test --env=<path> is required.');
+  if (options.app === 'web' && options.env === undefined)
+    throw new Error('Explicit staging-test --env=<path> is required.');
   return options;
 }
 
@@ -130,7 +131,7 @@ function reportDirectory(root) {
   return mkdtempSync(join(parent, new Date().toISOString().replaceAll(':', '-') + '_'));
 }
 
-function runBrowser({ root, directory, profile, url, marker, titles, seoIndexable }) {
+function runBrowser({ root, directory, profile, url, marker, titles, seoIndexable, app = 'web' }) {
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('@playwright/test/package.json')), 'cli.js');
   const env = Object.fromEntries(
@@ -151,9 +152,10 @@ function runBrowser({ root, directory, profile, url, marker, titles, seoIndexabl
       env: {
         ...env,
         PFC_E2E_URL: url,
-        PFC_E2E_MARKER: marker,
-        PFC_E2E_ORIGINAL: titles[0],
-        PFC_E2E_EDITED: titles[1],
+        PFC_E2E_APP: app,
+        ...(app === 'web'
+          ? { PFC_E2E_MARKER: marker, PFC_E2E_ORIGINAL: titles[0], PFC_E2E_EDITED: titles[1] }
+          : {}),
         PFC_E2E_REPORT: join(directory, profile),
         PFC_E2E_SEO_INDEXABLE: seoIndexable ? '1' : '0',
       },
@@ -163,19 +165,61 @@ function runBrowser({ root, directory, profile, url, marker, titles, seoIndexabl
     throw new Error('Browser scenario failed; inspect local Playwright reports.');
 }
 
+async function staticE2e(root, options, { releasesDir, runtime, browser, staticFetch }) {
+  const target = await verifiedStaticTarget(root, options, {
+    releasesDir,
+    runtime,
+    request: staticFetch,
+  });
+  await target.check();
+  const directory = reportDirectory(root);
+  const summary = {
+    app: 'astro',
+    release: target.container.name,
+    revision: target.container.revision,
+    sha256: target.container.digest,
+    runtimeProfile: 'static',
+    target: target.url,
+    status: 'INCOMPLETE',
+    results: [],
+  };
+  try {
+    for (const profile of profiles) {
+      summary.results.push({ profile, status: 'FAIL' });
+      await target.check();
+      await browser({ root, directory, profile, url: target.url, app: 'astro' });
+      await target.check();
+      summary.results.at(-1).status = 'PASS';
+      console.log('[PASS] ' + profile + ' Astro E2E and archive HTTP identity');
+    }
+    summary.status = 'PASS';
+  } catch (error) {
+    summary.status = 'FAIL';
+    throw error;
+  } finally {
+    writeFileSync(join(directory, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+    console.log('Playwright reports: ' + directory);
+  }
+  return summary;
+}
+
 export async function e2eLinux(
   root,
   args,
   {
     releasesDir = process.env.RELEASES_DIR,
-    runtime = (options) => findRuntime(options, undefined, undefined, 'explicit'),
+    runtime = (options) =>
+      findRuntime(options, undefined, undefined, options.app === 'astro' ? 'static' : 'explicit'),
     loadRuntime = runtimeEnvironment,
     compareEnvironment = assertRuntimeEnvironment,
     databaseRun = withVerifiedDatabase,
     browser = runBrowser,
+    staticFetch = fetch,
   } = {},
 ) {
   const options = parseE2eOptions(args);
+  if (options.app === 'astro')
+    return staticE2e(root, options, { releasesDir, runtime, browser, staticFetch });
   const config = loadRuntime(root, options.env, options.app);
   const target = resolveE2eTarget(config);
   const expected = expectedRuntimeEnvironment(options.app, config);

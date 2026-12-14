@@ -21,7 +21,7 @@ test('requires an explicit staging-test runtime file; rejects other options and 
   for (const a of [
     [],
     ['--port=9999'],
-    ['--app=astro'],
+    ['--app=astro', '--env=private.env'],
     [...args, '--env=other'],
     [...args, '--url=https://example.com'],
   ])
