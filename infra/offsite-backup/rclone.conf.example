@@ -1,0 +1,5 @@
+# Example only, not a usable credential or installed configuration.
+# Use an explicitly authorized remote; Google Drive is optional.
+[pfc-offsite]
+type = drive
+scope = drive.file

@@ -1,0 +1,17 @@
+[Unit]
+Description=PFC production encrypted offsite backup
+After=network-online.target pfc-db-backup.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/pfc/offsite-backup.py scheduled
+TimeoutStartSec=2h
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+ReadWritePaths=/srv/pfc/production/offsite /srv/pfc/production/db

@@ -8,6 +8,16 @@ import { gunzipSync } from 'node:zlib';
 import { buildInfraArtifact } from './infra-artifact.mjs';
 import { deliver, parseDelivery } from './deliver.mjs';
 
+const offsiteSources = [
+  'infra/offsite-backup/offsite.py',
+  'infra/systemd/pfc-offsite-backup.service',
+  'infra/systemd/pfc-offsite-backup.timer',
+  'infra/systemd/pfc-offsite-monitoring.service',
+  'infra/systemd/pfc-offsite-monitoring.timer',
+  'infra/prometheus/rules/59-pfc-offsite-backup.yml',
+  'infra/prometheus/tests/pfc-offsite-backup.test.yml',
+];
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'pfc-infra-git-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -46,6 +56,7 @@ function fixture(t) {
     'infra/systemd/pfc-backup-monitoring.timer',
     'infra/prometheus/rules/58-pfc-backup.yml',
     'infra/prometheus/tests/pfc-backup.test.yml',
+    ...offsiteSources,
   ];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -76,6 +87,9 @@ test('infra package is deterministic and reads only explicit committed sources',
   assert.ok(tar.includes('"scope":"nginx"'));
   assert.ok(tar.includes('"scope":"prometheus"'));
   assert.ok(tar.includes('"scope":"backup-monitoring"'));
+  assert.ok(tar.includes('"scope":"offsite-backup"'));
+  assert.ok(!tar.includes('rclone.conf'));
+  assert.ok(!tar.includes('restic-password'));
   assert.ok(tar.includes('"target":"/etc/prometheus/scrape.d/pfc.yml"'));
   assert.ok(tar.includes('"target":"/etc/nginx/sites-enabled/pfc-production.conf"'));
   assert.ok(!tar.includes('dirty-source-fixture'));
@@ -87,6 +101,7 @@ test('explicit pre-Nginx revisions retain their original manifest schema', (t) =
   const { root, git } = fixture(t);
   git(
     'rm',
+    ...offsiteSources,
     'infra/nginx/pfc-production.conf',
     'infra/nginx/verify-proxy.py',
     'infra/backup/backup.py',
@@ -154,6 +169,7 @@ test('partial Prometheus bundle is refused and explicit older backup revisions r
   const { root, git } = fixture(t);
   git(
     'rm',
+    ...offsiteSources,
     'infra/backup-monitoring/collect.py',
     'infra/systemd/pfc-backup-monitoring.service',
     'infra/systemd/pfc-backup-monitoring.timer',
@@ -178,7 +194,7 @@ test('partial Prometheus bundle is refused and explicit older backup revisions r
 
 test('old Prometheus archives remain valid; incomplete monitoring scope is refused', (t) => {
   const { root, git } = fixture(t);
-  git('rm', 'infra/backup-monitoring/collect.py');
+  git('rm', ...offsiteSources, 'infra/backup-monitoring/collect.py');
   git('commit', '-qm', 'partial monitoring');
   assert.throws(() => buildInfraArtifact(root), /missing backup monitoring sources/);
   git(
@@ -194,4 +210,18 @@ test('old Prometheus archives remain valid; incomplete monitoring scope is refus
   const tar = gunzipSync(readFileSync(join(result.directory, 'infra.tar.gz'))).toString();
   assert.ok(tar.includes('"scope":"prometheus"'));
   assert.ok(!tar.includes('"scope":"backup-monitoring"'));
+});
+
+test('offsite revisions require every source; historical monitoring bundles remain valid', (t) => {
+  const { root, git } = fixture(t);
+  git('rm', offsiteSources[0]);
+  git('commit', '-qm', 'partial offsite');
+  assert.throws(() => buildInfraArtifact(root, git('rev-parse', 'HEAD')), /missing offsite backup/);
+  git('rm', ...offsiteSources.slice(1));
+  git('commit', '-qm', 'pre-offsite');
+  const result = buildInfraArtifact(root, git('rev-parse', 'HEAD'));
+  t.after(result.cleanup);
+  const tar = gunzipSync(readFileSync(join(result.directory, 'infra.tar.gz'))).toString();
+  assert.ok(tar.includes('"scope":"backup-monitoring"'));
+  assert.ok(!tar.includes('"scope":"offsite-backup"'));
 });

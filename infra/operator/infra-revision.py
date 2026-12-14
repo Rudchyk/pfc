@@ -82,6 +82,24 @@ MAPPINGS.extend([
   (MONITOR_RULE, "backup-monitoring", MONITOR_RULE_TARGET, "0644"),
   ("infra/prometheus/tests/pfc-backup.test.yml", "bootstrap", None, "0644"),
 ])
+MONITOR_MAPPINGS = tuple(MAPPINGS)
+OFFSITE_SOURCE = "infra/offsite-backup/offsite.py"
+OFFSITE_RULE = "infra/prometheus/rules/59-pfc-offsite-backup.yml"
+OFFSITE_RULE_TARGET = "/etc/prometheus/rules/59-pfc-offsite-backup.yml"
+OFFSITE_TEST = "infra/prometheus/tests/pfc-offsite-backup.test.yml"
+OFFSITE_UNITS = ("pfc-offsite-backup.service", "pfc-offsite-backup.timer",
+                 "pfc-offsite-monitoring.service", "pfc-offsite-monitoring.timer")
+OFFSITE_OUTPUT = Path("/var/lib/prometheus/node-exporter/pfc_offsite_backup.prom")
+OFFSITE_STATE = Path("/srv/pfc/production/offsite")
+MAPPINGS.extend([
+  (OFFSITE_SOURCE, "offsite-backup", str(LIB / "offsite-backup.py"), "0644"),
+  (MONITOR_SOURCE, "offsite-backup", str(LIB / "offsite-monitoring.py"), "0644"),
+  *((f"infra/systemd/{unit}", "offsite-backup", f"/etc/systemd/system/{unit}", "0644")
+    for unit in OFFSITE_UNITS),
+  (OFFSITE_RULE, "offsite-backup", OFFSITE_RULE_TARGET, "0644"),
+  (OFFSITE_TEST, "bootstrap", None, "0644"),
+])
+OFFSITE_SOURCES = {source for source, _, _, _ in MAPPINGS[len(MONITOR_MAPPINGS):]} - {MONITOR_SOURCE}
 SOURCES = {source for source, _, _, _ in MAPPINGS}
 DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
 require = engine.require
@@ -113,7 +131,8 @@ def parse_bundle(data, expected):
         entries[name] = stream.read()
   # Stored pre-Nginx bundles must remain readable for existing scopes.
   monitor_sources = {source for source, scope, _, _ in MAPPINGS if scope == "backup-monitoring" or source == "infra/prometheus/tests/pfc-backup.test.yml"}
-  mappings = (MAPPINGS if monitor_sources.intersection(entries) else
+  mappings = (MAPPINGS if OFFSITE_SOURCES.intersection(entries) else
+              MONITOR_MAPPINGS if monitor_sources.intersection(entries) else
               PROMETHEUS_MAPPINGS if PROMETHEUS_SCRAPE in entries or PROMETHEUS_RULE in entries else
               BACKUP_MAPPINGS if BACKUP_SOURCE in entries else
               NGINX_MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS)
@@ -694,9 +713,10 @@ def validate_prometheus_candidate(entries, scope):
   config = PROMETHEUS_CONFIG.read_text()
   with tempfile.TemporaryDirectory(prefix="pfc-prometheus-check-") as directory:
     candidate = Path(directory)
-    fragments = (("rule_files", MONITOR_RULE, Path(MONITOR_RULE_TARGET)),) if scope == "backup-monitoring" else (
+    fragments = ((("rule_files", OFFSITE_RULE, Path(OFFSITE_RULE_TARGET)),) if scope == "offsite-backup" else
+                 (("rule_files", MONITOR_RULE, Path(MONITOR_RULE_TARGET)),) if scope == "backup-monitoring" else (
         ("scrape_config_files", PROMETHEUS_SCRAPE, Path(PROMETHEUS_SCRAPE_TARGET)),
-        ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET)))
+        ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET))))
     for key, source, target in fragments:
       engine.protected_dir(target.parent)
       stanza = f'{key}:\n  - "{target.parent}/*.yml"\n'
@@ -855,9 +875,36 @@ def validate_monitor_candidate(entries, scope):
     engine.command("/usr/bin/systemd-analyze", "verify", *files)
 
 
-def monitor_unit_state():
+def validate_offsite_candidate(entries, scope):
+  validate_prometheus_candidate(entries, scope)
+  if entries is None:
+    return
+  ast.parse(entries[OFFSITE_SOURCE])
+  ast.parse(entries[MONITOR_SOURCE])
+  contracts = (
+    ("Type=oneshot", "User=root", "Group=root", "UMask=0077",
+     "ExecStart=/usr/bin/python3 -I /usr/local/libexec/pfc/offsite-backup.py scheduled",
+     "ReadWritePaths=/srv/pfc/production/offsite /srv/pfc/production/db"),
+    ("OnCalendar=*-*-* 04:30:00 Europe/Kyiv", "Persistent=true", "Unit=pfc-offsite-backup.service"),
+    ("Type=oneshot", "User=root", "Group=root", "UMask=0077",
+     "ExecStart=/usr/bin/python3 -I /usr/local/libexec/pfc/offsite-monitoring.py --offsite",
+     "ReadWritePaths=/var/lib/prometheus/node-exporter"),
+    ("OnBootSec=1min", "OnCalendar=*:0/5", "Unit=pfc-offsite-monitoring.service"),
+  )
+  with tempfile.TemporaryDirectory(prefix="pfc-offsite-check-") as directory:
+    files = []
+    for unit, lines in zip(OFFSITE_UNITS, contracts):
+      file = Path(directory) / unit
+      file.write_bytes(entries[f"infra/systemd/{unit}"])
+      require(all(file.read_text().splitlines().count(line) == 1 for line in lines),
+              "Unexpected offsite unit contract")
+      files.append(str(file))
+    engine.command("/usr/bin/systemd-analyze", "verify", *files)
+
+
+def monitor_unit_state(units=MONITOR_UNITS):
   state = {}
-  for unit in MONITOR_UNITS:
+  for unit in units:
     result = subprocess.run(["/usr/bin/systemctl", "show", unit, "-p",
                              "LoadState,ActiveState,UnitFileState,NeedDaemonReload,DropInPaths,FragmentPath"],
                             capture_output=True, text=True, timeout=15, check=False)
@@ -928,8 +975,8 @@ def output_present(path, directory):
 class BackupMonitoringRevisions(PrometheusRevisions):
   """Project-owned collector and rules. Activation/removal is explicitly reviewed."""
   def __init__(self, root, validate=validate_monitor_candidate, live=validate_prometheus_live,
-               units=monitor_unit_state, write=write_atomic, output=MONITOR_OUTPUT):
-    super().__init__(root, validate=validate, live=live, write=write, scope="backup-monitoring")
+               units=monitor_unit_state, write=write_atomic, output=MONITOR_OUTPUT, scope="backup-monitoring"):
+    super().__init__(root, validate=validate, live=live, write=write, scope=scope)
     self.units = units
     self.output = output
 
@@ -938,7 +985,8 @@ class BackupMonitoringRevisions(PrometheusRevisions):
     require(all(unit["ActiveState"] in ("inactive", "failed") for unit in state.values()),
             "Stop monitoring timer and wait for collector before changing scope")
     if removing:
-      require(state[MONITOR_UNITS[1]].get("UnitFileState") in ("disabled", "", None),
+      require(all(unit.get("UnitFileState") in ("disabled", "", None)
+                  for name, unit in state.items() if name.endswith(".timer")),
               "Disable monitoring timer before removing scope")
     return state
 
@@ -1003,6 +1051,22 @@ class BackupMonitoringRevisions(PrometheusRevisions):
 
 
 @contextlib.contextmanager
+def offsite_lock():
+  engine.protected_dir(OFFSITE_STATE)
+  info = OFFSITE_STATE.lstat()
+  require(info.st_gid == 0 and stat.S_IMODE(info.st_mode) == 0o700, "Untrusted offsite directory")
+  fd = os.open(OFFSITE_STATE / ".offsite.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+  try:
+    info = os.fstat(fd)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted offsite lock")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    yield
+  finally:
+    os.close(fd)
+
+
+@contextlib.contextmanager
 def prometheus_lock():
   fd = os.open("/run/shared-prometheus-config.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
   try:
@@ -1025,8 +1089,10 @@ def operation_locks(scope, mutation):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
-      if scope in ("prometheus", "backup-monitoring"):
+      if scope in ("prometheus", "backup-monitoring", "offsite-backup"):
         stack.enter_context(prometheus_lock())
+        if scope == "offsite-backup":
+          stack.enter_context(offsite_lock())
         yield
         return
       for env in (("staging", "production") if scope in ("operator", "nginx", "backup") else (scope,)):
@@ -1075,13 +1141,13 @@ def main():
   parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable"])
   scope = parser.add_mutually_exclusive_group(required=True)
   scope.add_argument("--environment", choices=["staging", "production"])
-  scope.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus", "backup-monitoring"])
+  scope.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus", "backup-monitoring", "offsite-backup"])
   parser.add_argument("--revision")
   parser.add_argument("--sha256")
   parser.add_argument("--check", action="store_true")
   args = parser.parse_args()
   selected = args.environment or args.scope
-  require(args.action != "disable" or selected in ("nginx", "prometheus", "backup-monitoring"), "Disable requires a removable scope")
+  require(args.action != "disable" or selected in ("nginx", "prometheus", "backup-monitoring", "offsite-backup"), "Disable requires a removable scope")
   require(args.action != "disable" or args.revision is None, "Unexpected revision")
   require(args.action == "install" or args.sha256 is None, "SHA-256 only applies to delivery")
   require(args.action in ("install", "rollback", "disable") or not (args.revision or args.check), "Unexpected options")
@@ -1094,13 +1160,16 @@ def main():
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   verify_infra_host(selected, args.action)
   root = (LIB / "infra-operator" if selected == "operator" else
-          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup", "prometheus", "backup-monitoring") else
+          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup", "prometheus", "backup-monitoring", "offsite-backup") else
           Path("/srv/pfc") / selected / "infra")
   with operation_locks(selected, args.action != "status"):
     revisions = (NginxRevisions(root) if selected == "nginx" else
                  BackupRevisions(root) if selected == "backup" else
                  PrometheusRevisions(root) if selected == "prometheus" else
-                 BackupMonitoringRevisions(root) if selected == "backup-monitoring" else Revisions(selected, root))
+                 BackupMonitoringRevisions(root) if selected == "backup-monitoring" else
+                 BackupMonitoringRevisions(root, validate=validate_offsite_candidate,
+                   units=lambda: monitor_unit_state(OFFSITE_UNITS), output=OFFSITE_OUTPUT,
+                   scope="offsite-backup") if selected == "offsite-backup" else Revisions(selected, root))
     if args.action == "status":
       result = revisions.status()
     elif args.action == "recover":

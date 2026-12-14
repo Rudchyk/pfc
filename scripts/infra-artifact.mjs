@@ -94,6 +94,39 @@ const backupMonitoringMappings = [
   ['infra/prometheus/tests/pfc-backup.test.yml', 'bootstrap', null, '0644'],
 ];
 
+const offsiteMappings = [
+  [
+    'infra/offsite-backup/offsite.py',
+    'offsite-backup',
+    '/usr/local/libexec/pfc/offsite-backup.py',
+    '0644',
+  ],
+  [
+    'infra/backup-monitoring/collect.py',
+    'offsite-backup',
+    '/usr/local/libexec/pfc/offsite-monitoring.py',
+    '0644',
+  ],
+  ...[
+    'pfc-offsite-backup.service',
+    'pfc-offsite-backup.timer',
+    'pfc-offsite-monitoring.service',
+    'pfc-offsite-monitoring.timer',
+  ].map((unit) => [
+    'infra/systemd/' + unit,
+    'offsite-backup',
+    '/etc/systemd/system/' + unit,
+    '0644',
+  ]),
+  [
+    'infra/prometheus/rules/59-pfc-offsite-backup.yml',
+    'offsite-backup',
+    '/etc/prometheus/rules/59-pfc-offsite-backup.yml',
+    '0644',
+  ],
+  ['infra/prometheus/tests/pfc-offsite-backup.test.yml', 'bootstrap', null, '0644'],
+];
+
 function git(root, args) {
   const result = spawnSync('git', args, {
     cwd: root,
@@ -139,12 +172,24 @@ export function buildInfraArtifact(root, requested) {
     (requested === undefined || backupMonitoringSources.length > 0)
   )
     throw new Error('Infra revision is missing backup monitoring sources.');
+  const offsiteUniqueSources = offsiteMappings.filter(
+    ([source]) => source !== 'infra/backup-monitoring/collect.py',
+  );
+  const hasOffsite = offsiteUniqueSources.some(
+    ([source]) => git(root, ['ls-tree', revision, '--', source]).length > 0,
+  );
+  if (
+    (requested === undefined || hasOffsite) &&
+    offsiteMappings.some(([source]) => git(root, ['ls-tree', revision, '--', source]).length === 0)
+  )
+    throw new Error('Infra revision is missing offsite backup sources.');
   const mappings = [
     ...legacyMappings,
     ...(hasNginx ? nginxMappings : []),
     ...(hasBackup ? backupMappings : []),
     ...prometheusSources,
     ...backupMonitoringSources,
+    ...(hasOffsite ? offsiteMappings : []),
   ];
   const sources = [...new Set(mappings.map(([source]) => source))];
   const files = new Map();

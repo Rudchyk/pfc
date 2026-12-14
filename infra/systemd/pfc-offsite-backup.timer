@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily PFC production encrypted offsite backup
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Europe/Kyiv
+Persistent=true
+Unit=pfc-offsite-backup.service
+
+[Install]
+WantedBy=timers.target

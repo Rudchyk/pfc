@@ -21,9 +21,9 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False, pre_monitor=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False, pre_monitor=False, pre_offsite=False):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
-  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.BACKUP_MAPPINGS if pre_prometheus else infra.PROMETHEUS_MAPPINGS if pre_monitor else infra.MAPPINGS)
+  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.BACKUP_MAPPINGS if pre_prometheus else infra.PROMETHEUS_MAPPINGS if pre_monitor else infra.MONITOR_MAPPINGS if pre_offsite else infra.MAPPINGS)
   files = {name: (name + value).encode() for name, _, _, _ in mappings}
   if not legacy:
     hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
@@ -64,10 +64,10 @@ class RuntimeMaintenanceTest(unittest.TestCase):
   def test_infra_operations_remain_available_without_compatible_node(self):
     with patch.object(infra.engine, "verify_platform") as platform_check, \
          patch.object(infra.engine, "verify_host", side_effect=infra.engine.Refusal("Node mismatch")) as runtime:
-      for scope in ("operator", "nginx", "backup", "prometheus", "backup-monitoring"):
+      for scope in ("operator", "nginx", "backup", "prometheus", "backup-monitoring", "offsite-backup"):
         infra.verify_infra_host(scope, "install")
       infra.verify_infra_host("production", "status")
-      self.assertEqual(platform_check.call_count, 6)
+      self.assertEqual(platform_check.call_count, 7)
       runtime.assert_not_called()
       with self.assertRaisesRegex(infra.engine.Refusal, "Node mismatch"):
         infra.verify_infra_host("production", "install")
@@ -510,6 +510,56 @@ class BackupMonitoringLifecycleTest(PrometheusLifecycleTest):
     self.state[infra.MONITOR_UNITS[1]]["ActiveState"] = "inactive"
     self.state[infra.MONITOR_UNITS[1]]["UnitFileState"] = "enabled"
     self.assertRaises(infra.engine.Refusal, self.lifecycle.disable, False)
+    self.assertEqual(self.lifecycle.active(), "a"*40)
+
+
+class OffsiteLifecycleTest(BackupMonitoringLifecycleTest):
+  def setUp(self):
+    super().setUp()
+    self.state = {unit: {"ActiveState": "inactive", "UnitFileState": "disabled",
+                        "NeedDaemonReload": "no"} for unit in infra.OFFSITE_UNITS}
+    self.lifecycle = infra.BackupMonitoringRevisions(
+      self.root, validate=lambda entries, _: self.validations.append(entries),
+      live=lambda: self.live_calls.append(True), write=local_write,
+      units=lambda: self.state, output=self.root / "pfc_offsite_backup.prom", scope="offsite-backup")
+    self.lifecycle.targets = [(source, self.root / Path(target).name, mode)
+                              for source, target, mode in self.lifecycle.targets]
+
+  def test_full_lifecycle_and_noop(self):
+    preserved = self.root / "restic-password"
+    preserved.write_bytes(b"synthetic fixture")
+    peer = self.root / "pfc_backup.prom"
+    peer.write_bytes(b"peer")
+    self.assertEqual(len(self.install(self.one, True)["changed"]), 7)
+    self.install(self.one)
+    self.assertFalse(self.lifecycle.status()["drift"])
+    self.assertEqual(self.install(self.one)["changed"], [])
+    self.install(self.two)
+    self.lifecycle.rollback("a"*40, False)
+    self.lifecycle.output.write_text("synthetic")
+    self.lifecycle.output.chmod(0o644)
+    self.assertEqual(len(self.lifecycle.disable(True)["changed"]), 8)
+    self.lifecycle.disable(False)
+    self.assertIsNone(self.lifecycle.active())
+    self.assertFalse(self.lifecycle.output.exists())
+    self.assertEqual(preserved.read_bytes(), b"synthetic fixture")
+    self.assertEqual(peer.read_bytes(), b"peer")
+    self.assertFalse(self.lifecycle.status()["drift"])
+
+  def test_timer_guard_and_historical_bundle(self):
+    meta, data = bundle("c"*40, "old", pre_offsite=True)
+    entries = infra.parse_bundle(data, meta)
+    self.assertIn(infra.MONITOR_SOURCE, entries)
+    self.assertNotIn(infra.OFFSITE_SOURCE, entries)
+    self.assertRaises(infra.engine.Refusal, self.install, (meta, data))
+    self.install(self.one)
+    for timer in (infra.OFFSITE_UNITS[1], infra.OFFSITE_UNITS[3]):
+      self.state[timer]["ActiveState"] = "active"
+      self.assertRaises(infra.engine.Refusal, self.install, self.two)
+      self.state[timer]["ActiveState"] = "inactive"
+      self.state[timer]["UnitFileState"] = "enabled"
+      self.assertRaises(infra.engine.Refusal, self.lifecycle.disable, False)
+      self.state[timer]["UnitFileState"] = "disabled"
     self.assertEqual(self.lifecycle.active(), "a"*40)
 
 

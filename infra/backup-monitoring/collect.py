@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Read-only PFC backup telemetry; does not run or alter backups."""
+import argparse
 import contextlib
 import datetime
 import json
@@ -27,6 +28,7 @@ METRIC_HELP = {
   "last_run_known": "Whether the latest completed backup result is known.",
   "last_run_success": "Whether the latest known completed backup succeeded.",
   "last_success_known": "Whether a successful backup timestamp is known.",
+  "last_source_timestamp_seconds": "Unix time of the source archive in the last successful offsite backup.",
   "last_success_timestamp_seconds": "Unix time of the last recorded successful backup.",
   "last_attempt_timestamp_seconds": "Unix time of the latest known backup attempt.",
   "last_trigger_timestamp_seconds": "Unix time of the latest backup timer trigger.",
@@ -41,7 +43,7 @@ def trusted_directory(path):
       raise ValueError("Untrusted directory")
 
 
-def read_status(path, now):
+def read_status(path, now, offsite=False):
   trusted_directory(path.parent)
   fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
   with os.fdopen(fd, "rb") as stream:
@@ -58,7 +60,10 @@ def read_status(path, now):
       raise ValueError("Duplicate status key")
     return value
   value = json.loads(raw, object_pairs_hook=unique)
-  if not isinstance(value, dict) or set(value) != {"lastRunTimestamp", "lastRunSuccess", "lastSuccessTimestamp"}:
+  keys = {"lastRunTimestamp", "lastRunSuccess", "lastSuccessTimestamp"}
+  if offsite:
+    keys.add("sourceTimestamp")
+  if not isinstance(value, dict) or set(value) != keys:
     raise ValueError("Invalid status schema")
   run, success, last = (value[key] for key in ("lastRunTimestamp", "lastRunSuccess", "lastSuccessTimestamp"))
   if (type(run) is not int or not 0 < run <= now or type(success) is not bool
@@ -66,6 +71,10 @@ def read_status(path, now):
       or (success and (last is None or last < run))
       or (not success and last is not None and last > run)):
     raise ValueError("Invalid status values")
+  if offsite:
+    source = value["sourceTimestamp"]
+    if not ((source is None and last is None) or (type(source) is int and last is not None and 0 < source <= last)):
+      raise ValueError("Invalid offsite source timestamp")
   return value
 
 
@@ -98,6 +107,8 @@ def classify(status, before, after, timer, now):
     if status["lastSuccessTimestamp"] is not None:
       metrics["last_success_known"] = 1
       metrics["last_success_timestamp_seconds"] = status["lastSuccessTimestamp"]
+      if status.get("sourceTimestamp") is not None:
+        metrics["last_source_timestamp_seconds"] = status["sourceTimestamp"]
   if timer:
     try:
       trigger = timestamp(timer["LastTriggerUSec"], now)
@@ -196,16 +207,16 @@ def output_present(path, directory):
   return True
 
 
-def publish(path, metrics):
+def publish(path, metrics, prefix="pfc_backup"):
   with output_directory(path) as (directory, attached):
     output_present(path, directory)
-    name = ".pfc_backup." + secrets.token_hex(16)
+    name = "." + prefix + "." + secrets.token_hex(16)
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
     try:
       with os.fdopen(fd, "w") as stream:
         for metric, value in sorted(metrics.items()):
-          stream.write(f"# HELP pfc_backup_{metric} {METRIC_HELP[metric]}\n")
-          stream.write(f"# TYPE pfc_backup_{metric} gauge\npfc_backup_{metric}{LABELS} {value}\n")
+          stream.write(f"# HELP {prefix}_{metric} {METRIC_HELP[metric]}\n")
+          stream.write(f"# TYPE {prefix}_{metric} gauge\n{prefix}_{metric}{LABELS} {value}\n")
         stream.flush()
         os.fchmod(stream.fileno(), 0o644)
         os.fsync(stream.fileno())
@@ -222,11 +233,19 @@ def publish(path, metrics):
 def main():
   if os.geteuid() != 0:
     raise SystemExit("Run as root")
-  before = safe_read(show, SERVICE, SERVICE_PROPERTIES)
-  status = safe_read(read_status, STATUS, int(time.time()))
-  after = safe_read(show, SERVICE, SERVICE_PROPERTIES)
-  timer = safe_read(show, TIMER, TIMER_PROPERTIES)
-  publish(OUTPUT, classify(status, before, after, timer, int(time.time())))
+  parser = argparse.ArgumentParser(allow_abbrev=False)
+  parser.add_argument("--offsite", action="store_true")
+  args = parser.parse_args()
+  service = "pfc-offsite-backup.service" if args.offsite else SERVICE
+  timer_unit = "pfc-offsite-backup.timer" if args.offsite else TIMER
+  status_path = Path("/srv/pfc/production/offsite/backup-status.json") if args.offsite else STATUS
+  output = OUTPUT.with_name("pfc_offsite_backup.prom") if args.offsite else OUTPUT
+  prefix = "pfc_offsite_backup" if args.offsite else "pfc_backup"
+  before = safe_read(show, service, SERVICE_PROPERTIES)
+  status = safe_read(read_status, status_path, int(time.time()), args.offsite)
+  after = safe_read(show, service, SERVICE_PROPERTIES)
+  timer = safe_read(show, timer_unit, TIMER_PROPERTIES)
+  publish(output, classify(status, before, after, timer, int(time.time())), prefix)
 
 
 if __name__ == "__main__":

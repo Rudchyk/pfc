@@ -44,7 +44,7 @@ Install the reverse-proxy configuration as an independent infrastructure scope. 
 
 ### Database backup
 
-Keep ordinary verified dumps separate from migration backup evidence. Use manual backup in staging, a persistent daily timer and bounded retention in production, and explicit empty-target recovery. Keep offsite copies and project-owned backup observability in separate lifecycle scopes. The local backup reference does not provide host-loss recovery; encrypted offsite backup (#97) remains separate work. PFC backup telemetry and alert rules are implemented independently in #103, using existing shared monitoring discovery. See the [server backup runbook](../runbooks/server-backup.md).
+Keep ordinary verified dumps separate from migration backup evidence. Use manual backup in staging, a persistent daily timer and bounded retention in production, and explicit empty-target recovery. Keep offsite copies and project-owned backup observability in separate lifecycle scopes. The local backup reference does not provide host-loss recovery; encrypted offsite backup (#97) has a separate [concept and operational pilot runbook](../runbooks/server-offsite-backup.md). The real remote connection and recovery rehearsal remain explicit acceptance gates. PFC backup telemetry and alert rules are implemented independently in #103, using existing shared monitoring discovery. See the [server backup runbook](../runbooks/server-backup.md).
 
 ## Application metrics (#41)
 

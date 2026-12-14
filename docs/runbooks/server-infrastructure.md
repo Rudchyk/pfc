@@ -141,4 +141,4 @@ The independent `backup` scope manages the project backup/restore operator entry
 
 Prometheus has an independent project-owned fragment scope. See the [server Prometheus runbook](server-prometheus.md) for installation, validation, explicit reload and removal.
 
-Scheduled backup observability is a separate, removable project scope: see the [backup monitoring runbook](server-backup-monitoring.md). It does not modify the backup or web-monitoring scopes.
+Scheduled backup observability is a separate, removable project scope: see the [backup monitoring runbook](server-backup-monitoring.md). The encrypted offsite concept owns another separate scope with no credential or remote activation during delivery; see the [offsite pilot runbook](server-offsite-backup.md). It does not modify the backup or web-monitoring scopes.

@@ -5,7 +5,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
 fail() { echo "PFC operator installation: $*" >&2; exit 1; }
 [[ $EUID = 0 ]] || fail 'Run using sudo'
-[[ $# = 1 ]] || fail 'Specify --environment=staging, --environment=production or --upgrade-nginx or --upgrade-backup or --upgrade-prometheus or --upgrade-backup-monitoring'
+[[ $# = 1 ]] || fail 'Specify --environment=staging, --environment=production or --upgrade-nginx or --upgrade-backup or --upgrade-prometheus or --upgrade-backup-monitoring or --upgrade-offsite-backup'
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 lib=/usr/local/libexec/pfc
 protected() {
@@ -50,7 +50,22 @@ monitor_dirs() {
     protected "$dir"
   done
 }
-if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus || $1 = --upgrade-backup-monitoring ]]; then
+offsite_dirs() {
+  local dir
+  for dir in /srv/pfc/production/infra/offsite-backup /srv/pfc/production/infra/offsite-backup/revisions; do
+    if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+      install -d -o root -g root -m 0755 "$dir"
+    fi
+    protected "$dir"
+  done
+  dir=/srv/pfc/production/offsite
+  if [[ ! -e "$dir" && ! -L "$dir" ]]; then
+    install -d -o root -g root -m 0700 "$dir"
+  fi
+  protected "$dir"
+  [[ $(stat -c '%a:%u:%g' "$dir") = 700:0:0 ]] || fail 'Untrusted offsite state directory'
+}
+if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus || $1 = --upgrade-backup-monitoring || $1 = --upgrade-offsite-backup ]]; then
   # Explicit one-time trust-anchor extension from the reviewed #66 installer.
   # The archive's digest and source must have been verified by the operator.
   [[ $(hostname) = shared ]] || fail 'Unexpected host'
@@ -70,7 +85,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   umask 077
   exec 9>>/run/pfc-infra.lock
   flock -n 9 || fail 'Another infra operation is running'
-  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json /srv/pfc/production/infra/nginx/pending.json /srv/pfc/production/infra/backup/pending.json /srv/pfc/production/infra/prometheus/pending.json /srv/pfc/production/infra/backup-monitoring/pending.json; do
+  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json /srv/pfc/production/infra/nginx/pending.json /srv/pfc/production/infra/backup/pending.json /srv/pfc/production/infra/prometheus/pending.json /srv/pfc/production/infra/backup-monitoring/pending.json /srv/pfc/production/infra/offsite-backup/pending.json; do
     [[ ! -e "$pending" && ! -L "$pending" ]] || fail 'Recover pending infra operation first'
   done
   old=$(sha256sum "$anchor" | cut -d' ' -f1)
@@ -81,6 +96,10 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   previous_backup=c2e0a0451ab2b80a5c98b44513f892202e024745d2a59785ba50db791f37768b
   accepted_backup=69f69779771cfc6138cd3b1b2b2fbbba2dc4cbde7d8f3805ce0497cac804777f
   accepted_prometheus=73e82785e5b3a88ee4af437806dabec76be17d4984c1df5a1423119caa6db46c
+  accepted_monitoring=f5dd77efacb3fabbc3b71cc45c517ae85a15ab303d1ba8d5f4cdb6bc755a7e6f
+  if [[ $1 = --upgrade-offsite-backup ]]; then
+    [[ $old = "$accepted_monitoring" || $old = "$new" ]] || fail 'Expected reviewed #103 trust anchor'
+  fi
   if [[ $1 = --upgrade-backup-monitoring ]]; then
     [[ $old = "$accepted_prometheus" || $old = "$new" ]] || fail 'Expected reviewed Prometheus trust anchor'
   fi
@@ -90,7 +109,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   if [[ $1 = --upgrade-backup ]]; then
     [[ $old = "$accepted_nginx" || $old = "$previous_backup" || $old = "$new" ]] || fail 'Expected reviewed #38 or initial #40 trust anchor'
   fi
-  [[ $old = "$approved" || $old = "$initial_nginx" || $old = "$accepted_nginx" || $old = "$previous_backup" || $old = "$accepted_backup" || $old = "$accepted_prometheus" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
+  [[ $old = "$approved" || $old = "$initial_nginx" || $old = "$accepted_nginx" || $old = "$previous_backup" || $old = "$accepted_backup" || $old = "$accepted_prometheus" || $old = "$accepted_monitoring" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
   if [[ $old = "$initial_nginx" ]]; then
     # Withdraw the superseded apex vhost with its existing trusted command first.
     for obsolete in /srv/pfc/production/infra/nginx/current.json /etc/nginx/sites-enabled/pfc-production.conf; do
@@ -102,6 +121,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   backup_dirs
   if [[ $1 = --upgrade-prometheus || $1 = --upgrade-backup-monitoring ]]; then prometheus_dirs; fi
   if [[ $1 = --upgrade-backup-monitoring ]]; then monitor_dirs; fi
+  if [[ $1 = --upgrade-offsite-backup ]]; then prometheus_dirs; monitor_dirs; offsite_dirs; fi
   if [[ $old != "$new" ]]; then
     tmp=$(mktemp "$lib/.infra-anchor.XXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
@@ -187,5 +207,5 @@ for command in pfc-db-create pfc-db-drop pfc-db-migrate pfc-db-seed pfc-db-conte
   dest=/usr/local/sbin/$command
   [[ -L "$dest" ]] || ln -s "$lib/commands.py" "$dest"
 done
-if [[ $env = production ]]; then nginx_dirs; backup_dirs; prometheus_dirs; monitor_dirs; fi
+if [[ $env = production ]]; then nginx_dirs; backup_dirs; prometheus_dirs; monitor_dirs; offsite_dirs; fi
 echo "Installed PFC operator commands for $env; no database or service changes."

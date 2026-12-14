@@ -129,6 +129,18 @@ class CollectorTest(unittest.TestCase):
       with patch.object(collect, "trusted_directory"), self.assertRaises(OSError):
         collect.read_status(symlink, NOW)
 
+  def test_offsite_source_age_and_separate_prefix(self):
+    status = dict(STATUS, sourceTimestamp=NOW - 900)
+    metrics = self.metrics(status)
+    self.assertEqual(metrics["last_source_timestamp_seconds"], NOW - 900)
+    self.assertNotIn("last_source_timestamp_seconds", self.metrics())
+    with tempfile.TemporaryDirectory() as directory:
+      output = Path(directory) / "pfc_offsite_backup.prom"
+      with patch.object(collect, "output_directory", local_output_directory):
+        collect.publish(output, metrics, "pfc_offsite_backup")
+      self.assertIn("pfc_offsite_backup_last_source_timestamp_seconds", output.read_text())
+      self.assertNotIn("pfc_backup_", output.read_text())
+
   def test_atomic_output_has_only_fixed_metrics(self):
     with tempfile.TemporaryDirectory() as directory:
       output = Path(directory) / "pfc_backup.prom"

@@ -1,0 +1,7 @@
+{
+  "repository": "rclone:pfc-offsite:pfc/production/postgres",
+  "repositoryId": "REPLACE_WITH_EXPLICIT_REVIEWED_RESTIC_REPOSITORY_ID",
+  "keepDaily": 30,
+  "keepWeekly": 8,
+  "keepMonthly": 12
+}
