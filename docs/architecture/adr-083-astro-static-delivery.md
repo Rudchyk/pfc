@@ -43,6 +43,13 @@ Cloudflare DNS proxy and Full (strict) TLS are selected; no Worker, Pages deploy
 
 No claim of actual build, installation, publication, rollback or production readiness follows from this decision alone. Stop on failed verification; do not change real services to manufacture a test failure.
 
+## Server engine checkpoint (pre-integration)
+
+- `infra/deploy/static_release.py` implements the isolated server engine with the exact bounded archive contract, root-owned immutable installation, a per-app lock, verified relative symlink publication and a durable pending-activation record. The operator integration must hold the lock for the whole operation and preserve the existing trusted infrastructure lock boundary.
+- Both installation and activation reverify bytes, directory membership, ownership and modes. Installation does not select a release. Activation verifies the existing origin first; an explicit rollback can select a verified prior release even if the current one is unhealthy. Failed or interrupted activation restores only a verified prior release or unselects the static root and requires a fail-closed HTTP 503. If recovery cannot be verified, the pending record remains and further installation/activation is refused.
+- The origin probe connects to loopback using the selected virtual host and TLS SNI. It verifies the hostname and exact configured origin certificate, status/headers and archived response bytes, without using public DNS. The trusted Nginx configuration must provide the tested HTTP contract, including an actual 503 when unselected.
+- Until the trusted receiver recognizes the static receipt, the workstation command intentionally refuses Astro delivery before SSH. The existing Web receipt scanner rejects unknown kinds, so publishing an Astro receipt on the legacy receiver would interfere with Web delivery. No Shared files, services, DNS or certificates are changed by this checkpoint.
+
 ## Consequences
 
 Static serving avoids a duplicative Node process and PostgreSQL operations; the operator tooling must explicitly support a second application artifact contract and a separate static activation path. Future content publication, indexing, dynamic rendering or edge hosting requires its own approved constraints. Existing Web deployment tooling remains the reference for process-bound applications, not an obligation for static pages.
