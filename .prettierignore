@@ -33,3 +33,6 @@ next-env.d.ts
 
 # Private release runtime configuration
 /runtime-env/
+
+# Astro generated types and cache
+.astro/

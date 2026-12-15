@@ -21,7 +21,14 @@ const artifactName = 'web-standalone.tar.gz';
 
 function fixture(
   t,
-  { dirty = false, tracked = false, failure = false, empty = false, migration = false } = {},
+  {
+    dirty = false,
+    tracked = false,
+    failure = false,
+    empty = false,
+    migration = false,
+    astro = false,
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'linux-build-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -46,6 +53,23 @@ function fixture(
       assert.deepEqual(args.slice(4, 10), [
         '--target',
         'db-toolkit-artifact',
+        '--build-arg',
+        'SOURCE_REVISION=' + revision,
+        '--build-arg',
+        'RELEASE_ID=2026-12-04T12-34-56-789Z_aaaaaaaaaaaa',
+      ]);
+    else if (astro)
+      assert.deepEqual(args.slice(4, 18), [
+        '--target',
+        'static-artifact',
+        '--build-arg',
+        'APP_PACKAGE=@pfc/astro',
+        '--build-arg',
+        'APP_OUTPUT=apps/astro/dist',
+        '--build-arg',
+        'APP_ARTIFACT=astro-static.tar.gz',
+        '--build-arg',
+        'APP_NAME=astro',
         '--build-arg',
         'SOURCE_REVISION=' + revision,
         '--build-arg',
@@ -76,7 +100,10 @@ function fixture(
       field.startsWith('"') ? field.slice(1, -1).replaceAll('""', '"') : field
     ).slice(5);
     writeFileSync(
-      join(destination, migration ? 'db-toolkit.tar.gz' : artifactName),
+      join(
+        destination,
+        migration ? 'db-toolkit.tar.gz' : astro ? 'astro-static.tar.gz' : artifactName,
+      ),
       empty ? '' : payload,
     );
     if (failure) throw new Error('Docker build failed');
@@ -88,6 +115,7 @@ function fixture(
 test('application selection defaults to web and rejects unregistered or malformed apps', async (t) => {
   assert.deepEqual(parseBuildOptions([]), { app: 'web' });
   assert.deepEqual(parseBuildOptions(['--app=web']), { app: 'web' });
+  assert.deepEqual(parseBuildOptions(['--app=astro']), { app: 'astro' });
   for (const args of [
     ['--app=api'],
     ['--app=../web'],
@@ -105,6 +133,19 @@ test('application selection defaults to web and rejects unregistered or malforme
   );
   assert.deepEqual(calls, []);
   assert.deepEqual(readdirSync(root), []);
+});
+
+test('static build selects only Astro and publishes independent release metadata', async (t) => {
+  const { root, run, payload } = fixture(t, { astro: true });
+  const result = await buildLinux(root, { app: 'astro', run, now, releasesDir: '' });
+  assert.equal(result, join(root, 'releases/astro', '2026-12-04T12-34-56-789Z_aaaaaaaaaaaa'));
+  assert.equal(readFileSync(join(result, 'astro-static.tar.gz'), 'utf8'), payload);
+  assert.equal(readFileSync(join(result, 'revision.txt'), 'utf8'), revision + '\n');
+  assert.equal(
+    readFileSync(join(result, 'astro-static.tar.gz.sha256'), 'utf8'),
+    `${createHash('sha256').update(payload).digest('hex')}  astro-static.tar.gz\n`,
+  );
+  assert.deepEqual(readdirSync(join(root, 'releases')), ['astro']);
 });
 
 test('exports committed source and publishes revision and checksum with the archive', async (t) => {

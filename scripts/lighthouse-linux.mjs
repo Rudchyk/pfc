@@ -17,7 +17,9 @@ import {
   findRuntime,
 } from './release-runtime.mjs';
 export { findRuntime } from './release-runtime.mjs';
+import { verifiedStaticTarget } from './static-release-verification.mjs';
 import {
+  astroPolicy,
   diagnosticLimits,
   profiles,
   repetitions,
@@ -94,14 +96,20 @@ export function summarizeSeo(measurements, indexable) {
   return { median, values: scores, crawlable, indexable, status };
 }
 
-export function summarize(measurements, route) {
-  if (!Object.hasOwn(transferBudgets, route)) throw new Error('Missing route transfer budget.');
-  const budgets = transferBudgets[route];
+function summarizePolicy(measurements, route, policy) {
+  if (!Object.hasOwn(policy.transferBudgets, route))
+    throw new Error('Missing route transfer budget.');
+  const budgets = policy.transferBudgets[route];
   if (measurements.length !== repetitions) throw new Error('Incomplete Lighthouse repetitions.');
   const metrics = {};
-  for (const [key, limit] of Object.entries({ ...scores, ...diagnosticLimits })) {
+  for (const [key, limit] of Object.entries({ ...policy.scores, ...policy.diagnosticLimits })) {
     const values = measurements.map((m) => m[key]);
-    if (values.some((value) => !Number.isFinite(value)))
+    if (
+      values.some(
+        (value) =>
+          !Number.isFinite(value) || value < 0 || (typeof limit !== 'number' && value > 100),
+      )
+    )
       throw new Error('Invalid Lighthouse measurement.');
     const median = values.toSorted((a, b) => a - b)[1];
     const status =
@@ -119,11 +127,11 @@ export function summarize(measurements, route) {
   const transfers = Object.fromEntries(
     ['script', 'stylesheet', 'total'].map((type) => {
       const values = measurements.map((m) => m[type + '-transfer-bytes']);
-      if (values.some((value) => !Number.isFinite(value) || value < 0))
+      if (values.some((value) => !Number.isSafeInteger(value) || value < 0))
         throw new Error('Invalid Lighthouse transfer measurement.');
       const median = values.toSorted((a, b) => a - b)[1];
       const limit = budgets[type];
-      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid transfer budget.');
+      if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('Invalid transfer budget.');
       return [type, { median, limit, status: median <= limit ? 'PASS' : 'FAIL', values }];
     }),
   );
@@ -140,6 +148,14 @@ export function summarize(measurements, route) {
         ? 'WARN'
         : 'PASS',
   };
+}
+
+export function summarize(measurements, route) {
+  return summarizePolicy(measurements, route, { scores, diagnosticLimits, transferBudgets });
+}
+
+export function summarizeStatic(measurements, route) {
+  return summarizePolicy(measurements, route, astroPolicy);
 }
 
 function reportDirectory(root) {
@@ -199,10 +215,16 @@ export async function auditLinux(
   {
     releasesDir = process.env.RELEASES_DIR,
     runtime = (options) =>
-      findRuntime(options, undefined, undefined, options.env === undefined ? 'smoke' : 'explicit'),
+      findRuntime(
+        options,
+        undefined,
+        undefined,
+        options.app === 'astro' ? 'static' : options.env === undefined ? 'smoke' : 'explicit',
+      ),
     loadRuntime = runtimeEnvironment,
     compareEnvironment = assertRuntimeEnvironment,
     gather = collect,
+    staticFetch = fetch,
     preflight = async (url) => {
       const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10000) });
       await response.body?.cancel();
@@ -212,6 +234,7 @@ export async function auditLinux(
   } = {},
 ) {
   const options = parseAuditOptions(args);
+  const staticApp = options.app === 'astro';
   const explicit = options.env !== undefined;
   const config = explicit ? loadRuntime(root, options.env, options.app) : {};
   if (explicit) {
@@ -223,9 +246,14 @@ export async function auditLinux(
   }
   const expected = explicit ? expectedRuntimeEnvironment(options.app, config) : null;
   const indexable = config.SEO_INDEXABLE === 'true';
-  const container = runtime(options);
+  const staticTarget = staticApp
+    ? await verifiedStaticTarget(root, options, { releasesDir, runtime, request: staticFetch })
+    : null;
+  const container = staticTarget?.container ?? runtime(options);
   const name = options.release ?? container.name;
-  const release = await verifyRelease(root, name, releasesDir, options.app);
+  const release = staticApp
+    ? { revision: container.revision, digest: container.digest }
+    : await verifyRelease(root, name, releasesDir, options.app);
   if (
     container.name !== name ||
     container.revision !== release.revision ||
@@ -234,18 +262,20 @@ export async function auditLinux(
     throw new Error('Running Docker target does not match the verified release metadata.');
   // Pin the resolved name and identity throughout the entire audit, not the newest directory.
   options.release = name;
-  const checkRuntime = () => {
-    const current = runtime(options);
-    if (
-      current.id !== container.id ||
-      current.name !== name ||
-      current.revision !== release.revision ||
-      current.digest !== release.digest
-    )
-      throw new Error('Running release changed during audit.');
-    if (expected) compareEnvironment(current.id, expected);
-  };
-  checkRuntime();
+  const checkRuntime =
+    staticTarget?.check ??
+    (() => {
+      const current = runtime(options);
+      if (
+        current.id !== container.id ||
+        current.name !== name ||
+        current.revision !== release.revision ||
+        current.digest !== release.digest
+      )
+        throw new Error('Running release changed during audit.');
+      if (expected) compareEnvironment(current.id, expected);
+    });
+  await checkRuntime();
   console.log(
     '[PASS] Audit target verified: ' + release.revision + ' (' + options.app + '/' + name + ')',
   );
@@ -255,26 +285,28 @@ export async function auditLinux(
     revision: release.revision,
     sha256: release.digest,
     app: options.app,
-    runtimeProfile: explicit ? 'explicit' : 'smoke',
+    runtimeProfile: staticApp ? 'static' : explicit ? 'explicit' : 'smoke',
     target: 'http://127.0.0.1:' + options.port,
     measurement: 'lab',
     host: { node: process.version, platform: process.platform, arch: process.arch },
-    policy: { scores, diagnosticLimits, transferBudgets, repetitions, seoScores, seoRoutes },
+    policy: staticApp
+      ? astroPolicy
+      : { scores, diagnosticLimits, transferBudgets, repetitions, seoScores, seoRoutes },
     status: 'INCOMPLETE',
     results: [],
   };
   try {
-    for (const route of explicit ? seoRoutes : routes) {
+    for (const route of staticApp ? astroPolicy.routes : explicit ? seoRoutes : routes) {
       const url = summary.target + route;
-      checkRuntime();
-      await preflight(url);
+      await checkRuntime();
+      if (!staticApp) await preflight(url);
       for (const profile of profiles) {
         const measurements = [];
         const reports = [];
         for (let run = 1; run <= repetitions; run++) {
-          checkRuntime();
+          await checkRuntime();
           const name =
-            (route === '/' ? 'home' : route.slice(1).replaceAll('/', '-')) +
+            (route === '/' ? 'home' : route.slice(1).replace(/\/$/, '').replaceAll('/', '-')) +
             '-' +
             profile +
             '-' +
@@ -297,7 +329,9 @@ export async function auditLinux(
           profile,
           ...(seoOnly
             ? { seo: seoOnly, status: seoOnly.status, transfers: {} }
-            : summarize(measurements, route)),
+            : staticApp
+              ? summarizeStatic(measurements, route)
+              : summarize(measurements, route)),
           reports,
         });
         const result = summary.results.at(-1);
@@ -311,6 +345,11 @@ export async function auditLinux(
             (result.seo.indexable ? 'indexable' : 'noindex') +
             ')',
         );
+        if (staticApp) {
+          console.log(
+            '  ' + JSON.stringify({ metrics: result.metrics, transfers: result.transfers }),
+          );
+        }
         for (const [type, transfer] of Object.entries(result.transfers)) {
           if (transfer.status === 'FAIL')
             console.log(
@@ -325,12 +364,13 @@ export async function auditLinux(
         }
       }
     }
-    checkRuntime();
+    await checkRuntime();
     summary.status = summary.results.some((result) => result.status === 'FAIL')
       ? 'FAIL'
       : summary.results.some((result) => result.status === 'WARN')
         ? 'WARN'
         : 'PASS';
+    if (staticApp) console.log('[' + summary.status + '] Astro Lighthouse policy');
   } finally {
     writeFileSync(join(directory, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
     console.log('Lighthouse reports: ' + directory);

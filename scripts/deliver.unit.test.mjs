@@ -52,6 +52,7 @@ test('delivery uses defaults and allows explicit safe overrides; no environment 
     ['--host=-oProxyCommand=x'],
     ['--host='],
     ['--app=unknown'],
+    ['--app=astro'],
     ['--environment=staging'],
     ['--release='],
     ['--release=' + release, '--release=' + release],
@@ -104,6 +105,15 @@ test('default selects newest verified app artifact, explicit selection can deliv
   assert.equal(pinned.sha256, old.digest);
   assert.equal(calls[1][2].cwd, old.directory);
   assert.equal(calls[1][1].at(-1), 'other:/home/operator/pfc-delivery.Abc123/');
+});
+
+test('static delivery is refused before SSH until the trusted receiver supports it', async (t) => {
+  const { root, calls, run } = fixture(t);
+  await assert.rejects(
+    deliver(root, ['--app=astro', '--release=' + release], { run, releasesDir: '' }),
+    /trusted server receiver/,
+  );
+  assert.equal(calls.length, 0);
 });
 
 test('invalid or ambiguous newest never silently falls back or invokes SSH', async (t) => {

@@ -94,6 +94,11 @@ export function parseDelivery(args, migration = false, defaults, infra = false, 
     return { ...connection, kind: dbArtifact.name };
   }
   connection.app = releaseApp(connection.app).name;
+  if (connection.app === 'astro') {
+    throw new Error(
+      'Static delivery is not enabled until the trusted server receiver is upgraded.',
+    );
+  }
   return connection;
 }
 

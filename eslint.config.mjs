@@ -4,6 +4,7 @@ import next from '@next/eslint-plugin-next';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import prettier from 'eslint-config-prettier';
 import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript';
+import astro from 'eslint-plugin-astro';
 import importX from 'eslint-plugin-import-x';
 import jsxA11y from 'eslint-plugin-jsx-a11y-x';
 import reactHooks from 'eslint-plugin-react-hooks';
@@ -24,6 +25,7 @@ export default defineConfig([
     '**/tmp/**',
     '**/.husky/_/**',
     '**/.next/**',
+    '**/.astro/**',
     '**/out/**',
     '**/next-env.d.ts',
     '**/.vercel/**',
@@ -75,6 +77,10 @@ export default defineConfig([
     rules: {
       '@next/next/no-html-link-for-pages': 'off',
     },
+  },
+  {
+    files: ['apps/astro/**/*.astro'],
+    extends: [astro.configs['flat/recommended']],
   },
   // Keep Prettier as the sole formatter, after all lint rule sets.
   prettier,

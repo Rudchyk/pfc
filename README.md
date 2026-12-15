@@ -59,6 +59,106 @@ pnpm check
 
 Універсальні правила розробки та взаємодії з репозиторієм визначені у файлі [AGENTS.md](AGENTS.md) і пов’язаних документах `docs/agents/`. Плани в `docs/plans/` застосовуються за погодженням власника з урахуванням брифу конкретного проєкту. PFC — референсна реалізація, а не набір обов’язкових продуктових функцій. Загальні правила архітектури: [Architecture and Module Boundaries](docs/agents/architecture.md); вимоги безпеки: [Application Security](docs/agents/security.md); реагування на інциденти: [Production Incident Management](docs/agents/incident-management.md).
 
+## Статичний вебсайт (Astro)
+
+Незалежний демонстраційний workspace `apps/astro` (`@pfc/astro`) — мінімальний Astro-фундамент із головною сторінкою, сторінкою «Про фундамент», спільними header/footer/layout, favicon, адаптивною навігацією та 404. Не потребує БД, runtime env чи окремого серверного застосунку.
+
+| Команда                              | Призначення                                                     |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `pnpm --filter @pfc/astro dev`       | Локальна розробка на http://127.0.0.1:4321.                     |
+| `pnpm --filter @pfc/astro build`     | Статична збірка в `apps/astro/dist/`.                           |
+| `pnpm --filter @pfc/astro preview`   | Локальний preview вже зібраного сайту на http://127.0.0.1:4321. |
+| `pnpm --filter @pfc/astro typecheck` | Перевірка Astro та TypeScript.                                  |
+
+Перед прийманням: `pnpm check` і `pnpm build`. Для незалежної браузерної перевірки вже зібраного Astro-артефакту встановіть Chromium через зафіксований Playwright і виконайте:
+
+```bash
+pnpm exec playwright install chromium
+pnpm exec playwright test --config=apps/astro/playwright.config.ts
+```
+
+Тестовий preview використовує окремий loopback-порт 4322 (має бути вільним); перевірки не потребують БД. `pnpm dev` та `pnpm build` охоплюють також Astro, тоді як `pnpm dev:web` і `pnpm build:web` залишаються Next.js-специфічними.
+
+Структура: `src/pages/` — маршрути, `src/layouts/` — оболонка та метадані, `src/components/` — спільні компоненти, `src/styles/` — CSS, `public/` — статичні assets. Демо завжди noindex, не містить публічного sitemap чи аналітики. Статичний `dist/` можна розмістити на погодженому статичному хостингу без Node.js runtime; preview не є production-сервером.
+
+### Незалежний реліз Astro
+
+З чистої закоміченої робочої копії, з установленим Docker:
+
+```bash
+pnpm build:linux --app=astro
+```
+
+Команда використовує той самий pinned builder, повну перевірку PFC, але компілює тільки `@pfc/astro`. Публікує окремий незмінний реліз у `releases/astro/<release-id>/` (або погодженому `RELEASES_DIR`):
+
+```text
+astro-static.tar.gz
+astro-static.tar.gz.sha256
+revision.txt
+```
+
+Архів містить `release.json` з ідентичністю та `site/` із шістьма явно визначеними файлами демонстраційного сайту: три HTML-сторінки, дві іконки та `robots.txt`. Лише `site/` є document root. Зайві файли, symlinks, невідповідна ідентичність або відсутні очікувані файли блокують пакування; список файлів референсу змінюється явно разом із його контрактом. Немає Node.js entrypoint, `node_modules`, конфігурації середовища чи БД. `build:linux` без параметра й надалі збирає `web`.
+
+Локальний запуск виконується з уже зібраного архіву, незалежно від робочої копії сайту:
+
+```bash
+pnpm start:linux --app=astro
+# Явний реліз та/або інший вільний loopback-порт:
+pnpm start:linux --app=astro --release='<release-id>' --port=4323
+```
+
+За замовчуванням вибирається найновіший реліз Astro та порт `4323`. Runner перевіряє SHA-256, ревізію, внутрішню ідентичність і точний склад tar; відхиляє зайві, дубльовані, відсутні файли, links, traversal і неочікуваний формат. Витягує лише дозволені байти в тимчасову директорію, монтує її read-only в окремий непривілейований контейнер Nginx `1.30.9-alpine3.24`, без Node.js, БД або доступу до робочого `dist/`. HTTP document root — `site/`; ідентичність та конфігурація Nginx не публікуються. `--env` для Astro відхиляється. Архів не змінюється, тимчасова директорія видаляється після виходу runner. Зупинка — Ctrl+C.
+
+Для ручної перевірки відкрийте http://127.0.0.1:4323/ та виконайте в іншому терміналі:
+
+```bash
+curl -i http://127.0.0.1:4323/
+curl -I http://127.0.0.1:4323/about/
+curl -I http://127.0.0.1:4323/about
+curl -i http://127.0.0.1:4323/missing-page/
+curl -I http://127.0.0.1:4323/release.json
+curl -I http://127.0.0.1:4323/favicon.svg
+curl -i -X POST http://127.0.0.1:4323/
+```
+
+Очікування: відповідно 200, 200, 301 з переходом на `/about/`, 404 із власною сторінкою, 404, 200 із SVG MIME type, 405. Усі відповіді містять noindex/no-store headers. Це окремий локальний Nginx-контракт, не production vhost.
+
+### E2E та Lighthouse для Astro-артефакту
+
+Не зупиняючи контейнер, після встановлення зафіксованого Chromium (`pnpm exec playwright install chromium`) виконайте в іншому терміналі:
+
+```bash
+pnpm test:linux:e2e --app=astro --release='<release-id>'
+pnpm test:linux:lighthouse --app=astro --release='<release-id>'
+```
+
+Обидві команди знаходять саме активний статичний контейнер на loopback (порт 4323 або явно заданий `--port`), перевіряють SHA-256 і внутрішню ідентичність архіву, фактичні байти HTML/assets/404, redirect, заголовки та недоступність метаданих до й після сценаріїв. Вони не стартують і не перебудовують сервер, не приймають `--env` і не звертаються до БД. Playwright перевіряє наявні Astro сценарії на Desktop Chrome і Pixel 7; звіти у `tmp/e2e/<run>/`.
+
+Lighthouse перевіряє окремо `/` і `/about/`, mobile та desktop, по три вимірювання (усього 12). Звіти HTML/JSON та медіани у `tmp/lighthouse/<run>/`. Погоджена політика `astroPolicy` у `scripts/lighthouse-policy.mjs` застосовується до медіани кожного route/profile:
+
+| Показник            | PASS     | WARN     | FAIL    |
+| ------------------- | -------- | -------- | ------- |
+| Performance         | 95–100   | 90–94    | 0–89    |
+| Accessibility       | 100      | 95–99    | 0–94    |
+| JavaScript transfer | 0 B      | —        | >0 B    |
+| Stylesheet transfer | 0 B      | —        | >0 B    |
+| Total transfer      | ≤8192 B  | —        | >8192 B |
+| LCP                 | ≤1000 мс | >1000 мс | —       |
+| TBT                 | ≤100 мс  | >100 мс  | —       |
+| CLS                 | ≤0,05    | >0,05    | —       |
+
+1 KiB = 1024 байти. Міряємо мережевий transferSize, а не розпакований розмір; inline CSS враховується в HTML. Відсутність індексації перевіряється в кожному окремому запуску; занижений SEO score через noindex не є помилкою. `FAIL`, відсутні/некоректні звіти чи незавершені вимірювання — ненульовий код завершення; `WARN` — діагностичне попередження. Це лабораторні вимірювання референсу, не універсальні бюджети для Astro. Тільки погоджені зміни політики дозволені за новим baseline. Для Web існуючі команди та політика не змінюються.
+
+Погоджена архітектура повного циклу: [ADR 083](docs/architecture/adr-083-astro-static-delivery.md). Незалежне ядро статичного встановлення, перевірки, активації та відновлення реалізовано в `infra/deploy/static_release.py` і перевіряється на окремій тимчасовій файловій системі (Linux/POSIX):
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s infra/deploy -p 'test_static_release.py' -v
+```
+
+Це поки не серверна CLI-команда. Інтеграція довіреного приймача/оператора, Nginx та реальний деплой потребують наступного приймання. `pnpm deliver --app=astro` навмисно відмовляє до SSH: старий приймач не розпізнає Astro receipt і може заблокувати поточні Web-операції. Не доставляйте архів вручну до готовності статичного серверного контракту. Cloudflare Workers/Pages та CMS/admin залишаються окремими варіантами для реальних продуктів.
+
+Опційний план: [Astro Foundation](docs/plans/astro-foundation.md).
+
 ## Вебзастосунок (Next.js)
 
 Вебзастосунок розташований у каталозі `apps/web`.
@@ -137,7 +237,7 @@ pnpm build:linux --app=web
 
 Команда виконує локальний `pnpm check`, перевіряє чистоту checkout, передає лише закомічений Git archive до builder, повторює `pnpm check` усередині Docker і компілює лише обраний workspace-застосунок та необхідні залежності через Turbo filter. `pnpm check` залишається загальним для всього монорепозиторію. Після встановлення залежностей перевірка та компіляція не мають доступу до мережі. Локальні env, backup, CMS-дані, попередні релізи та згенеровані файли не входять до контексту збірки. Секрети не передаються під час збірки.
 
-Параметр `--app=<name>` є спільним для `build:linux` і `start:linux`. Підтримувані застосунки та їхні контракти (workspace package, вихідний каталог, ім’я артефакту, runtime entrypoint, необхідні каталоги, порти та дозволені runtime-змінні) описані в `scripts/release-apps.mjs`. Наразі зареєстрований лише `web`; API, Admin, Worker тощо додаються після реалізації відповідного застосунку та його Linux build/runtime контракту. Невідомий застосунок відхиляється до Docker, без fallback до web. Не вважайте всі майбутні застосунки Next.js standalone.
+Параметр `--app=<name>` є спільним для `build:linux` і `start:linux`. Підтримувані застосунки та їхні окремі контракти описані в `scripts/release-apps.mjs`. `web` підтримує Node.js standalone build/runtime; `astro` підтримує окрему статичну збірку та локальний Nginx runner (див. розділ Astro). API, Admin, Worker тощо додаються після реалізації їхнього контракту. Невідомий застосунок або непідтримуваний runtime відхиляється до Docker, без fallback до web. Не вважайте всі майбутні застосунки Next.js standalone.
 
 За замовчуванням результат зберігається в кореневому `releases/`. За потреби задайте в кореневому `.env.local` (не в QA чи env застосунку):
 
@@ -484,6 +584,7 @@ Production: той самий артефакт на погодженому Linux
 | План                                                        | Призначення                                                                                                      |
 | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | [Web Foundation](docs/plans/web-foundation.md)              | Базовий вебзастосунок, вебідентичність, UI, навігація та системні компоненти.                                    |
+| [Astro Foundation](docs/plans/astro-foundation.md)          | Опційний статичний frontend Astro, CMS/admin boundary та варіанти доставки.                                      |
 | [Linux Build](docs/plans/linux-build.md)                    | Відтворювана збірка та перевірка Linux-артефакту.                                                                |
 | [Analytics & Consent](docs/plans/analytics-consent.md)      | Опційна аналітика GA4 та керування згодою.                                                                       |
 | [PWA Foundation](docs/plans/pwa-foundation.md)              | Опційне встановлення та контрольована offline-поведінка.                                                         |

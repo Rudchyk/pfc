@@ -5,7 +5,9 @@ export default {
   useTabs: false,
   printWidth: 100,
   endOfLine: 'lf',
+  plugins: ['prettier-plugin-astro'],
   overrides: [
+    { files: '**/*.astro', options: { parser: 'astro' } },
     {
       files: '**/*.md',
       options: {

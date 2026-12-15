@@ -1,0 +1,146 @@
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+  color: #172339;
+  background: #f8fafc;
+  font-size: 100%;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+a {
+  color: #165aa7;
+  text-underline-offset: 0.2em;
+}
+a:focus-visible {
+  outline: 3px solid #165aa7;
+  outline-offset: 4px;
+}
+.container {
+  width: min(100% - 2rem, 68rem);
+  margin-inline: auto;
+}
+.site-header,
+.site-footer {
+  background: #fff;
+  border-block-end: 1px solid #d5deea;
+}
+.header-content,
+.footer-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  padding-block: 1rem;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 750;
+  text-decoration: none;
+  color: #172339;
+}
+nav ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: 0.25rem;
+}
+nav a[aria-current='page'] {
+  font-weight: 700;
+  text-decoration-thickness: 0.15em;
+}
+.main-content {
+  flex: 1;
+  padding-block: clamp(2rem, 5vw, 4rem);
+}
+.hero {
+  max-width: 48rem;
+  margin-block-end: 3rem;
+}
+.eyebrow {
+  color: #165aa7;
+  font-weight: 700;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.2;
+  margin-block: 0 1rem;
+}
+h1 {
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  letter-spacing: -0.035em;
+}
+.lead {
+  font-size: 1.125rem;
+  max-width: 65ch;
+}
+.primary-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  background: #165aa7;
+  color: #fff;
+  border-radius: 0.5rem;
+  padding: 0.65rem 1rem;
+  text-decoration: none;
+  font-weight: 650;
+}
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+.feature-grid li {
+  background: #fff;
+  border: 1px solid #d5deea;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+}
+.feature-grid p,
+.footer-content p {
+  margin: 0;
+}
+.content {
+  max-width: 68ch;
+}
+.content h2 {
+  margin-block-start: 2rem;
+}
+.site-footer {
+  border-block-start: 1px solid #d5deea;
+  border-block-end: 0;
+  color: #46546a;
+}
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: 0.5rem;
+  padding: 0.6rem;
+  background: #fff;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+  z-index: 1;
+}
