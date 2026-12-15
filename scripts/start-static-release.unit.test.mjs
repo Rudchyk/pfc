@@ -361,14 +361,14 @@ function staticAuditReport(target, profile, crawlable = 0) {
     finalDisplayedUrl: target,
     configSettings: { formFactor: profile },
     categories: {
-      performance: { score: 0.75 },
-      accessibility: { score: 0.85 },
+      performance: { score: 1 },
+      accessibility: { score: 1 },
       seo: { score: 0.65 },
     },
     audits: {
       'http-status-code': { score: 1 },
       'is-crawlable': { score: crawlable },
-      'largest-contentful-paint': { numericValue: 3000 },
+      'largest-contentful-paint': { numericValue: 627 },
       'total-blocking-time': { numericValue: 0 },
       'cumulative-layout-shift': { numericValue: 0 },
       'resource-summary': {
@@ -384,7 +384,7 @@ function staticAuditReport(target, profile, crawlable = 0) {
   };
 }
 
-test('Astro Lighthouse collects 12 baseline runs with medians and enforces noindex without unapproved budgets', async (t) => {
+test('Astro Lighthouse checks all 12 runs with the independent approved policy and noindex', async (t) => {
   const { root, digest } = fixture(t);
   let calls = 0;
   const dependencies = {
@@ -401,16 +401,28 @@ test('Astro Lighthouse collects 12 baseline runs with medians and enforces noind
   };
   const result = await auditLinux(root, staticArgs, dependencies);
   assert.equal(calls, 12);
-  assert.equal(result.status, 'BASELINE');
-  assert.equal(result.policy.mode, 'baseline-only');
+  assert.equal(result.status, 'PASS');
+  assert.equal(result.policy.mode, 'enforced');
   assert.deepEqual(
     result.results.map((r) => r.route),
     ['/', '/', '/about/', '/about/'],
   );
-  assert.equal(result.results[0].metrics.performance.median, 75);
+  assert.equal(result.results[0].metrics.performance.median, 100);
   assert.equal(result.results[0].transfers.script.median, 0);
   assert.equal(result.results[0].transfers.total.median, 5000);
-  assert.equal(result.results[0].transfers.total.limit, undefined);
+  assert.equal(result.results[0].transfers.total.limit, 8192);
+  const overBudget = await auditLinux(root, staticArgs, {
+    ...dependencies,
+    gather: (url, profile) => {
+      const report = staticAuditReport(url, profile);
+      report.audits['resource-summary'].details.items.find(
+        (item) => item.resourceType === 'script',
+      ).transferSize = 1;
+      return report;
+    },
+  });
+  assert.equal(overBudget.status, 'FAIL');
+  assert.ok(overBudget.results.every((result) => result.transfers.script.status === 'FAIL'));
   const failure = await auditLinux(root, staticArgs, {
     ...dependencies,
     gather: (url, profile) => staticAuditReport(url, profile, 1),

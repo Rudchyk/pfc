@@ -19,6 +19,7 @@ import {
 export { findRuntime } from './release-runtime.mjs';
 import { verifiedStaticTarget } from './static-release-verification.mjs';
 import {
+  astroPolicy,
   diagnosticLimits,
   profiles,
   repetitions,
@@ -95,14 +96,20 @@ export function summarizeSeo(measurements, indexable) {
   return { median, values: scores, crawlable, indexable, status };
 }
 
-export function summarize(measurements, route) {
-  if (!Object.hasOwn(transferBudgets, route)) throw new Error('Missing route transfer budget.');
-  const budgets = transferBudgets[route];
+function summarizePolicy(measurements, route, policy) {
+  if (!Object.hasOwn(policy.transferBudgets, route))
+    throw new Error('Missing route transfer budget.');
+  const budgets = policy.transferBudgets[route];
   if (measurements.length !== repetitions) throw new Error('Incomplete Lighthouse repetitions.');
   const metrics = {};
-  for (const [key, limit] of Object.entries({ ...scores, ...diagnosticLimits })) {
+  for (const [key, limit] of Object.entries({ ...policy.scores, ...policy.diagnosticLimits })) {
     const values = measurements.map((m) => m[key]);
-    if (values.some((value) => !Number.isFinite(value)))
+    if (
+      values.some(
+        (value) =>
+          !Number.isFinite(value) || value < 0 || (typeof limit !== 'number' && value > 100),
+      )
+    )
       throw new Error('Invalid Lighthouse measurement.');
     const median = values.toSorted((a, b) => a - b)[1];
     const status =
@@ -120,11 +127,11 @@ export function summarize(measurements, route) {
   const transfers = Object.fromEntries(
     ['script', 'stylesheet', 'total'].map((type) => {
       const values = measurements.map((m) => m[type + '-transfer-bytes']);
-      if (values.some((value) => !Number.isFinite(value) || value < 0))
+      if (values.some((value) => !Number.isSafeInteger(value) || value < 0))
         throw new Error('Invalid Lighthouse transfer measurement.');
       const median = values.toSorted((a, b) => a - b)[1];
       const limit = budgets[type];
-      if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid transfer budget.');
+      if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('Invalid transfer budget.');
       return [type, { median, limit, status: median <= limit ? 'PASS' : 'FAIL', values }];
     }),
   );
@@ -143,26 +150,12 @@ export function summarize(measurements, route) {
   };
 }
 
-// Collect the Astro baseline without inventing performance or transfer thresholds.
-// The approved noindex contract still gates each sample.
-const staticRoutes = ['/', '/about/'];
+export function summarize(measurements, route) {
+  return summarizePolicy(measurements, route, { scores, diagnosticLimits, transferBudgets });
+}
 
-export function summarizeStaticBaseline(measurements) {
-  if (measurements.length !== repetitions) throw new Error('Incomplete Astro baseline.');
-  const median = (key) => {
-    const values = measurements.map((m) => m[key]);
-    if (values.some((v) => !Number.isFinite(v) || v < 0))
-      throw new Error('Invalid Astro baseline measurement.');
-    return { median: values.toSorted((a, b) => a - b)[1], values };
-  };
-  const metrics = Object.fromEntries(
-    Object.keys({ ...scores, ...diagnosticLimits }).map((key) => [key, median(key)]),
-  );
-  const transfers = Object.fromEntries(
-    ['script', 'stylesheet', 'total'].map((type) => [type, median(type + '-transfer-bytes')]),
-  );
-  const seo = summarizeSeo(measurements, false);
-  return { metrics, transfers, seo, status: seo.status === 'FAIL' ? 'FAIL' : 'BASELINE' };
+export function summarizeStatic(measurements, route) {
+  return summarizePolicy(measurements, route, astroPolicy);
 }
 
 function reportDirectory(root) {
@@ -297,13 +290,13 @@ export async function auditLinux(
     measurement: 'lab',
     host: { node: process.version, platform: process.platform, arch: process.arch },
     policy: staticApp
-      ? { mode: 'baseline-only', routes: staticRoutes, repetitions, indexable: false }
+      ? astroPolicy
       : { scores, diagnosticLimits, transferBudgets, repetitions, seoScores, seoRoutes },
     status: 'INCOMPLETE',
     results: [],
   };
   try {
-    for (const route of staticApp ? staticRoutes : explicit ? seoRoutes : routes) {
+    for (const route of staticApp ? astroPolicy.routes : explicit ? seoRoutes : routes) {
       const url = summary.target + route;
       await checkRuntime();
       if (!staticApp) await preflight(url);
@@ -337,7 +330,7 @@ export async function auditLinux(
           ...(seoOnly
             ? { seo: seoOnly, status: seoOnly.status, transfers: {} }
             : staticApp
-              ? summarizeStaticBaseline(measurements)
+              ? summarizeStatic(measurements, route)
               : summarize(measurements, route)),
           reports,
         });
@@ -376,9 +369,8 @@ export async function auditLinux(
       ? 'FAIL'
       : summary.results.some((result) => result.status === 'WARN')
         ? 'WARN'
-        : staticApp
-          ? 'BASELINE'
-          : 'PASS';
+        : 'PASS';
+    if (staticApp) console.log('[' + summary.status + '] Astro Lighthouse policy');
   } finally {
     writeFileSync(join(directory, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
     console.log('Lighthouse reports: ' + directory);

@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { assertRuntimeEnvironment } from './release-runtime.mjs';
-import { transferBudgets } from './lighthouse-policy.mjs';
+import { astroPolicy, transferBudgets } from './lighthouse-policy.mjs';
 import {
   auditLinux,
   findRuntime,
   parseAuditOptions,
   readMeasurement,
   summarize,
+  summarizeStatic,
   summarizeSeo,
 } from './lighthouse-linux.mjs';
 
@@ -393,4 +394,60 @@ test('runtime comparison transmits configuration only on stdin, including missin
     () => assertRuntimeEnvironment(id, expected, () => ({ status: 1 })),
     /does not match/,
   );
+});
+
+test('Astro policy gates exact score and zero/8192 byte boundaries, with warnings for lab metrics', () => {
+  const sample = {
+    performance: 95,
+    accessibility: 100,
+    seo: 66,
+    crawlable: 0,
+    'largest-contentful-paint': 1000,
+    'total-blocking-time': 100,
+    'cumulative-layout-shift': 0.05,
+    'script-transfer-bytes': 0,
+    'stylesheet-transfer-bytes': 0,
+    'total-transfer-bytes': 8192,
+  };
+  for (const route of astroPolicy.routes) {
+    const check = (overrides) => summarizeStatic(Array(3).fill({ ...sample, ...overrides }), route);
+    assert.equal(check({}).status, 'PASS');
+    assert.equal(check({ performance: 90 }).status, 'WARN');
+    assert.equal(check({ performance: 94 }).status, 'WARN');
+    assert.equal(check({ performance: 89 }).status, 'FAIL');
+    assert.equal(check({ accessibility: 95 }).status, 'WARN');
+    assert.equal(check({ accessibility: 99 }).status, 'WARN');
+    assert.equal(check({ accessibility: 94 }).status, 'FAIL');
+    for (const [metric, value] of [
+      ['largest-contentful-paint', 1000.1],
+      ['total-blocking-time', 100.1],
+      ['cumulative-layout-shift', 0.0501],
+    ])
+      assert.equal(check({ [metric]: value }).status, 'WARN');
+    for (const [type, limit] of Object.entries(astroPolicy.transferBudgets[route])) {
+      const key = type + '-transfer-bytes';
+      assert.deepEqual(check({}).transfers[type], {
+        median: limit,
+        limit,
+        status: 'PASS',
+        values: [limit, limit, limit],
+      });
+      assert.equal(check({ [key]: limit + 1 }).status, 'FAIL');
+      assert.throws(() => check({ [key]: -1 }));
+      assert.throws(() => check({ [key]: null }));
+      assert.throws(() => check({ [key]: 0.5 }));
+    }
+    // Isolated scheduling outliers must not override the median; any crawlability mismatch fails.
+    const outlier = { ...sample, performance: 86, 'total-blocking-time': 552 };
+    assert.equal(summarizeStatic([outlier, sample, sample], route).status, 'PASS');
+    assert.equal(
+      summarizeStatic([{ ...sample, crawlable: 1 }, sample, sample], route).status,
+      'FAIL',
+    );
+    assert.throws(() => summarizeStatic([sample, sample], route), /Incomplete/);
+    assert.throws(() => check({ performance: 101 }));
+    assert.throws(() => check({ 'largest-contentful-paint': -1 }));
+  }
+  assert.throws(() => summarizeStatic([sample, sample, sample], '/demo'), /Missing route/);
+  assert.throws(() => summarizeStatic([sample, sample, sample], '/about'), /Missing route/);
 });
