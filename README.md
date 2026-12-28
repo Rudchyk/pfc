@@ -834,3 +834,7 @@ pnpm test:linux:lighthouse --env=runtime-env/web.env.e2e --port=9999
 `pnpm check` перевіряє fail-closed конфігурацію, узгодженість metadata/JSON-LD/sitemap, безпечну серіалізацію та social image. Для Playwright застосуйте існуючу процедуру staging-test і виконайте E2E з вимкненою індексацією, потім із тими самими явно погодженими тестовими credentials і двома синтетичними SEO-змінними вище у `runtime-env/web.env.e2e`. Зупиняйте runtime перед зміною конфігурації; runner дозволяє позитивний сценарій лише для `pfc_staging_test` і точного `https://pfc.example`. Перевіряються initial HTML, heading, canonical, соціальні метадані, JSON-LD, robots, sitemap, посилання на SEO-документи в каталозі та адаптивному меню демонстрацій, 308/404 та зображення. Після тесту поверніть змінні до вимкненого стану.
 
 Schema Markup Validator, Rich Results Test (для підтримуваних типів) та Google Search Console застосовуйте лише після окремого погодження; вони не є частиною локальної автоматизованої перевірки.
+
+## Виведення проєкту з експлуатації
+
+Канон: [Project Decommissioning](docs/agents/decommissioning.md). План: [Decommissioning](docs/plans/decommissioning.md). [Runbook](docs/runbooks/server-decommissioning.md) поки є чернеткою. Повний демонтаж не реалізовано; чинні команди disable та disposable database reset не замінюють retirement. Фактичне видалення потребує перевіреного архіву, ізольованого відновлення та окремого погодження власника.
