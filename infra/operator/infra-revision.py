@@ -44,8 +44,20 @@ for env in ("staging", "production"):
   ])
 LEGACY_MAPPINGS = tuple(MAPPINGS)
 NGINX_SOURCE = "infra/nginx/pfc-production.conf"
+NGINX_STAGING_SOURCE = "infra/nginx/pfc-staging.conf"
 NGINX_TARGET = "/etc/nginx/sites-enabled/pfc-production.conf"
+NGINX_STAGING_TARGET = "/etc/nginx/sites-enabled/pfc-staging.conf"
 NGINX_HOSTS = ("pfc.viking-r.pp.ua", "pfc-staging.viking-r.pp.ua")
+NGINX_SCOPE_HOSTS = {
+  "nginx": NGINX_HOSTS,
+  "nginx-production": ("pfc.viking-r.pp.ua",),
+  "nginx-staging": ("pfc-staging.viking-r.pp.ua",),
+}
+NGINX_SCOPE_SOURCES = {
+  "nginx": NGINX_SOURCE,
+  "nginx-production": NGINX_SOURCE,
+  "nginx-staging": NGINX_STAGING_SOURCE,
+}
 NGINX = "/usr/sbin/nginx"
 MAPPINGS.extend([
   (NGINX_SOURCE, "nginx", NGINX_TARGET, "0644"),
@@ -53,16 +65,21 @@ MAPPINGS.extend([
 ])
 NGINX_MAPPINGS = tuple(MAPPINGS)
 BACKUP_SOURCE = "infra/backup/backup.py"
-MAPPINGS.extend([
+BACKUP_DELTAS = [
   (BACKUP_SOURCE, "backup", "/usr/local/sbin/pfc-db-backup", "0755"),
   (BACKUP_SOURCE, "backup", "/usr/local/sbin/pfc-db-restore", "0755"),
   ("infra/systemd/pfc-db-backup.service", "backup", "/etc/systemd/system/pfc-db-backup.service", "0644"),
   ("infra/systemd/pfc-db-backup.timer", "backup", "/etc/systemd/system/pfc-db-backup.timer", "0644"),
-])
+]
+MAPPINGS.extend(BACKUP_DELTAS)
 BACKUP_MAPPINGS = tuple(MAPPINGS)
 PROMETHEUS_SCRAPE = "infra/prometheus/scrape/pfc.yml"
+PROMETHEUS_PROD_SCRAPE = "infra/prometheus/scrape/pfc-production.yml"
+PROMETHEUS_STAGING_SCRAPE = "infra/prometheus/scrape/pfc-staging.yml"
 PROMETHEUS_RULE = "infra/prometheus/rules/57-pfc-web.yml"
 PROMETHEUS_SCRAPE_TARGET = "/etc/prometheus/scrape.d/pfc.yml"
+PROMETHEUS_PROD_SCRAPE_TARGET = "/etc/prometheus/scrape.d/pfc-production.yml"
+PROMETHEUS_STAGING_SCRAPE_TARGET = "/etc/prometheus/scrape.d/pfc-staging.yml"
 PROMETHEUS_RULE_TARGET = "/etc/prometheus/rules/57-pfc-web.yml"
 MAPPINGS.extend([
   (PROMETHEUS_SCRAPE, "prometheus", PROMETHEUS_SCRAPE_TARGET, "0644"),
@@ -75,14 +92,28 @@ MONITOR_RULE = "infra/prometheus/rules/58-pfc-backup.yml"
 MONITOR_RULE_TARGET = "/etc/prometheus/rules/58-pfc-backup.yml"
 MONITOR_UNITS = ("pfc-backup-monitoring.service", "pfc-backup-monitoring.timer")
 MONITOR_OUTPUT = Path("/var/lib/prometheus/node-exporter/pfc_backup.prom")
-MAPPINGS.extend([
+MONITOR_DELTAS = [
   (MONITOR_SOURCE, "backup-monitoring", str(LIB / "backup-monitoring.py"), "0644"),
   *((f"infra/systemd/{unit}", "backup-monitoring", f"/etc/systemd/system/{unit}", "0644")
     for unit in MONITOR_UNITS),
   (MONITOR_RULE, "backup-monitoring", MONITOR_RULE_TARGET, "0644"),
   ("infra/prometheus/tests/pfc-backup.test.yml", "bootstrap", None, "0644"),
-])
-SOURCES = {source for source, _, _, _ in MAPPINGS}
+]
+MAPPINGS.extend(MONITOR_DELTAS)
+COMBINED_MONITOR_MAPPINGS = tuple(MAPPINGS)
+MAPPINGS = [
+  *LEGACY_MAPPINGS,
+  (NGINX_SOURCE, "nginx-production", NGINX_TARGET, "0644"),
+  (NGINX_STAGING_SOURCE, "nginx-staging", NGINX_STAGING_TARGET, "0644"),
+  ("infra/nginx/verify-proxy.py", "bootstrap", None, "0644"),
+  *BACKUP_DELTAS,
+  (PROMETHEUS_PROD_SCRAPE, "prometheus-production", PROMETHEUS_PROD_SCRAPE_TARGET, "0644"),
+  (PROMETHEUS_RULE, "prometheus-production", PROMETHEUS_RULE_TARGET, "0644"),
+  (PROMETHEUS_STAGING_SCRAPE, "prometheus-staging", PROMETHEUS_STAGING_SCRAPE_TARGET, "0644"),
+  ("infra/prometheus/tests/pfc-web.test.yml", "bootstrap", None, "0644"),
+  *MONITOR_DELTAS,
+]
+SOURCES = {source for source, _, _, _ in (*MAPPINGS, *COMBINED_MONITOR_MAPPINGS)}
 DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
 require = engine.require
 
@@ -111,9 +142,11 @@ def parse_bundle(data, expected):
               and 0 < member.size <= 1024 * 1024, "Unexpected infra archive entry")
       with tar.extractfile(member) as stream:
         entries[name] = stream.read()
-  # Stored pre-Nginx bundles must remain readable for existing scopes.
-  monitor_sources = {source for source, scope, _, _ in MAPPINGS if scope == "backup-monitoring" or source == "infra/prometheus/tests/pfc-backup.test.yml"}
-  mappings = (MAPPINGS if monitor_sources.intersection(entries) else
+  # Stored pre-Nginx and legacy combined bundles must remain readable for existing scopes.
+  monitor_sources = {source for source, scope, _, _ in COMBINED_MONITOR_MAPPINGS
+                     if scope == "backup-monitoring" or source == "infra/prometheus/tests/pfc-backup.test.yml"}
+  mappings = (MAPPINGS if NGINX_STAGING_SOURCE in entries or PROMETHEUS_STAGING_SCRAPE in entries else
+              COMBINED_MONITOR_MAPPINGS if monitor_sources.intersection(entries) else
               PROMETHEUS_MAPPINGS if PROMETHEUS_SCRAPE in entries or PROMETHEUS_RULE in entries else
               BACKUP_MAPPINGS if BACKUP_SOURCE in entries else
               NGINX_MAPPINGS if NGINX_SOURCE in entries else LEGACY_MAPPINGS)
@@ -378,27 +411,32 @@ def nginx_names(dump):
           for name in names.split()]
 
 
-def nginx_host_counts(dump):
+def nginx_host_counts(dump, hosts=NGINX_HOSTS):
   # Only exact names are counted; nginx itself checks conflicting listeners.
   names = nginx_names(dump)
-  return tuple(names.count(host) for host in NGINX_HOSTS)
+  return tuple(names.count(host) for host in hosts)
 
 
-def require_nginx_hosts(entries):
-  require(NGINX_SOURCE in entries, "Revision predates Nginx support")
-  names = nginx_names(entries[NGINX_SOURCE].decode())
-  require(sorted(names) == sorted(NGINX_HOSTS * 2),
+def require_nginx_hosts(entries, scope="nginx"):
+  source = NGINX_SCOPE_SOURCES[scope]
+  hosts = NGINX_SCOPE_HOSTS[scope]
+  require(source in entries, "Revision predates Nginx support")
+  if scope == "nginx-production":
+    require(NGINX_STAGING_SOURCE in entries, "Revision predates split Nginx support")
+  names = nginx_names(entries[source].decode())
+  require(sorted(names) == sorted(hosts * 2),
           "Nginx revision does not match approved PFC subdomains")
 
 
-def validate_nginx_candidate(entries, _scope):
-  require_nginx_hosts(entries)
+def validate_nginx_candidate(entries, scope):
+  require_nginx_hosts(entries, scope)
+  source = NGINX_SCOPE_SOURCES[scope]
   with tempfile.TemporaryDirectory(prefix="pfc-nginx-check-") as directory:
     root = Path(directory)
     # Validate the candidate with the actual installed TLS material, but route
     # isolated syntax-check logs to temporary files (no real log file creation).
     file = root / "site.conf"
-    candidate = entries[NGINX_SOURCE].decode()
+    candidate = entries[source].decode()
     for env in ("production", "staging"):
       for suffix in ("access", "error"):
         candidate = candidate.replace(f"/var/log/nginx/pfc-{env}.{suffix}.log",
@@ -413,18 +451,27 @@ def validate_nginx_candidate(entries, _scope):
 
 
 class NginxRevisions(Revisions):
-  """Atomic project vhost pair; no Nginx service reload or global file mutation."""
-  def __init__(self, root, validate=validate_nginx_candidate, dump=nginx_dump, write=write_atomic):
-    super().__init__("nginx", root, validate=validate, system=lambda: None, write=write)
+  """Environment-scoped project vhost; no Nginx service reload or global file mutation."""
+  def __init__(self, root, scope="nginx-production", validate=validate_nginx_candidate,
+               dump=nginx_dump, write=write_atomic):
+    super().__init__(scope, root, validate=validate, system=lambda: None, write=write)
     self.dump = dump
+    self.hosts = NGINX_SCOPE_HOSTS[scope]
 
-  def check_shared(self, installed):
+  def is_legacy_combined(self, revision):
+    if revision is None or self.scope != "nginx-production":
+      return False
+    _, entries = self.stored(revision)
+    return NGINX_STAGING_SOURCE not in entries
+
+  def check_shared(self, installed, hosts=None):
     _, path, _ = self.targets[0]
     engine.protected_dir(path.parent)
     dump = self.dump()
     loaded = f"# configuration file {path}:" in dump
     require(loaded == installed, "Unexpected PFC nginx include state")
-    require(nginx_host_counts(dump) == ((2, 2) if installed else (0, 0)),
+    expected_hosts = hosts or self.hosts
+    require(nginx_host_counts(dump, expected_hosts) == ((2,) * len(expected_hosts) if installed else (0,) * len(expected_hosts)),
             "Unexpected PFC nginx hostname or duplicate vhost")
 
   def status(self):
@@ -432,9 +479,16 @@ class NginxRevisions(Revisions):
     _, target, _ = self.targets[0]
     if result["revision"] is None and os.path.lexists(target):
       result["drift"] = True
+    legacy = False
+    try:
+      legacy = self.is_legacy_combined(result["revision"])
+    except (engine.Refusal, OSError, ValueError):
+      result["drift"] = True
+    if legacy:
+      result["migrationRequired"] = True
     result["nginxConfigValid"] = False
     try:
-      self.check_shared(result["revision"] is not None)
+      self.check_shared(result["revision"] is not None, NGINX_HOSTS if legacy else self.hosts)
       result["nginxConfigValid"] = True
     except (engine.Refusal, OSError, subprocess.SubprocessError):
       result["drift"] = True
@@ -443,11 +497,13 @@ class NginxRevisions(Revisions):
     return result
 
   def plan(self, meta, entries):
-    require_nginx_hosts(entries)
+    require_nginx_hosts(entries, self.scope)
     require(not os.path.lexists(self.pending), "Interrupted infra install; use recover")
     _, target, _ = self.targets[0]
     current = self.active()
     if current:
+      require(not self.is_legacy_combined(current),
+              "Legacy combined nginx revision is active; run pfc-infra migrate --scope=nginx first")
       self.check_shared(True)
       plan = super().plan(meta, entries)
     else:
@@ -490,6 +546,8 @@ class NginxRevisions(Revisions):
     require(not os.path.lexists(self.pending), "Interrupted infra install; use recover")
     previous = self.active()
     require(previous is not None, "No active nginx revision")
+    require(not self.is_legacy_combined(previous),
+            "Legacy combined nginx revision is active; run pfc-infra migrate --scope=nginx first")
     _, target, _ = self.targets[0]
     self.require_clean(self.stored(previous)[1])
     self.check_shared(True)
@@ -514,6 +572,9 @@ class NginxRevisions(Revisions):
 
   def recover(self):
     record = read_json(self.pending)
+    if isinstance(record, dict) and record.get("migration") == "nginx":
+      return recover_nginx_migration(self.root, Path("/srv/pfc/staging/infra/nginx"),
+                                     validate=self.validate, dump=self.dump, write=self.write)
     require(set(record) == {"previous", "target"}, "Invalid pending record")
     previous, revision = record["previous"], record["target"]
     require(self.active() in (previous, revision), "Unexpected active revision")
@@ -685,6 +746,27 @@ PROMETHEUS_CONFIG = Path("/etc/prometheus/prometheus.yml")
 PROMTOOL = "/usr/bin/promtool"
 
 
+PROMETHEUS_SCOPE_FRAGMENTS = {
+  "backup-monitoring": (("rule_files", MONITOR_RULE, Path(MONITOR_RULE_TARGET)),),
+  "prometheus": (
+    ("scrape_config_files", PROMETHEUS_SCRAPE, Path(PROMETHEUS_SCRAPE_TARGET)),
+    ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET)),
+  ),
+  "prometheus-production": (
+    ("scrape_config_files", PROMETHEUS_PROD_SCRAPE, Path(PROMETHEUS_PROD_SCRAPE_TARGET)),
+    ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET)),
+  ),
+  "prometheus-staging": (
+    ("scrape_config_files", PROMETHEUS_STAGING_SCRAPE, Path(PROMETHEUS_STAGING_SCRAPE_TARGET)),
+  ),
+  "prometheus-migrate": (
+    ("scrape_config_files", PROMETHEUS_PROD_SCRAPE, Path(PROMETHEUS_PROD_SCRAPE_TARGET)),
+    ("scrape_config_files", PROMETHEUS_STAGING_SCRAPE, Path(PROMETHEUS_STAGING_SCRAPE_TARGET)),
+    ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET)),
+  ),
+}
+
+
 def validate_prometheus_candidate(entries, scope):
   """Validate the complete prospective configuration without touching live files."""
   engine.protected_dir(PROMETHEUS_CONFIG.parent)
@@ -694,19 +776,24 @@ def validate_prometheus_candidate(entries, scope):
   config = PROMETHEUS_CONFIG.read_text()
   with tempfile.TemporaryDirectory(prefix="pfc-prometheus-check-") as directory:
     candidate = Path(directory)
-    fragments = (("rule_files", MONITOR_RULE, Path(MONITOR_RULE_TARGET)),) if scope == "backup-monitoring" else (
-        ("scrape_config_files", PROMETHEUS_SCRAPE, Path(PROMETHEUS_SCRAPE_TARGET)),
-        ("rule_files", PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET)))
+    fragments = PROMETHEUS_SCOPE_FRAGMENTS[scope]
+    by_key = {}
     for key, source, target in fragments:
-      engine.protected_dir(target.parent)
-      stanza = f'{key}:\n  - "{target.parent}/*.yml"\n'
+      by_key.setdefault(key, []).append((source, target))
+    extra_exclude = {Path(PROMETHEUS_SCRAPE_TARGET)} if scope == "prometheus-migrate" else set()
+    for key, items in by_key.items():
+      parent = items[0][1].parent
+      engine.protected_dir(parent)
+      stanza = f'{key}:\n  - "{parent}/*.yml"\n'
       require(config.count(stanza) == 1, "Shared Prometheus fragment contract missing")
-      paths = [path for path in sorted(target.parent.glob("*.yml")) if path != target]
+      excluded = {target for _, target in items} | extra_exclude
+      paths = [path for path in sorted(parent.glob("*.yml")) if path not in excluded]
       if entries is not None:
-        require(source in entries, "Revision predates Prometheus support")
-        path = candidate / target.name
-        path.write_bytes(entries[source])
-        paths.append(path)
+        for source, target in items:
+          require(source in entries, "Revision predates Prometheus support")
+          path = candidate / target.name
+          path.write_bytes(entries[source])
+          paths.append(path)
       replacement = key + ":" + ("\n" + "".join("  - " + json.dumps(str(path)) + "\n" for path in paths)
                                    if paths else " []\n")
       config = config.replace(stanza, replacement)
@@ -722,17 +809,26 @@ def validate_prometheus_live():
 
 
 class PrometheusRevisions(Revisions):
-  """Only own the two project fragments. Never rewrite shared config or reload."""
+  """Only own the selected project fragments. Never rewrite shared config or reload."""
   def __init__(self, root, validate=validate_prometheus_candidate,
-               live=validate_prometheus_live, write=write_atomic, scope="prometheus"):
+               live=validate_prometheus_live, write=write_atomic, scope="prometheus-production"):
     super().__init__(scope, root, validate=validate, system=lambda: None, write=write)
     self.live = live
+
+  def is_legacy_combined(self, revision):
+    if revision is None or self.scope != "prometheus-production":
+      return False
+    _, entries = self.stored(revision)
+    return PROMETHEUS_SCRAPE in entries
 
   def entries(self, revision):
     if revision is None:
       return None
     entries = self.stored(revision)[1]
-    require(all(source in entries for source, _, _ in self.targets), "Revision predates Prometheus support")
+    targets = ([(PROMETHEUS_SCRAPE, Path(PROMETHEUS_SCRAPE_TARGET), 0o644),
+                (PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET), 0o644)]
+               if self.is_legacy_combined(revision) else self.targets)
+    require(all(source in entries for source, _, _ in targets), "Revision predates Prometheus support")
     return entries
 
   def observed(self, path, mode):
@@ -741,16 +837,27 @@ class PrometheusRevisions(Revisions):
   def expected(self, entries, source):
     return entries[source] if entries is not None else None
 
-  def clean(self, entries):
+  def clean(self, entries, targets=None):
     require(all(self.observed(path, mode) == self.expected(entries, source)
-                for source, path, mode in self.targets), "Unmanaged or drifted Prometheus fragments")
+                for source, path, mode in (targets or self.targets)), "Unmanaged or drifted Prometheus fragments")
 
   def status(self):
     result = super().status()
+    legacy = False
+    try:
+      legacy = self.is_legacy_combined(result["revision"])
+    except (engine.Refusal, OSError, ValueError):
+      result["drift"] = True
+    if legacy:
+      result["migrationRequired"] = True
+    check_targets = ([(PROMETHEUS_SCRAPE, Path(PROMETHEUS_SCRAPE_TARGET), 0o644),
+                      (PROMETHEUS_RULE, Path(PROMETHEUS_RULE_TARGET), 0o644)]
+                     if legacy else self.targets)
+    validate_scope = "prometheus" if legacy else self.scope
     try:
       entries = self.entries(result["revision"])
-      self.clean(entries)
-      self.validate(entries, self.scope)
+      self.clean(entries, check_targets)
+      self.validate(entries, validate_scope)
       self.live()
       valid = True
     except (engine.Refusal, OSError, subprocess.SubprocessError):
@@ -762,6 +869,8 @@ class PrometheusRevisions(Revisions):
     require(not os.path.lexists(self.pending), "Interrupted Prometheus operation; use recover")
     require(all(source in entries for source, _, _ in self.targets), "Revision predates Prometheus support")
     previous = self.active()
+    require(not self.is_legacy_combined(previous),
+            "Legacy combined prometheus revision is active; run pfc-infra migrate --scope=prometheus first")
     before = self.entries(previous)
     self.clean(before)
     self.live()
@@ -808,6 +917,8 @@ class PrometheusRevisions(Revisions):
   def disable(self, check):
     require(not os.path.lexists(self.pending), "Interrupted Prometheus operation; use recover")
     previous = self.active()
+    require(not self.is_legacy_combined(previous),
+            "Legacy combined prometheus revision is active; run pfc-infra migrate --scope=prometheus first")
     before = self.entries(previous)
     self.clean(before)
     self.live()
@@ -821,6 +932,9 @@ class PrometheusRevisions(Revisions):
 
   def recover(self):
     record = read_json(self.pending)
+    if isinstance(record, dict) and record.get("migration") == "prometheus":
+      return recover_prometheus_migration(self.root, Path("/srv/pfc/staging/infra/prometheus"),
+                                          validate=self.validate, live=self.live, write=self.write)
     require(set(record) == {"previous", "target"}, "Invalid pending record")
     previous, revision = record["previous"], record["target"]
     require(previous != revision and self.active() in (previous, revision), "Unexpected active revision")
@@ -1002,6 +1116,409 @@ class BackupMonitoringRevisions(PrometheusRevisions):
             "daemonReloadRequired": previous is not None}
 
 
+def migrate_nginx(prod_root, staging_root, meta, data, entries, check,
+                  validate=validate_nginx_candidate, dump=nginx_dump, write=write_atomic):
+  require(NGINX_STAGING_SOURCE in entries, "Target revision predates split Nginx support")
+  prod = NginxRevisions(prod_root, scope="nginx-production", validate=validate, dump=dump, write=write)
+  staging = NginxRevisions(staging_root, scope="nginx-staging", validate=validate, dump=dump, write=write)
+  require(not os.path.lexists(prod.pending) and not os.path.lexists(staging.pending),
+          "Interrupted nginx operation; use recover")
+  previous = prod.active()
+  require(previous is not None and prod.is_legacy_combined(previous),
+          "No active legacy combined nginx revision to migrate")
+  require(staging.active() is None, "Staging nginx is already split")
+  _, prod_target, prod_mode = prod.targets[0]
+  _, staging_target, staging_mode = staging.targets[0]
+  require(not os.path.lexists(staging_target), "Existing unmanaged staging nginx vhost")
+  before = prod.stored(previous)[1]
+  prod.require_clean(before)
+  prod.check_shared(True, NGINX_HOSTS)
+  validate(entries, "nginx-production")
+  validate(entries, "nginx-staging")
+  plan = {
+    "scope": "nginx", "action": "migrate", "before": previous,
+    "revision": meta["revision"], "sha256": meta["sha256"],
+    "changed": [str(prod_target), str(staging_target)],
+    "nginxReloadRequired": True, "status": "planned" if check else "migrated",
+  }
+  if check:
+    return plan
+  prod.save(meta, data)
+  staging.save(meta, data)
+  write(prod.pending, json_bytes({"previous": previous, "target": meta["revision"], "migration": "nginx"}), 0o600)
+  try:
+    write(prod_target, entries[NGINX_SOURCE], prod_mode)
+    write(staging_target, entries[NGINX_STAGING_SOURCE], staging_mode)
+    prod.require_clean(entries)
+    staging.require_clean(entries)
+    prod.check_shared(True)
+    staging.check_shared(True)
+    write(prod.current, json_bytes({"revision": meta["revision"]}), 0o600)
+    write(staging.current, json_bytes({"revision": meta["revision"]}), 0o600)
+    prod.pending.unlink()
+    engine.sync_directory(prod.root)
+    engine.sync_directory(staging.root)
+  except BaseException:
+    if os.path.lexists(prod.pending):
+      recover_nginx_migration(prod_root, staging_root, validate=validate, dump=dump, write=write)
+    raise
+  return plan
+
+
+def recover_nginx_migration(prod_root, staging_root, validate=validate_nginx_candidate,
+                            dump=nginx_dump, write=write_atomic):
+  prod = NginxRevisions(prod_root, scope="nginx-production", validate=validate, dump=dump, write=write)
+  staging = NginxRevisions(staging_root, scope="nginx-staging", validate=validate, dump=dump, write=write)
+  record = read_json(prod.pending)
+  require(set(record) == {"previous", "target", "migration"} and record["migration"] == "nginx",
+          "Invalid nginx migration pending record")
+  previous, target = record["previous"], record["target"]
+  _, before = prod.stored(previous)
+  _, after = prod.stored(target)
+  _, prod_target, prod_mode = prod.targets[0]
+  _, staging_target, staging_mode = staging.targets[0]
+  if os.path.lexists(prod_target):
+    actual = read_protected(prod_target, prod_mode)
+    require(actual in (before[NGINX_SOURCE], after[NGINX_SOURCE]), "Unexpected nginx migration recovery drift")
+  if os.path.lexists(staging_target):
+    actual = read_protected(staging_target, staging_mode)
+    require(actual == after[NGINX_STAGING_SOURCE], "Unexpected staging nginx migration recovery drift")
+  validate(before, "nginx")
+  write(prod_target, before[NGINX_SOURCE], prod_mode)
+  if os.path.lexists(staging_target):
+    staging_target.unlink()
+    engine.sync_directory(staging_target.parent)
+  prod.require_clean(before)
+  prod.check_shared(True, NGINX_HOSTS)
+  write(prod.current, json_bytes({"revision": previous}), 0o600)
+  staging.current.unlink(missing_ok=True)
+  prod.pending.unlink()
+  engine.sync_directory(prod.root)
+  engine.sync_directory(staging.root)
+  return {"scope": "nginx", "action": "migrate", "revision": previous, "status": "recovered", "nginxReloadRequired": True}
+
+
+def migrate_prometheus(prod_root, staging_root, meta, data, entries, check,
+                       validate=validate_prometheus_candidate, live=validate_prometheus_live, write=write_atomic):
+  require(PROMETHEUS_STAGING_SCRAPE in entries, "Target revision predates split Prometheus support")
+  prod = PrometheusRevisions(prod_root, validate=validate, live=live, write=write, scope="prometheus-production")
+  staging = PrometheusRevisions(staging_root, validate=validate, live=live, write=write, scope="prometheus-staging")
+  require(not os.path.lexists(prod.pending) and not os.path.lexists(staging.pending),
+          "Interrupted Prometheus operation; use recover")
+  previous = prod.active()
+  require(previous is not None and prod.is_legacy_combined(previous),
+          "No active legacy combined prometheus revision to migrate")
+  require(staging.active() is None, "Staging prometheus is already split")
+  legacy_scrape = Path(PROMETHEUS_SCRAPE_TARGET)
+  prod_scrape = Path(PROMETHEUS_PROD_SCRAPE_TARGET)
+  staging_scrape = Path(PROMETHEUS_STAGING_SCRAPE_TARGET)
+  rule_target = Path(PROMETHEUS_RULE_TARGET)
+  require(not os.path.lexists(prod_scrape) and not os.path.lexists(staging_scrape),
+          "Existing unmanaged split Prometheus scrape files")
+  before = prod.entries(previous)
+  prod.clean(before, [(PROMETHEUS_SCRAPE, legacy_scrape, 0o644), (PROMETHEUS_RULE, rule_target, 0o644)])
+  live()
+  validate(entries, "prometheus-migrate")
+  plan = {
+    "scope": "prometheus", "action": "migrate", "before": previous,
+    "revision": meta["revision"], "sha256": meta["sha256"],
+    "changed": [str(legacy_scrape), str(prod_scrape), str(staging_scrape), str(rule_target)],
+    "prometheusReloadRequired": True, "status": "planned" if check else "migrated",
+  }
+  if check:
+    return plan
+  prod.save(meta, data)
+  staging.save(meta, data)
+  write(prod.pending, json_bytes({"previous": previous, "target": meta["revision"], "migration": "prometheus"}), 0o600)
+  try:
+    write(prod_scrape, entries[PROMETHEUS_PROD_SCRAPE], 0o644)
+    write(staging_scrape, entries[PROMETHEUS_STAGING_SCRAPE], 0o644)
+    write(rule_target, entries[PROMETHEUS_RULE], 0o644)
+    if os.path.lexists(legacy_scrape):
+      legacy_scrape.unlink()
+      engine.sync_directory(legacy_scrape.parent)
+    prod.clean(entries)
+    staging.clean(entries)
+    live()
+    write(prod.current, json_bytes({"revision": meta["revision"]}), 0o600)
+    write(staging.current, json_bytes({"revision": meta["revision"]}), 0o600)
+    prod.pending.unlink()
+    engine.sync_directory(prod.root)
+    engine.sync_directory(staging.root)
+  except BaseException:
+    if os.path.lexists(prod.pending):
+      recover_prometheus_migration(prod_root, staging_root, validate=validate, live=live, write=write)
+    raise
+  return plan
+
+
+def recover_prometheus_migration(prod_root, staging_root, validate=validate_prometheus_candidate,
+                                 live=validate_prometheus_live, write=write_atomic):
+  prod = PrometheusRevisions(prod_root, validate=validate, live=live, write=write, scope="prometheus-production")
+  staging = PrometheusRevisions(staging_root, validate=validate, live=live, write=write, scope="prometheus-staging")
+  record = read_json(prod.pending)
+  require(set(record) == {"previous", "target", "migration"} and record["migration"] == "prometheus",
+          "Invalid prometheus migration pending record")
+  previous, target = record["previous"], record["target"]
+  before = prod.entries(previous)
+  _, after = prod.stored(target)
+  legacy_scrape = Path(PROMETHEUS_SCRAPE_TARGET)
+  prod_scrape = Path(PROMETHEUS_PROD_SCRAPE_TARGET)
+  staging_scrape = Path(PROMETHEUS_STAGING_SCRAPE_TARGET)
+  rule_target = Path(PROMETHEUS_RULE_TARGET)
+  for path, allowed in (
+    (legacy_scrape, (before[PROMETHEUS_SCRAPE],)),
+    (prod_scrape, (after[PROMETHEUS_PROD_SCRAPE],)),
+    (staging_scrape, (after[PROMETHEUS_STAGING_SCRAPE],)),
+    (rule_target, (before[PROMETHEUS_RULE], after[PROMETHEUS_RULE])),
+  ):
+    if os.path.lexists(path):
+      require(read_protected(path, 0o644) in allowed, "Unexpected Prometheus migration recovery drift")
+  validate(before, "prometheus")
+  write(legacy_scrape, before[PROMETHEUS_SCRAPE], 0o644)
+  write(rule_target, before[PROMETHEUS_RULE], 0o644)
+  for path in (prod_scrape, staging_scrape):
+    if os.path.lexists(path):
+      path.unlink()
+      engine.sync_directory(path.parent)
+  prod.clean(before, [(PROMETHEUS_SCRAPE, legacy_scrape, 0o644), (PROMETHEUS_RULE, rule_target, 0o644)])
+  live()
+  write(prod.current, json_bytes({"revision": previous}), 0o600)
+  staging.current.unlink(missing_ok=True)
+  prod.pending.unlink()
+  engine.sync_directory(prod.root)
+  engine.sync_directory(staging.root)
+  return {"scope": "prometheus", "action": "migrate", "revision": previous, "status": "recovered", "prometheusReloadRequired": True}
+
+
+class WebUninstall:
+  """Symmetric, nonmutating-preview and plan-bound uninstall for a selected web environment."""
+  def __init__(self, environment, app="web", base=Path("/srv/pfc"), lib=LIB,
+               systemd_dir=Path("/etc/systemd/system"), nginx_dir=Path("/etc/nginx/sites-enabled"),
+               prometheus_dir=Path("/etc/prometheus"), systemctl=None, nginx_validate=validate_nginx_candidate,
+               nginx_dump_fn=nginx_dump, prom_validate=validate_prometheus_candidate,
+               prom_live=validate_prometheus_live, write=write_atomic):
+    require(environment in ("staging", "production") and app == "web", "Unsupported app or environment")
+    self.environment = environment
+    self.app = app
+    self.base = Path(base)
+    self.lib = Path(lib)
+    self.systemd_dir = Path(systemd_dir)
+    self.nginx_dir = Path(nginx_dir)
+    self.prometheus_dir = Path(prometheus_dir)
+    self.systemctl = systemctl or self._systemctl
+    self.nginx_validate = nginx_validate
+    self.nginx_dump = nginx_dump_fn
+    self.prom_validate = prom_validate
+    self.prom_live = prom_live
+    self.write = write
+    self.env_root = self.base / environment
+    self.infra_root = self.env_root / "infra"
+    self.app_root = self.env_root / "apps" / app
+    self.unit_name = f"pfc-{app}-{environment}.service"
+    self.unit_path = self.systemd_dir / self.unit_name
+    self.preflight_path = self.lib / environment / "web-preflight.mjs"
+    self.current_link = self.app_root / "current"
+    self.env_config = self.env_root / "shared" / "config" / f"{app}.env"
+    self.pending_path = self.infra_root / "uninstall-pending.json"
+
+  def _systemctl(self, *args):
+    return subprocess.run(["/usr/bin/systemctl", *args], capture_output=True, text=True, timeout=30, check=False)
+
+  def unit_state(self):
+    res = self.systemctl("show", self.unit_name, "-p",
+                         "LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths")
+    values = dict(line.split("=", 1) for line in res.stdout.splitlines() if "=" in line)
+    load = values.get("LoadState")
+    require(load in ("loaded", "not-found"), "Unable to inspect systemd unit")
+    require(not values.get("DropInPaths"), "Existing systemd drop-ins require review")
+    if load == "loaded":
+      require(values.get("FragmentPath") in ("", str(self.unit_path)), "Conflicting systemd unit")
+    return values
+
+  def _check_owned_file(self, path, mode, expected_bytes=None):
+    if not os.path.lexists(path):
+      return False
+    actual = read_protected(path, mode)
+    if expected_bytes is not None:
+      require(actual == expected_bytes, "Installed file drift; refuse uninstall: " + str(path))
+    return True
+
+  def _nginx_manager(self):
+    nginx_root = self.infra_root / "nginx"
+    if not nginx_root.exists():
+      return None
+    mgr = NginxRevisions(nginx_root, scope=f"nginx-{self.environment}",
+                         validate=self.nginx_validate, dump=self.nginx_dump, write=self.write)
+    target = self.nginx_dir / f"pfc-{self.environment}.conf"
+    mgr.targets = [(NGINX_SCOPE_SOURCES[mgr.scope], target, 0o644)]
+    return mgr
+
+  def _prom_manager(self):
+    prom_root = self.infra_root / "prometheus"
+    if not prom_root.exists():
+      return None
+    mgr = PrometheusRevisions(prom_root, validate=self.prom_validate, live=self.prom_live,
+                              write=self.write, scope=f"prometheus-{self.environment}")
+    mgr.targets = [(source, self.prometheus_dir / Path(target).relative_to("/etc/prometheus"), int(mode, 8))
+                   for source, target, mode in MAPPINGS if _ == mgr.scope] if False else [
+      (source, self.prometheus_dir / Path(target).relative_to("/etc/prometheus"), int(mode, 8))
+      for source, target_scope, target, mode in MAPPINGS if target_scope == mgr.scope
+    ]
+    return mgr
+
+  def preview(self):
+    resuming = os.path.lexists(self.pending_path)
+    if self.infra_root.exists():
+      require(not os.path.lexists(self.infra_root / "pending.json"), "Interrupted infra install; use recover")
+    require(not os.path.lexists(self.app_root / ".deploy-pending.json"),
+            "Interrupted application activation; recover first")
+    unit = self.unit_state()
+    owned = []
+    # Inspect unit & preflight
+    stored_entries = None
+    infra_current = self.infra_root / "current.json"
+    if self.infra_root.exists() and os.path.lexists(infra_current):
+      rev_mgr = Revisions(self.environment, self.infra_root, validate=lambda *_: None,
+                          system=lambda: None, write=self.write)
+      active_rev = rev_mgr.active()
+      if active_rev:
+        stored_entries = rev_mgr.stored(active_rev)[1]
+    unit_src = f"infra/systemd/pfc-web-{self.environment}.service"
+    preflight_src = "infra/systemd/web-preflight.mjs"
+    if self._check_owned_file(self.unit_path, 0o644,
+                              stored_entries[unit_src] if stored_entries and not resuming else None):
+      owned.append(str(self.unit_path))
+    if self._check_owned_file(self.preflight_path, 0o644,
+                              stored_entries[preflight_src] if stored_entries and not resuming else None):
+      owned.append(str(self.preflight_path))
+    if os.path.lexists(self.current_link):
+      info = self.current_link.lstat()
+      require(stat.S_ISLNK(info.st_mode), "Expected release symlink: " + str(self.current_link))
+      target_rel = Path(os.readlink(self.current_link))
+      resolved = (self.current_link.parent / target_rel).resolve()
+      require(resolved.is_relative_to((self.app_root / "releases").resolve()),
+              "Unsafe release symlink target: " + str(self.current_link))
+      owned.append(str(self.current_link))
+    if self._check_owned_file(self.env_config, 0o600):
+      owned.append(str(self.env_config))
+    if os.path.lexists(infra_current):
+      owned.append(str(infra_current))
+
+    # Inspect Nginx
+    nginx_mgr = self._nginx_manager()
+    nginx_target = self.nginx_dir / f"pfc-{self.environment}.conf"
+    nginx_active = False
+    if nginx_mgr:
+      require(not os.path.lexists(nginx_mgr.pending), "Interrupted nginx operation; use recover")
+      n_rev = nginx_mgr.active()
+      if n_rev:
+        require(not nginx_mgr.is_legacy_combined(n_rev),
+                "Legacy combined nginx revision is active; run pfc-infra migrate --scope=nginx first")
+        nginx_mgr.require_clean(nginx_mgr.stored(n_rev)[1])
+        nginx_mgr.check_shared(True)
+        nginx_active = True
+        owned.append(str(nginx_target))
+      elif os.path.lexists(nginx_target):
+        raise engine.Refusal("Unmanaged nginx vhost; refuse removal: " + str(nginx_target))
+    elif os.path.lexists(nginx_target):
+      raise engine.Refusal("Unmanaged nginx vhost; refuse removal: " + str(nginx_target))
+
+    # Inspect Prometheus
+    prom_mgr = self._prom_manager()
+    prom_active = False
+    prom_paths = []
+    if prom_mgr:
+      require(not os.path.lexists(prom_mgr.pending), "Interrupted prometheus operation; use recover")
+      p_rev = prom_mgr.active()
+      if p_rev:
+        require(not prom_mgr.is_legacy_combined(p_rev),
+                "Legacy combined prometheus revision is active; run pfc-infra migrate --scope=prometheus first")
+        prom_mgr.clean(prom_mgr.entries(p_rev))
+        prom_mgr.live()
+        prom_mgr.validate(None, prom_mgr.scope)
+        prom_active = True
+        for _, p_path, _ in prom_mgr.targets:
+          owned.append(str(p_path))
+          prom_paths.append(str(p_path))
+      else:
+        for _, p_path, _ in prom_mgr.targets:
+          if os.path.lexists(p_path):
+            raise engine.Refusal("Unmanaged prometheus fragment; refuse removal: " + str(p_path))
+
+    peer = "production" if self.environment == "staging" else "staging"
+    retained = {
+      "database": "pfc_staging" if self.environment == "staging" else "pfc_prod",
+      "databaseDir": str(self.env_root / "db"),
+      "runtimeDataDir": str(self.env_root / "shared" / "data" / self.app),
+      "infraRevisionsDir": str(self.infra_root / "revisions"),
+      "peerEnvironment": {"name": peer, "present": (self.base / peer).exists()},
+      "operator": str(self.lib),
+      "sharedServices": ["nginx", "prometheus", "postgresql"],
+      "external": ["dns", "tls-certificates"],
+    }
+    if self.environment == "production":
+      retained["backup"] = ["pfc-db-backup.service", "pfc-db-backup.timer"]
+      retained["backupMonitoring"] = ["pfc-backup-monitoring.service", "pfc-backup-monitoring.timer"]
+
+    already_uninstalled = (
+      not owned
+      and unit.get("LoadState") == "not-found"
+      and unit.get("ActiveState", "inactive") in ("inactive", "failed")
+    )
+    plan = {
+      "action": "uninstall",
+      "app": self.app,
+      "environment": self.environment,
+      "unit": {"name": self.unit_name, **unit},
+      "ownedPaths": owned,
+      "affectedConfiguration": {
+        "systemd": {"unit": self.unit_name, "daemonReloadRequired": str(self.unit_path) in owned},
+        "nginx": {"active": nginx_active, "path": str(nginx_target) if nginx_active else None, "reloadRequired": nginx_active},
+        "prometheus": {"active": prom_active, "paths": prom_paths, "reloadRequired": prom_active},
+      },
+      "retainedDependencies": retained,
+      "resuming": resuming,
+      "alreadyUninstalled": already_uninstalled,
+    }
+    digest = sha(json_bytes(plan))
+    return {**plan, "planDigest": digest}
+
+  def apply(self, plan_digest):
+    require(plan_digest and engine.DIGEST.fullmatch(plan_digest), "Uninstall requires --plan-digest from --check")
+    plan = self.preview()
+    require(plan["planDigest"] == plan_digest, "Uninstall plan changed due to drift; re-run --check")
+    if plan["alreadyUninstalled"]:
+      return {**plan, "status": "already-uninstalled"}
+    commands.approve(f"Uninstall {self.app} in {self.environment}?", plan_digest)
+    if self.infra_root.exists():
+      self.write(self.pending_path, json_bytes({"app": self.app, "environment": self.environment, "planDigest": plan_digest}), 0o600)
+    unit = self.unit_state()
+    if unit.get("LoadState") == "loaded":
+      if unit.get("ActiveState") not in ("inactive", "failed"):
+        res = self.systemctl("stop", self.unit_name)
+        require(res.returncode == 0, "Failed to stop " + self.unit_name)
+      if unit.get("UnitFileState") == "enabled":
+        res = self.systemctl("disable", self.unit_name)
+        require(res.returncode == 0, "Failed to disable " + self.unit_name)
+      after_unit = self.unit_state()
+      require(after_unit.get("ActiveState") in ("inactive", "failed"), "Service did not stop")
+    nginx_mgr = self._nginx_manager()
+    if nginx_mgr and nginx_mgr.active():
+      nginx_mgr.disable(False)
+    prom_mgr = self._prom_manager()
+    if prom_mgr and prom_mgr.active():
+      prom_mgr.disable(False)
+    for path in (self.current_link, self.env_config, self.unit_path, self.preflight_path, self.infra_root / "current.json"):
+      if os.path.lexists(path):
+        path.unlink()
+        engine.sync_directory(path.parent)
+    if os.path.lexists(self.pending_path):
+      self.pending_path.unlink()
+      engine.sync_directory(self.infra_root)
+    return {**plan, "status": "uninstalled"}
+
+
 @contextlib.contextmanager
 def prometheus_lock():
   fd = os.open("/run/shared-prometheus-config.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -1025,11 +1542,26 @@ def operation_locks(scope, mutation):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
-      if scope in ("prometheus", "backup-monitoring"):
+      if scope in ("prometheus-production", "prometheus-staging", "prometheus-migrate", "backup-monitoring"):
         stack.enter_context(prometheus_lock())
         yield
         return
-      for env in (("staging", "production") if scope in ("operator", "nginx", "backup") else (scope,)):
+      if scope in ("uninstall-staging", "uninstall-production"):
+        env = scope.split("-", 1)[1]
+        root = Path("/srv/pfc") / env
+        if (root / "infra/prometheus").exists():
+          stack.enter_context(prometheus_lock())
+        if (root / "db").exists():
+          stack.enter_context(commands.lock("pfc_staging" if env == "staging" else "pfc_prod", allow_infra_pending=True))
+        if (root / "apps/web/releases").exists():
+          deployment = engine.Deployment(env, "web")
+          stack.enter_context(deployment.lock(allow_infra_pending=True))
+        yield
+        return
+      envs = (("staging", "production") if scope in ("operator", "nginx-migrate", "backup") else
+              ("production",) if scope == "nginx-production" else
+              ("staging",) if scope == "nginx-staging" else (scope,))
+      for env in envs:
         root = Path("/srv/pfc") / env
         if not root.exists():
           continue
@@ -1064,7 +1596,7 @@ def verify_infra_host(scope, action):
             "Requires glibc >= 2.36")
     require(Path("/proc/1/comm").read_text().strip() == "systemd", "Requires systemd")
   # Web infrastructure validation uses Node; pure Python/nginx/backup
-  # infrastructure management (including status and recovery) does not.
+  # infrastructure management (including status, uninstall, and recovery) does not.
   if scope in ("staging", "production") and action in ("install", "rollback"):
     engine.verify_host(host)
 
@@ -1072,16 +1604,67 @@ def verify_infra_host(scope, action):
 def main():
   os.umask(0o077)
   parser = argparse.ArgumentParser(prog="pfc-infra", allow_abbrev=False)
-  parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable"])
-  scope = parser.add_mutually_exclusive_group(required=True)
-  scope.add_argument("--environment", choices=["staging", "production"])
-  scope.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus", "backup-monitoring"])
+  parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable", "migrate", "uninstall"])
+  parser.add_argument("--environment", choices=["staging", "production"])
+  parser.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus", "backup-monitoring"])
+  parser.add_argument("--app", choices=["web"])
   parser.add_argument("--revision")
   parser.add_argument("--sha256")
+  parser.add_argument("--plan-digest")
   parser.add_argument("--check", action="store_true")
   args = parser.parse_args()
-  selected = args.environment or args.scope
-  require(args.action != "disable" or selected in ("nginx", "prometheus", "backup-monitoring"), "Disable requires a removable scope")
+
+  if args.action == "uninstall":
+    require(args.app == "web" and args.environment in ("staging", "production"),
+            "Uninstall requires explicit --app=web and --environment=staging|production")
+    require(args.scope is None and args.revision is None and args.sha256 is None, "Unexpected options for uninstall")
+    if args.check:
+      require(args.plan_digest is None, "Unexpected --plan-digest in --check")
+    verify_infra_host(args.environment, "uninstall")
+    uninstaller = WebUninstall(args.environment, args.app)
+    if args.check:
+      result = uninstaller.preview()
+    else:
+      with operation_locks(f"uninstall-{args.environment}", True):
+        result = uninstaller.apply(args.plan_digest)
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+  require(args.app is None and args.plan_digest is None, "Unexpected --app or --plan-digest")
+  if args.action == "migrate":
+    require(args.scope in ("nginx", "prometheus") and args.environment is None and args.revision is None,
+            "Migrate requires --scope=nginx|prometheus without --environment or --revision")
+    require(args.sha256 and engine.DIGEST.fullmatch(args.sha256),
+            "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
+    selected = f"{args.scope}-migrate"
+    verify_infra_host(selected, "migrate")
+    with operation_locks(selected, True):
+      with commands.delivery("infra") as (meta, archive):
+        require(meta["sha256"] == args.sha256, "Receipt differs from approved archive digest")
+        data = archive.read(MAX_ARCHIVE + 1)
+      entries = parse_bundle(data, meta)
+      if args.scope == "nginx":
+        result = migrate_nginx(Path("/srv/pfc/production/infra/nginx"),
+                               Path("/srv/pfc/staging/infra/nginx"), meta, data, entries, args.check)
+      else:
+        result = migrate_prometheus(Path("/srv/pfc/production/infra/prometheus"),
+                                    Path("/srv/pfc/staging/infra/prometheus"), meta, data, entries, args.check)
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+  if args.scope in ("nginx", "prometheus"):
+    require(args.environment in ("staging", "production"),
+            f"--scope={args.scope} requires explicit --environment=staging|production")
+    selected = f"{args.scope}-{args.environment}"
+  elif args.scope in ("operator", "backup", "backup-monitoring"):
+    require(args.environment is None, f"--scope={args.scope} does not accept --environment")
+    selected = args.scope
+  else:
+    require(args.environment in ("staging", "production"), "Specify --environment or --scope")
+    selected = args.environment
+
+  require(args.action != "disable" or selected in ("nginx-production", "nginx-staging", "prometheus-production", "prometheus-staging", "backup-monitoring"),
+          "Disable requires a removable scope")
   require(args.action != "disable" or args.revision is None, "Unexpected revision")
   require(args.action == "install" or args.sha256 is None, "SHA-256 only applies to delivery")
   require(args.action in ("install", "rollback", "disable") or not (args.revision or args.check), "Unexpected options")
@@ -1094,12 +1677,13 @@ def main():
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   verify_infra_host(selected, args.action)
   root = (LIB / "infra-operator" if selected == "operator" else
-          Path("/srv/pfc/production/infra") / selected if selected in ("nginx", "backup", "prometheus", "backup-monitoring") else
+          Path("/srv/pfc/production/infra") / selected if selected in ("backup", "backup-monitoring") else
+          Path("/srv/pfc") / args.environment / "infra" / args.scope if args.scope in ("nginx", "prometheus") else
           Path("/srv/pfc") / selected / "infra")
   with operation_locks(selected, args.action != "status"):
-    revisions = (NginxRevisions(root) if selected == "nginx" else
+    revisions = (NginxRevisions(root, scope=selected) if args.scope == "nginx" else
                  BackupRevisions(root) if selected == "backup" else
-                 PrometheusRevisions(root) if selected == "prometheus" else
+                 PrometheusRevisions(root, scope=selected) if args.scope == "prometheus" else
                  BackupMonitoringRevisions(root) if selected == "backup-monitoring" else Revisions(selected, root))
     if args.action == "status":
       result = revisions.status()

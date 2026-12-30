@@ -108,15 +108,24 @@ to replace the anchor. Review and verify this one-time extension separately.
 
 ## Shared: check, install, inspect
 
+Nginx vhosts are environment-scoped:
+
+- `--scope=nginx --environment=production` manages `/etc/nginx/sites-enabled/pfc-production.conf` (`pfc.viking-r.pp.ua` -> `127.0.0.1:7100`).
+- `--scope=nginx --environment=staging` manages `/etc/nginx/sites-enabled/pfc-staging.conf` (`pfc-staging.viking-r.pp.ua` -> `127.0.0.1:7101`).
+
+On hosts with a legacy combined `/etc/nginx/sites-enabled/pfc-production.conf`,
+run `sudo pfc-infra migrate --scope=nginx --sha256='<SHA-256-from-Work>' --check`
+and apply before per-environment operations.
+
 ```bash
-sudo pfc-infra install --scope=nginx --sha256='<SHA-256-from-Work>' --check
-sudo pfc-infra install --scope=nginx --sha256='<SHA-256-from-Work>'
-sudo pfc-infra status --scope=nginx
+sudo pfc-infra install --scope=nginx --environment=production --sha256='<SHA-256-from-Work>' --check
+sudo pfc-infra install --scope=nginx --environment=production --sha256='<SHA-256-from-Work>'
+sudo pfc-infra status --scope=nginx --environment=production
 sudo nginx -t
 ```
 
-The installer owns one regular root-owned file
-`/etc/nginx/sites-enabled/pfc-production.conf` containing both vhosts as an atomic revision. The existing filename is retained for compatibility; no separate symlink is needed.
+Each environment scope owns one regular root-owned file containing only its
+own vhost as an atomic revision. No separate symlink is needed.
 It refuses an existing unmanaged file or an already configured exact
 PFC subdomain. It validates the candidate with actual origin TLS material and
 validates the combined Shared configuration before committing the revision.
@@ -180,22 +189,22 @@ Record actual acceptance in #38.
 
 ## Rollback and disable
 
-For a previously stored Nginx revision matching the approved subdomains (the obsolete apex revision is rejected):
+For a previously stored Nginx revision matching the selected environment's approved subdomain (legacy combined and apex revisions are rejected):
 
 ```bash
-sudo pfc-infra rollback --scope=nginx --revision='<full-stored-revision>' --check
-sudo pfc-infra rollback --scope=nginx --revision='<full-stored-revision>'
+sudo pfc-infra rollback --scope=nginx --environment=production --revision='<full-stored-revision>' --check
+sudo pfc-infra rollback --scope=nginx --environment=production --revision='<full-stored-revision>'
 ```
 
 To return to the state before the first installation, or intentionally remove
-public ingress while preserving immutable revision history:
+public ingress for one environment while preserving immutable revision history:
 
 ```bash
-sudo pfc-infra disable --scope=nginx --check
-sudo pfc-infra disable --scope=nginx
+sudo pfc-infra disable --scope=nginx --environment=production --check
+sudo pfc-infra disable --scope=nginx --environment=production
 ```
 
-When a pending operation exists, use `sudo pfc-infra recover --scope=nginx`.
+When a pending operation exists, use `sudo pfc-infra recover --scope=nginx --environment=production`.
 After each rollback/disable/recovery, inspect status and validate Nginx.
 Reload only after separate approval, then verify the expected public and
 private routes. The application, database and TLS files are not changed by

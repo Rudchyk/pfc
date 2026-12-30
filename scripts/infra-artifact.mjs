@@ -44,6 +44,22 @@ const nginxMappings = [
   ['infra/nginx/verify-proxy.py', 'bootstrap', null, '0644'],
 ];
 
+const nginxSplitMappings = [
+  [
+    'infra/nginx/pfc-production.conf',
+    'nginx-production',
+    '/etc/nginx/sites-enabled/pfc-production.conf',
+    '0644',
+  ],
+  [
+    'infra/nginx/pfc-staging.conf',
+    'nginx-staging',
+    '/etc/nginx/sites-enabled/pfc-staging.conf',
+    '0644',
+  ],
+  ['infra/nginx/verify-proxy.py', 'bootstrap', null, '0644'],
+];
+
 const backupMappings = [
   ['infra/backup/backup.py', 'backup', '/usr/local/sbin/pfc-db-backup', '0755'],
   ['infra/backup/backup.py', 'backup', '/usr/local/sbin/pfc-db-restore', '0755'],
@@ -67,6 +83,28 @@ const prometheusMappings = [
     'infra/prometheus/rules/57-pfc-web.yml',
     'prometheus',
     '/etc/prometheus/rules/57-pfc-web.yml',
+    '0644',
+  ],
+  ['infra/prometheus/tests/pfc-web.test.yml', 'bootstrap', null, '0644'],
+];
+
+const prometheusSplitMappings = [
+  [
+    'infra/prometheus/scrape/pfc-production.yml',
+    'prometheus-production',
+    '/etc/prometheus/scrape.d/pfc-production.yml',
+    '0644',
+  ],
+  [
+    'infra/prometheus/rules/57-pfc-web.yml',
+    'prometheus-production',
+    '/etc/prometheus/rules/57-pfc-web.yml',
+    '0644',
+  ],
+  [
+    'infra/prometheus/scrape/pfc-staging.yml',
+    'prometheus-staging',
+    '/etc/prometheus/scrape.d/pfc-staging.yml',
     '0644',
   ],
   ['infra/prometheus/tests/pfc-web.test.yml', 'bootstrap', null, '0644'],
@@ -120,17 +158,32 @@ export function buildInfraArtifact(root, requested) {
   const hasNginx = git(root, ['ls-tree', revision, '--', nginxMappings[0][0]]).length > 0;
   if (!hasNginx && requested === undefined)
     throw new Error('Current infra revision is missing the Nginx source.');
+  const hasSplitNginx = git(root, ['ls-tree', revision, '--', nginxSplitMappings[1][0]]).length > 0;
+  if (!hasSplitNginx && requested === undefined)
+    throw new Error('Current infra revision is missing the staging Nginx source.');
   const hasBackup = git(root, ['ls-tree', revision, '--', backupMappings[0][0]]).length > 0;
   if (!hasBackup && requested === undefined)
     throw new Error('Current infra revision is missing backup source.');
-  const prometheusSources = prometheusMappings.filter(
+  const splitPrometheusSources = prometheusSplitMappings.filter(
     ([source]) => git(root, ['ls-tree', revision, '--', source]).length > 0,
   );
-  if (
-    prometheusSources.length !== prometheusMappings.length &&
-    (requested === undefined || prometheusSources.length > 0)
-  )
+  const legacyPrometheusSources = prometheusMappings.filter(
+    ([source]) => git(root, ['ls-tree', revision, '--', source]).length > 0,
+  );
+  const hasSplitPrometheus =
+    git(root, ['ls-tree', revision, '--', prometheusSplitMappings[0][0]]).length > 0 ||
+    git(root, ['ls-tree', revision, '--', prometheusSplitMappings[2][0]]).length > 0;
+  if (hasSplitPrometheus) {
+    if (splitPrometheusSources.length !== prometheusSplitMappings.length)
+      throw new Error('Infra revision is missing split Prometheus sources.');
+  } else if (
+    requested === undefined ||
+    (legacyPrometheusSources.length > 0 &&
+      legacyPrometheusSources.length !== prometheusMappings.length)
+  ) {
     throw new Error('Infra revision is missing Prometheus sources.');
+  }
+  const prometheusSources = hasSplitPrometheus ? splitPrometheusSources : legacyPrometheusSources;
   const backupMonitoringSources = backupMonitoringMappings.filter(
     ([source]) => git(root, ['ls-tree', revision, '--', source]).length > 0,
   );
@@ -141,7 +194,7 @@ export function buildInfraArtifact(root, requested) {
     throw new Error('Infra revision is missing backup monitoring sources.');
   const mappings = [
     ...legacyMappings,
-    ...(hasNginx ? nginxMappings : []),
+    ...(hasSplitNginx ? nginxSplitMappings : hasNginx ? nginxMappings : []),
     ...(hasBackup ? backupMappings : []),
     ...prometheusSources,
     ...backupMonitoringSources,

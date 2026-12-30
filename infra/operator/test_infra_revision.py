@@ -21,14 +21,27 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False, pre_monitor=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False, pre_monitor=False, combined=False):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
-  mappings = infra.LEGACY_MAPPINGS if legacy else (infra.NGINX_MAPPINGS if pre_backup else infra.BACKUP_MAPPINGS if pre_prometheus else infra.PROMETHEUS_MAPPINGS if pre_monitor else infra.MAPPINGS)
+  mappings = (infra.LEGACY_MAPPINGS if legacy else
+              infra.NGINX_MAPPINGS if pre_backup else
+              infra.BACKUP_MAPPINGS if pre_prometheus else
+              infra.PROMETHEUS_MAPPINGS if pre_monitor else
+              infra.COMBINED_MONITOR_MAPPINGS if combined else
+              infra.MAPPINGS)
   files = {name: (name + value).encode() for name, _, _, _ in mappings}
   if not legacy:
-    hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
-    files[infra.NGINX_SOURCE] = ("".join(f"server_name {host};\n" for host in hosts for _ in range(2))
-                                + "# " + value + "\n").encode()
+    if pre_backup or pre_prometheus or pre_monitor or combined:
+      hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
+      files[infra.NGINX_SOURCE] = ("".join(f"server_name {host};\n" for host in hosts for _ in range(2))
+                                  + "# " + value + "\n").encode()
+    else:
+      prod_hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_SCOPE_HOSTS["nginx-production"]
+      files[infra.NGINX_SOURCE] = ("".join(f"server_name {host};\n" for host in prod_hosts for _ in range(2))
+                                  + "# " + value + "\n").encode()
+      staging_hosts = infra.NGINX_SCOPE_HOSTS["nginx-staging"]
+      files[infra.NGINX_STAGING_SOURCE] = ("".join(f"server_name {host};\n" for host in staging_hosts for _ in range(2))
+                                          + "# " + value + "\n").encode()
   manifest = {"kind": "infra", "release": release, "revision": revision,
               "files": [{"source": source, "scope": scope, "target": target,
                          "mode": mode, "sha256": infra.sha(files[source])}
@@ -64,10 +77,11 @@ class RuntimeMaintenanceTest(unittest.TestCase):
   def test_infra_operations_remain_available_without_compatible_node(self):
     with patch.object(infra.engine, "verify_platform") as platform_check, \
          patch.object(infra.engine, "verify_host", side_effect=infra.engine.Refusal("Node mismatch")) as runtime:
-      for scope in ("operator", "nginx", "backup", "prometheus", "backup-monitoring"):
+      for scope in ("operator", "nginx-production", "nginx-staging", "backup", "prometheus-production", "prometheus-staging", "backup-monitoring"):
         infra.verify_infra_host(scope, "install")
       infra.verify_infra_host("production", "status")
-      self.assertEqual(platform_check.call_count, 6)
+      infra.verify_infra_host("production", "uninstall")
+      self.assertEqual(platform_check.call_count, 9)
       runtime.assert_not_called()
       with self.assertRaisesRegex(infra.engine.Refusal, "Node mismatch"):
         infra.verify_infra_host("production", "install")
@@ -226,7 +240,7 @@ class NginxRevisionTest(unittest.TestCase):
     self.two = bundle("b"*40, "two")
     self.target = self.root / "site.conf"
     self.fail_combined = False
-    self.lifecycle = infra.NginxRevisions(self.root, validate=lambda *_: None,
+    self.lifecycle = infra.NginxRevisions(self.root, scope="nginx-production", validate=lambda *_: None,
                                           dump=self.dump, write=local_write)
     self.lifecycle.targets = [(infra.NGINX_SOURCE, self.target, 0o644)]
 
@@ -289,7 +303,7 @@ class NginxRevisionTest(unittest.TestCase):
       self.install(legacy)
 
   def test_nginx_rejects_duplicate_domain(self):
-    for host in infra.NGINX_HOSTS:
+    for host in infra.NGINX_SCOPE_HOSTS["nginx-production"]:
       self.lifecycle.dump = lambda: f"server_name {host};\n"
       with self.assertRaisesRegex(infra.engine.Refusal, "duplicate"):
         self.install(self.one)
@@ -395,7 +409,7 @@ class PrometheusLifecycleTest(unittest.TestCase):
     self.validations = []
     self.lifecycle = infra.PrometheusRevisions(
       self.root, validate=lambda entries, _: self.validations.append(entries),
-      live=lambda: self.live_calls.append(True), write=local_write)
+      live=lambda: self.live_calls.append(True), write=local_write, scope="prometheus-production")
     self.lifecycle.targets = [(source, self.root / Path(target).name, mode)
                               for source, target, mode in self.lifecycle.targets]
     self.one = bundle("a"*40, "one")
@@ -562,6 +576,307 @@ class BackupMonitoringDirectoryTest(unittest.TestCase):
         with self.assertRaises(infra.engine.Refusal):
           with infra.output_directory(output):
             self.fail("Writable directory accepted")
+
+
+class IndependentLifecycleAndMigrationTest(unittest.TestCase):
+  make_writable = InfraRevisionTest.make_writable
+
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    for mock in [patch.object(infra.engine, "protected_dir"), patch.object(infra, "read_protected", local_read),
+                 patch.object(infra, "write_atomic", local_write)]:
+      mock.start()
+      self.addCleanup(mock.stop)
+    self.addCleanup(self.make_writable)
+    self.prod_nginx = self.root / "prod/infra/nginx"
+    self.staging_nginx = self.root / "staging/infra/nginx"
+    self.prod_prom = self.root / "prod/infra/prometheus"
+    self.staging_prom = self.root / "staging/infra/prometheus"
+    for d in (self.prod_nginx, self.staging_nginx, self.prod_prom, self.staging_prom):
+      (d / "revisions").mkdir(parents=True)
+    self.nginx_dir = self.root / "sites-enabled"
+    self.scrape_dir = self.root / "scrape.d"
+    self.rules_dir = self.root / "rules"
+    for d in (self.nginx_dir, self.scrape_dir, self.rules_dir):
+      d.mkdir()
+    self.combined = bundle("c"*40, "combined", combined=True)
+    self.split = bundle("d"*40, "split")
+
+  def test_production_only_and_staging_only_nginx_prometheus(self):
+    # Production-only: staging absent and not required.
+    prod_target = self.nginx_dir / "pfc-production.conf"
+    staging_target = self.nginx_dir / "pfc-staging.conf"
+    def dump():
+      parts = []
+      for p in (prod_target, staging_target):
+        if p.exists():
+          parts.append(f"# configuration file {p}:\n" + p.read_text())
+      return "\n".join(parts)
+    prod_n = infra.NginxRevisions(self.prod_nginx, scope="nginx-production", validate=lambda *_: None, dump=dump, write=local_write)
+    prod_n.targets = [(infra.NGINX_SOURCE, prod_target, 0o644)]
+    meta, data = self.split
+    entries = infra.parse_bundle(data, meta)
+    prod_n.install(meta, data, entries, False)
+    self.assertTrue(prod_target.exists())
+    self.assertFalse(staging_target.exists())
+    self.assertFalse(prod_n.status()["drift"])
+
+    # Staging-only: production absent and not required.
+    prod_n.disable(False)
+    self.assertFalse(prod_target.exists())
+    staging_n = infra.NginxRevisions(self.staging_nginx, scope="nginx-staging", validate=lambda *_: None, dump=dump, write=local_write)
+    staging_n.targets = [(infra.NGINX_STAGING_SOURCE, staging_target, 0o644)]
+    staging_n.install(meta, data, entries, False)
+    self.assertTrue(staging_target.exists())
+    self.assertFalse(prod_target.exists())
+    self.assertFalse(staging_n.status()["drift"])
+
+    # Both environments coexist independently.
+    prod_n.install(meta, data, entries, False)
+    self.assertTrue(prod_target.exists() and staging_target.exists())
+    self.assertFalse(prod_n.status()["drift"])
+    self.assertFalse(staging_n.status()["drift"])
+
+  def test_nginx_legacy_migration_and_recovery(self):
+    prod_target = self.nginx_dir / "pfc-production.conf"
+    staging_target = self.nginx_dir / "pfc-staging.conf"
+    def dump():
+      parts = []
+      for p in (prod_target, staging_target):
+        if p.exists():
+          parts.append(f"# configuration file {p}:\n" + p.read_text())
+      return "\n".join(parts)
+    c_meta, c_data = self.combined
+    c_entries = infra.parse_bundle(c_data, c_meta)
+    legacy = infra.NginxRevisions(self.prod_nginx, scope="nginx", validate=lambda *_: None, dump=dump, write=local_write)
+    legacy.targets = [(infra.NGINX_SOURCE, prod_target, 0o644)]
+    legacy.install(c_meta, c_data, c_entries, False)
+
+    # Split manager sees migrationRequired and refuses direct install before migrate.
+    prod_n = infra.NginxRevisions(self.prod_nginx, scope="nginx-production", validate=lambda *_: None, dump=dump, write=local_write)
+    prod_n.targets = [(infra.NGINX_SOURCE, prod_target, 0o644)]
+    self.assertTrue(prod_n.status()["migrationRequired"])
+    self.assertFalse(prod_n.status()["drift"])
+    s_meta, s_data = self.split
+    s_entries = infra.parse_bundle(s_data, s_meta)
+    with self.assertRaisesRegex(infra.engine.Refusal, "migrate"):
+      prod_n.install(s_meta, s_data, s_entries, False)
+
+    with patch.object(infra, "NGINX_TARGET", str(prod_target)), \
+         patch.object(infra, "NGINX_STAGING_TARGET", str(staging_target)), \
+         patch.object(infra, "MAPPINGS", [
+           (src, sc, str(prod_target if tgt == "/etc/nginx/sites-enabled/pfc-production.conf"
+                         else staging_target if tgt == "/etc/nginx/sites-enabled/pfc-staging.conf" else tgt), m)
+           for src, sc, tgt, m in infra.MAPPINGS
+         ]):
+      plan = infra.migrate_nginx(self.prod_nginx, self.staging_nginx, s_meta, s_data, s_entries, True,
+                                 validate=lambda *_: None, dump=dump, write=local_write)
+      self.assertEqual(plan["status"], "planned")
+      self.assertFalse(staging_target.exists())
+      res = infra.migrate_nginx(self.prod_nginx, self.staging_nginx, s_meta, s_data, s_entries, False,
+                                validate=lambda *_: None, dump=dump, write=local_write)
+      self.assertEqual(res["status"], "migrated")
+      self.assertTrue(prod_target.exists() and staging_target.exists())
+      self.assertEqual(prod_n.active(), s_meta["revision"])
+
+      # Interrupted migration recovers back to legacy combined.
+      local_write(self.prod_nginx / "pending.json", infra.json_bytes({"previous": c_meta["revision"], "target": s_meta["revision"], "migration": "nginx"}), 0o600)
+      rec = infra.recover_nginx_migration(self.prod_nginx, self.staging_nginx, validate=lambda *_: None, dump=dump, write=local_write)
+      self.assertEqual(rec["status"], "recovered")
+      self.assertFalse(staging_target.exists())
+      self.assertEqual(prod_target.read_bytes(), c_entries[infra.NGINX_SOURCE])
+      self.assertEqual(prod_n.active(), c_meta["revision"])
+
+  def test_prometheus_legacy_migration_and_recovery(self):
+    legacy_scrape = self.scrape_dir / "pfc.yml"
+    prod_scrape = self.scrape_dir / "pfc-production.yml"
+    staging_scrape = self.scrape_dir / "pfc-staging.yml"
+    rule_target = self.rules_dir / "57-pfc-web.yml"
+    c_meta, c_data = self.combined
+    c_entries = infra.parse_bundle(c_data, c_meta)
+    legacy = infra.PrometheusRevisions(self.prod_prom, validate=lambda *_: None, live=lambda: None, write=local_write, scope="prometheus")
+    legacy.targets = [(infra.PROMETHEUS_SCRAPE, legacy_scrape, 0o644), (infra.PROMETHEUS_RULE, rule_target, 0o644)]
+    legacy.install(c_meta, c_data, c_entries, False)
+
+    s_meta, s_data = self.split
+    s_entries = infra.parse_bundle(s_data, s_meta)
+    with patch.object(infra, "PROMETHEUS_SCRAPE_TARGET", str(legacy_scrape)), \
+         patch.object(infra, "PROMETHEUS_PROD_SCRAPE_TARGET", str(prod_scrape)), \
+         patch.object(infra, "PROMETHEUS_STAGING_SCRAPE_TARGET", str(staging_scrape)), \
+         patch.object(infra, "PROMETHEUS_RULE_TARGET", str(rule_target)), \
+         patch.object(infra, "MAPPINGS", [
+           (src, sc, str(prod_scrape if tgt == "/etc/prometheus/scrape.d/pfc-production.yml"
+                         else staging_scrape if tgt == "/etc/prometheus/scrape.d/pfc-staging.yml"
+                         else rule_target if tgt == "/etc/prometheus/rules/57-pfc-web.yml" else tgt), m)
+           for src, sc, tgt, m in infra.MAPPINGS
+         ]):
+      plan = infra.migrate_prometheus(self.prod_prom, self.staging_prom, s_meta, s_data, s_entries, True,
+                                      validate=lambda *_: None, live=lambda: None, write=local_write)
+      self.assertEqual(plan["status"], "planned")
+      self.assertTrue(legacy_scrape.exists())
+      res = infra.migrate_prometheus(self.prod_prom, self.staging_prom, s_meta, s_data, s_entries, False,
+                                     validate=lambda *_: None, live=lambda: None, write=local_write)
+      self.assertEqual(res["status"], "migrated")
+      self.assertFalse(legacy_scrape.exists())
+      self.assertTrue(prod_scrape.exists() and staging_scrape.exists() and rule_target.exists())
+
+      # Interrupted migration recovers back to legacy combined.
+      local_write(self.prod_prom / "pending.json", infra.json_bytes({"previous": c_meta["revision"], "target": s_meta["revision"], "migration": "prometheus"}), 0o600)
+      rec = infra.recover_prometheus_migration(self.prod_prom, self.staging_prom, validate=lambda *_: None, live=lambda: None, write=local_write)
+      self.assertEqual(rec["status"], "recovered")
+      self.assertTrue(legacy_scrape.exists())
+      self.assertFalse(prod_scrape.exists() or staging_scrape.exists())
+
+
+class WebUninstallTest(unittest.TestCase):
+  make_writable = InfraRevisionTest.make_writable
+
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    for mock in [patch.object(infra.engine, "protected_dir"), patch.object(infra, "read_protected", local_read),
+                 patch.object(infra, "write_atomic", local_write), patch.object(infra.engine, "sync_directory")]:
+      mock.start()
+      self.addCleanup(mock.stop)
+    self.addCleanup(self.make_writable)
+    self.base = self.root / "srv/pfc"
+    self.lib = self.root / "libexec/pfc"
+    self.systemd_dir = self.root / "systemd"
+    self.nginx_dir = self.root / "nginx"
+    self.prom_dir = self.root / "prometheus"
+    for d in (self.base, self.lib, self.systemd_dir, self.nginx_dir,
+              self.prom_dir / "scrape.d", self.prom_dir / "rules"):
+      d.mkdir(parents=True)
+
+    self.split = bundle("e"*40, "split")
+    self.unit_states = {
+      "pfc-web-staging.service": {"LoadState": "loaded", "ActiveState": "inactive", "UnitFileState": "disabled", "FragmentPath": str(self.systemd_dir / "pfc-web-staging.service"), "DropInPaths": ""},
+      "pfc-web-production.service": {"LoadState": "loaded", "ActiveState": "active", "UnitFileState": "enabled", "FragmentPath": str(self.systemd_dir / "pfc-web-production.service"), "DropInPaths": ""},
+    }
+    self.systemctl_calls = []
+
+    def fake_systemctl(*args):
+      self.systemctl_calls.append(args)
+      if args[0] == "show":
+        unit = args[1]
+        st = self.unit_states[unit]
+        return types.SimpleNamespace(returncode=0, stdout="\n".join(f"{k}={v}" for k, v in st.items()) + "\n")
+      if args[0] == "stop":
+        self.unit_states[args[1]]["ActiveState"] = "inactive"
+        return types.SimpleNamespace(returncode=0, stdout="")
+      if args[0] == "disable":
+        self.unit_states[args[1]]["UnitFileState"] = "disabled"
+        return types.SimpleNamespace(returncode=0, stdout="")
+      return types.SimpleNamespace(returncode=1, stdout="")
+
+    self.fake_systemctl = fake_systemctl
+    self._setup_env("staging")
+    self._setup_env("production")
+
+  def _setup_env(self, env):
+    meta, data = self.split
+    entries = infra.parse_bundle(data, meta)
+    env_root = self.base / env
+    for sub in ("infra/revisions", "infra/nginx/revisions", "infra/prometheus/revisions",
+                "apps/web/releases/rel1", "shared/config", "shared/data/web", "db/backups"):
+      (env_root / sub).mkdir(parents=True, exist_ok=True)
+    (self.lib / env).mkdir(parents=True, exist_ok=True)
+    (env_root / "apps/web/current").symlink_to("releases/rel1")
+    local_write(env_root / "shared/config/web.env", b"PORT=7100\nDATABASE_URL=secret\n", 0o600)
+    local_write(env_root / "shared/data/web/keep.txt", b"canonical-data", 0o644)
+    local_write(env_root / "db/backups/keep.dump", b"backup-data", 0o600)
+    unit_src = f"infra/systemd/pfc-web-{env}.service"
+    local_write(self.systemd_dir / f"pfc-web-{env}.service", entries[unit_src], 0o644)
+    local_write(self.lib / env / "web-preflight.mjs", entries["infra/systemd/web-preflight.mjs"], 0o644)
+    rev_mgr = infra.Revisions(env, env_root / "infra", validate=lambda *_: None, system=lambda: None, write=local_write)
+    rev_mgr.save(meta, data)
+    local_write(env_root / "infra/current.json", infra.json_bytes({"revision": meta["revision"]}), 0o600)
+
+    n_mgr = infra.NginxRevisions(env_root / "infra/nginx", scope=f"nginx-{env}", validate=lambda *_: None, dump=self._dump, write=local_write)
+    n_mgr.save(meta, data)
+    local_write(self.nginx_dir / f"pfc-{env}.conf", entries[infra.NGINX_SCOPE_SOURCES[f"nginx-{env}"]], 0o644)
+    local_write(env_root / "infra/nginx/current.json", infra.json_bytes({"revision": meta["revision"]}), 0o600)
+
+    p_mgr = infra.PrometheusRevisions(env_root / "infra/prometheus", validate=lambda *_: None, live=lambda: None, write=local_write, scope=f"prometheus-{env}")
+    p_mgr.save(meta, data)
+    scrape_src = infra.PROMETHEUS_PROD_SCRAPE if env == "production" else infra.PROMETHEUS_STAGING_SCRAPE
+    local_write(self.prom_dir / "scrape.d" / f"pfc-{env}.yml", entries[scrape_src], 0o644)
+    if env == "production":
+      local_write(self.prom_dir / "rules/57-pfc-web.yml", entries[infra.PROMETHEUS_RULE], 0o644)
+    local_write(env_root / "infra/prometheus/current.json", infra.json_bytes({"revision": meta["revision"]}), 0o600)
+
+  def _dump(self):
+    parts = []
+    for p in sorted(self.nginx_dir.glob("*.conf")):
+      parts.append(f"# configuration file {p}:\n" + p.read_text())
+    return "\n".join(parts)
+
+  def _uninstaller(self, env):
+    return infra.WebUninstall(
+      env, "web", base=self.base, lib=self.lib, systemd_dir=self.systemd_dir,
+      nginx_dir=self.nginx_dir, prometheus_dir=self.prom_dir, systemctl=self.fake_systemctl,
+      nginx_validate=lambda *_: None, nginx_dump_fn=self._dump,
+      prom_validate=lambda *_: None, prom_live=lambda: None, write=local_write,
+    )
+
+  def test_preview_is_nonmutating_and_removes_only_selected_env_preserving_peer_and_data(self):
+    staging_u = self._uninstaller("staging")
+    plan = staging_u.preview()
+    self.assertFalse(plan["alreadyUninstalled"])
+    self.assertIn(str(self.nginx_dir / "pfc-staging.conf"), plan["ownedPaths"])
+    self.assertIn(str(self.prom_dir / "scrape.d/pfc-staging.yml"), plan["ownedPaths"])
+    self.assertEqual(plan["retainedDependencies"]["database"], "pfc_staging")
+    self.assertTrue(plan["retainedDependencies"]["peerEnvironment"]["present"])
+    self.assertEqual(self.systemctl_calls, [("show", "pfc-web-staging.service", "-p", "LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths")])
+    # No files or locks created during preview.
+    self.assertTrue((self.nginx_dir / "pfc-staging.conf").exists())
+    self.assertFalse((self.base / "staging/infra/uninstall-pending.json").exists())
+
+    # Drift invalidates plan digest.
+    local_write(self.base / "staging/shared/config/web.env", b"PORT=7101\n", 0o600)
+    with patch.object(infra.commands, "approve"):
+      with self.assertRaisesRegex(infra.engine.Refusal, "drift"):
+        staging_u.apply(plan["planDigest"])
+
+    # Re-preview and apply staging uninstall.
+    plan2 = staging_u.preview()
+    with patch.object(infra.commands, "approve") as approve_mock:
+      res = staging_u.apply(plan2["planDigest"])
+    approve_mock.assert_called_once()
+    self.assertEqual(res["status"], "uninstalled")
+    self.assertFalse((self.nginx_dir / "pfc-staging.conf").exists())
+    self.assertFalse((self.prom_dir / "scrape.d/pfc-staging.yml").exists())
+    self.assertFalse((self.systemd_dir / "pfc-web-staging.service").exists())
+    self.assertFalse((self.base / "staging/apps/web/current").exists())
+    self.assertFalse((self.base / "staging/shared/config/web.env").exists())
+    # Retained data, db, revisions, and production peer intact.
+    self.assertTrue((self.base / "staging/shared/data/web/keep.txt").exists())
+    self.assertTrue((self.base / "staging/db/backups/keep.dump").exists())
+    self.assertTrue((self.base / "staging/infra/revisions").exists())
+    self.assertTrue((self.nginx_dir / "pfc-production.conf").exists())
+    self.assertTrue((self.prom_dir / "scrape.d/pfc-production.yml").exists())
+    self.assertTrue((self.prom_dir / "rules/57-pfc-web.yml").exists())
+    self.assertEqual(self.unit_states["pfc-web-production.service"]["ActiveState"], "active")
+
+    # Idempotent re-run when already uninstalled.
+    self.unit_states["pfc-web-staging.service"]["LoadState"] = "not-found"
+    plan3 = staging_u.preview()
+    self.assertTrue(plan3["alreadyUninstalled"])
+    self.assertEqual(staging_u.apply(plan3["planDigest"])["status"], "already-uninstalled")
+
+  def test_refuses_unmanaged_file_and_unsafe_symlink(self):
+    (self.base / "staging/apps/web/current").unlink()
+    (self.base / "staging/apps/web/current").symlink_to("/etc/passwd")
+    with self.assertRaisesRegex(infra.engine.Refusal, "Unsafe release symlink"):
+      self._uninstaller("staging").preview()
+    (self.base / "staging/apps/web/current").unlink()
+    (self.base / "staging/apps/web/current").symlink_to("releases/rel1")
+    local_write(self.nginx_dir / "pfc-staging.conf", b"unmanaged", 0o644)
+    with self.assertRaisesRegex(infra.engine.Refusal, "drift"):
+      self._uninstaller("staging").preview()
 
 
 if __name__ == "__main__":

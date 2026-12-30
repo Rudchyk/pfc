@@ -141,4 +141,44 @@ The independent `backup` scope manages the project backup/restore operator entry
 
 Prometheus has an independent project-owned fragment scope. See the [server Prometheus runbook](server-prometheus.md) for installation, validation, explicit reload and removal.
 
-Scheduled backup observability is a separate, removable project scope: see the [backup monitoring runbook](server-backup-monitoring.md). It does not modify the backup or web-monitoring scopes.
+## Independent component/environment lifecycle (#110)
+
+Each application environment (`staging` or `production`) is independently
+installable and removable. Staging is optional and must never be provisioned
+merely because production is installed; an absent environment is distinct
+from an installed-but-stopped on-demand staging environment.
+
+On hosts already running the `#103` backup-monitoring trust anchor, perform the
+one-time trust-anchor extension from a verified delivery before migrating or
+uninstalling:
+
+```bash
+sudo bash payload/infra/operator/install.sh --upgrade-independent-lifecycle
+```
+
+To migrate existing combined Nginx and Prometheus configurations on Shared
+without dropping the peer or creating duplicate targets:
+
+```bash
+sudo pfc-infra migrate --scope=nginx --sha256='<SHA-256-from-Work>' --check
+sudo pfc-infra migrate --scope=nginx --sha256='<SHA-256-from-Work>'
+sudo pfc-infra migrate --scope=prometheus --sha256='<SHA-256-from-Work>' --check
+sudo pfc-infra migrate --scope=prometheus --sha256='<SHA-256-from-Work>'
+```
+
+Validate shared configs (`sudo nginx -t`, `sudo promtool check config /etc/prometheus/prometheus.yml`)
+and reload each service only after separate approval.
+
+For symmetric `web` uninstall (nonmutating preview without lock creation,
+followed by plan-bound apply):
+
+```bash
+sudo pfc-infra uninstall --app=web --environment=staging --check
+sudo pfc-infra uninstall --app=web --environment=staging --plan-digest='<planDigest-from-check>'
+```
+
+`web` uninstall removes only the selected environment's service unit, preflight
+guard, active release pointer, `web.env`, and environment-scoped Nginx/Prometheus
+fragments. It preserves canonical runtime data (`shared/data/web/`), databases
+and roles (`#111`), revision history, backup/monitoring scopes, shared operator
+tooling, peer environments, and external DNS/TLS resources.

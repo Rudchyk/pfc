@@ -3,10 +3,11 @@
 Shared Infrastructure owns the Prometheus service, central configuration,
 native scrape fragment include and generic alerts. PFC owns exactly these files:
 
-| Git source                              | Installed target                       |
-| --------------------------------------- | -------------------------------------- |
-| `infra/prometheus/scrape/pfc.yml`       | `/etc/prometheus/scrape.d/pfc.yml`     |
-| `infra/prometheus/rules/57-pfc-web.yml` | `/etc/prometheus/rules/57-pfc-web.yml` |
+| Git source                                   | Installed target                              | Scope                   |
+| -------------------------------------------- | --------------------------------------------- | ----------------------- |
+| `infra/prometheus/scrape/pfc-production.yml` | `/etc/prometheus/scrape.d/pfc-production.yml` | `prometheus-production` |
+| `infra/prometheus/rules/57-pfc-web.yml`      | `/etc/prometheus/rules/57-pfc-web.yml`        | `prometheus-production` |
+| `infra/prometheus/scrape/pfc-staging.yml`    | `/etc/prometheus/scrape.d/pfc-staging.yml`    | `prometheus-staging`    |
 
 Shared must first enable native `scrape_config_files` (Prometheus >= 2.43),
 create the root-owned fragment directory and support the generic
@@ -23,7 +24,7 @@ status detects drift and refuses to overwrite unmanaged changes.
 | Production  | `127.0.0.1:7100/api/metrics` | Continuous; generic TargetDown and PFC alerts |
 | Staging     | `127.0.0.1:7101/api/metrics` | On demand; no PFC paging when stopped         |
 
-The job is `pfc-web` (15s interval, 5s timeout). PfcWebNotReady requires
+The jobs are `pfc-web-production` and `pfc-web-staging` (15s interval, 5s timeout). PfcWebNotReady requires
 successful scraping and readiness 0 for two minutes. PfcWebErrors warns when
 the estimated five-minute increase in server error notifications is at least
 five; this is not an HTTP error rate. Both apply only to production. Staging
@@ -56,10 +57,14 @@ sudo bash payload/infra/operator/install.sh --upgrade-prometheus
 
 ## Shared: install and update
 
+On hosts with a legacy combined `/etc/prometheus/scrape.d/pfc.yml`, run
+`sudo pfc-infra migrate --scope=prometheus --sha256='<SHA-256-from-Work>' --check`
+and apply before per-environment operations.
+
 ```bash
-sudo pfc-infra install --scope=prometheus --sha256='<SHA-256-from-Work>' --check
-sudo pfc-infra install --scope=prometheus --sha256='<SHA-256-from-Work>'
-sudo pfc-infra status --scope=prometheus
+sudo pfc-infra install --scope=prometheus --environment=production --sha256='<SHA-256-from-Work>' --check
+sudo pfc-infra install --scope=prometheus --environment=production --sha256='<SHA-256-from-Work>'
+sudo pfc-infra status --scope=prometheus --environment=production
 sudo promtool check config /etc/prometheus/prometheus.yml
 sudo systemctl reload prometheus
 ```
@@ -77,8 +82,8 @@ publicly):
 ```bash
 curl -fsS http://127.0.0.1:9090/-/ready
 curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=prometheus_config_last_reload_successful'
-curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=up{job="pfc-web"}'
-curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=pfc_web_ready{job="pfc-web"}'
+curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=up{job=~"pfc-web-(production|staging)"}'
+curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=pfc_web_ready{job=~"pfc-web-(production|staging)"}'
 ```
 
 Wait for at least two scrape intervals. Production must have up=1 and
@@ -90,11 +95,11 @@ check the actual reload timestamp and success.
 ## Remove, roll back and recover
 
 ```bash
-sudo pfc-infra disable --scope=prometheus --check
-sudo pfc-infra disable --scope=prometheus
-sudo pfc-infra rollback --scope=prometheus --revision='<previous-full-Git-SHA>' --check
-sudo pfc-infra rollback --scope=prometheus --revision='<previous-full-Git-SHA>'
-sudo pfc-infra recover --scope=prometheus
+sudo pfc-infra disable --scope=prometheus --environment=production --check
+sudo pfc-infra disable --scope=prometheus --environment=production
+sudo pfc-infra rollback --scope=prometheus --environment=production --revision='<previous-full-Git-SHA>' --check
+sudo pfc-infra rollback --scope=prometheus --environment=production --revision='<previous-full-Git-SHA>'
+sudo pfc-infra recover --scope=prometheus --environment=production
 ```
 
 These are separate operations, not a sequence. Disable only removes the

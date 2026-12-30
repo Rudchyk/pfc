@@ -16,7 +16,14 @@ Obtain separate freeze approval. Verify durable freeze, drained writers and pres
 
 Require fresh owner approval bound to plan, archive and restore evidence. Remove only approved environment resources; preserve peer configuration. Refer to [infrastructure](server-infrastructure.md), [Nginx](server-nginx.md), [Prometheus](server-prometheus.md) and [backup monitoring](server-backup-monitoring.md) for component contracts. Existing whole-scope disable commands are not a safe single-environment retirement procedure.
 
-Retire database and dedicated roles using the future separate retirement contract. Remove external resources only after separate approval and ownership proof. Remove operator tooling last.
+Before retiring a single environment on a host with legacy combined Nginx/Prometheus configuration, run `pfc-infra migrate --scope=nginx` and `pfc-infra migrate --scope=prometheus`. Then preview and apply symmetric application removal with:
+
+```bash
+sudo pfc-infra uninstall --app=web --environment=<staging|production> --check
+sudo pfc-infra uninstall --app=web --environment=<staging|production> --plan-digest='<planDigest>'
+```
+
+Retire database and dedicated roles using the future separate retirement contract (#111). Remove external resources only after separate approval and ownership proof (#112). Remove operator tooling last.
 
 ## Interruption and recovery
 
