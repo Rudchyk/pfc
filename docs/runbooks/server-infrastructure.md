@@ -167,22 +167,11 @@ sudo pfc-infra migrate --scope=prometheus --sha256='<SHA-256-from-Work>' --check
 sudo pfc-infra migrate --scope=prometheus --sha256='<SHA-256-from-Work>'
 ```
 
-`--check` is nonmutating and creates no lock files. Validate shared configs
-(`sudo nginx -t`, `sudo promtool check config /etc/prometheus/prometheus.yml`)
+`--check` is nonmutating and creates no lock files. Staging is included in
+migration only when actual staging installation evidence exists. Validate
+shared configs (`sudo nginx -t`, `sudo promtool check config /etc/prometheus/prometheus.yml`)
 and reload each service only after separate approval.
 
-For symmetric `web` service/ingress/monitoring detachment (nonmutating preview
-without lock creation, followed by host- and plan-bound apply):
-
-```bash
-sudo pfc-infra uninstall --app=web --environment=staging --host='<hostname>' --check
-sudo pfc-infra uninstall --app=web --environment=staging --host='<hostname>' --plan-digest='<planDigest-from-check>'
-```
-
-This detachment removes only the selected environment's service unit, preflight
-guard, active infra pointer, and environment-scoped Nginx/Prometheus fragments,
-and reloads systemd. Destructive removal of `shared/config/web.env`,
-`apps/web/current`, `apps/web/releases/`, `shared/data/web/`, and databases/roles
-is deferred until `#109` archive/recovery and `#111` gates are satisfied.
-Revision history, service accounts, backup/monitoring scopes, shared operator
-tooling, peer environments, and external DNS/TLS resources are preserved.
+Symmetric `web` application uninstall is deferred until `#109` archive and
+recovery acceptance. Environment-scoped ingress and Prometheus scopes can be
+disabled independently via `pfc-infra disable --scope=nginx|prometheus --environment=...`.

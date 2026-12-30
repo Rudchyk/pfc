@@ -70,7 +70,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   umask 077
   exec 9>>/run/pfc-infra.lock
   flock -n 9 || fail 'Another infra operation is running'
-  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json /srv/pfc/{staging,production}/infra/uninstall-pending.json /srv/pfc/{staging,production}/infra/nginx/pending.json /srv/pfc/production/infra/backup/pending.json /srv/pfc/{staging,production}/infra/prometheus/pending.json /srv/pfc/production/infra/backup-monitoring/pending.json; do
+  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json /srv/pfc/{staging,production}/infra/nginx/pending.json /srv/pfc/production/infra/backup/pending.json /srv/pfc/{staging,production}/infra/prometheus/pending.json /srv/pfc/production/infra/backup-monitoring/pending.json; do
     [[ ! -e "$pending" && ! -L "$pending" ]] || fail 'Recover pending infra operation first'
   done
   old=$(sha256sum "$anchor" | cut -d' ' -f1)

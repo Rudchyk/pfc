@@ -200,7 +200,6 @@ class Deployment:
         raise Refusal("Deployment already in progress") from None
       if not allow_infra_pending:
         require(not os.path.lexists(self.directory.parents[1] / "infra/pending.json")
-                and not os.path.lexists(self.directory.parents[1] / "infra/uninstall-pending.json")
                 and not os.path.lexists(pathlib.Path("/usr/local/libexec/pfc/infra-operator/pending.json")),
                 "Interrupted infra operation; recover before deployment")
       yield
