@@ -38,7 +38,7 @@ pnpm deliver:infra
 ```
 
 Before the first activation, deploy the approved metrics-enabled web release
-to production using the regular deployment process, and verify:
+to the selected environment using the regular deployment process, and verify:
 
 ```bash
 curl -fsS http://127.0.0.1:7100/api/metrics | promtool check metrics
@@ -109,3 +109,9 @@ Recover restores the previous on-disk state after an interrupted transaction,
 refusing unrelated changes. After any applied change, validate and reload
 explicitly as above. Neither action changes database/application state,
 historical Prometheus samples or the shared service configuration.
+
+### Independent staging-only deployment and status
+
+Staging can be installed without production. Use `--environment=staging` for the staging scrape revision; only production installs the production scrape and alert rules. A clean absent production scope reports `revision: null`, `drift: false`, `pending: null` with exit 0. An unmanaged production or legacy combined fragment, invalid metadata, unsafe path or unresolved migration is not a clean absence. Status does not initialize directories or create lock files.
+
+Use the [controlled lifecycle-fixes trust-anchor upgrade](server-infrastructure.md#controlled-lifecycle-fixes-trust-anchor-upgrade) when upgrading the reviewed independent-lifecycle baseline. It does not change Prometheus fragments or reload the service.

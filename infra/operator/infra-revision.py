@@ -30,6 +30,7 @@ LIB = Path("/usr/local/libexec/pfc")
 PFC_ROOT = Path("/srv/pfc")
 SYSTEMD_DIR = Path("/etc/systemd/system")
 INFRA_LOCK = Path("/run/pfc-infra.lock")
+PROMETHEUS_LOCK = Path("/run/shared-prometheus-config.lock")
 MAPPINGS = [
   (".nvmrc", "bootstrap", None, "0644"),
   ("infra/bootstrap.sh", "bootstrap", None, "0644"),
@@ -195,6 +196,20 @@ def read_json(path):
   return json.loads(read_protected(path, 0o600))
 
 
+def optional_protected_dir(path):
+  """Validate the nearest existing directory and every ancestor; never mkdir."""
+  path = Path(path)
+  probe = path
+  while True:
+    try:
+      probe.lstat()
+    except FileNotFoundError:
+      probe = probe.parent
+      continue
+    engine.protected_dir(probe)
+    return probe == path
+
+
 def migration_roots(root, kind):
   parts = root.parts[-3:]
   base = root.parents[2] if parts in (("production", "infra", kind), ("staging", "infra", kind)) else PFC_ROOT
@@ -205,7 +220,7 @@ def migration_checkpoint(prod_root, staging_root, kind):
   # Either surviving marker protects both sides of a migration.
   records = []
   for root in (prod_root, staging_root):
-    if root is not None and os.path.lexists(root / "pending.json"):
+    if root is not None and optional_protected_dir(root) and os.path.lexists(root / "pending.json"):
       record = read_json(root / "pending.json")
       require(isinstance(record, dict), "Invalid infra pending record")
       records.append((root, record))
@@ -270,7 +285,7 @@ def validate_sources(entries, scope):
 
 
 class Revisions:
-  def __init__(self, scope, root, validate=validate_sources, system=None, write=write_atomic):
+  def __init__(self, scope, root, validate=validate_sources, system=None, write=write_atomic, *, allow_absent=False):
     self.scope = scope
     self.root = Path(root)
     self.revisions = self.root / "revisions"
@@ -281,8 +296,15 @@ class Revisions:
     self.validate = validate
     self.system = system or self.service_state
     self.write = write
-    engine.protected_dir(self.root)
-    engine.protected_dir(self.revisions)
+    if allow_absent:
+      root_exists = optional_protected_dir(self.root)
+      revisions_exist = optional_protected_dir(self.revisions)
+      require(not root_exists or revisions_exist or
+              not (os.path.lexists(self.current) or os.path.lexists(self.pending)),
+              "Incomplete infra scope; revision storage is missing")
+    else:
+      engine.protected_dir(self.root)
+      engine.protected_dir(self.revisions)
 
   def revision_id(self, revision):
     require(isinstance(revision, str) and engine.REVISION.fullmatch(revision), "Invalid infra revision")
@@ -494,8 +516,8 @@ def validate_nginx_candidate(entries, scope):
 class NginxRevisions(Revisions):
   """Environment-scoped project vhost; no Nginx service reload or global file mutation."""
   def __init__(self, root, scope="nginx-production", validate=validate_nginx_candidate,
-               dump=nginx_dump, write=write_atomic):
-    super().__init__(scope, root, validate=validate, system=lambda: None, write=write)
+               dump=nginx_dump, write=write_atomic, *, allow_absent=False):
+    super().__init__(scope, root, validate=validate, system=lambda: None, write=write, allow_absent=allow_absent)
     self.dump = dump
     self.hosts = NGINX_SCOPE_HOSTS[scope]
 
@@ -869,8 +891,8 @@ def validate_prometheus_live():
 class PrometheusRevisions(Revisions):
   """Only own the selected project fragments. Never rewrite shared config or reload."""
   def __init__(self, root, validate=validate_prometheus_candidate,
-               live=validate_prometheus_live, write=write_atomic, scope="prometheus-production"):
-    super().__init__(scope, root, validate=validate, system=lambda: None, write=write)
+               live=validate_prometheus_live, write=write_atomic, scope="prometheus-production", *, allow_absent=False):
+    super().__init__(scope, root, validate=validate, system=lambda: None, write=write, allow_absent=allow_absent)
     self.live = live
 
   def is_legacy_combined(self, revision):
@@ -932,7 +954,8 @@ class PrometheusRevisions(Revisions):
       installed = [{"target": str(path), "matches": self.observed(path, mode) == self.expected(entries, source)}
                    for source, path, mode in check_targets]
       drift = any(not item["matches"] for item in installed)
-      if self.scope == "prometheus-staging" and self.has_legacy_overlap():
+      if ((self.scope == "prometheus-staging" and self.has_legacy_overlap()) or
+          (self.scope == "prometheus-production" and revision is None and os.path.lexists(PROMETHEUS_SCRAPE_TARGET))):
         drift = True
       self.clean(entries, check_targets)
       self.validate(entries, validate_scope)
@@ -1215,12 +1238,55 @@ class BackupMonitoringRevisions(PrometheusRevisions):
 
 
 def has_staging_evidence(base=None, systemd_dir=None):
-  """Verify actual staging installation evidence rather than directory existence alone."""
-  base = PFC_ROOT if base is None else base
-  systemd_dir = SYSTEMD_DIR if systemd_dir is None else systemd_dir
-  return (os.path.lexists(base / "staging/infra/current.json")
-          or os.path.lexists(systemd_dir / "pfc-web-staging.service")
-          or os.path.lexists(base / "staging/apps/web/current"))
+  """Distinguish absent Web from incomplete or untrusted installation evidence."""
+  base = PFC_ROOT if base is None else Path(base)
+  systemd_dir = SYSTEMD_DIR if systemd_dir is None else Path(systemd_dir)
+  stage = base / "staging"
+  deployment = engine.Deployment("staging", "web", root=base)
+  unit = systemd_dir / deployment.service
+  optional_protected_dir(stage)
+  optional_protected_dir(deployment.directory)
+  optional_protected_dir(systemd_dir)
+  # DB-only and empty component directories are not Web installation evidence.
+  installed_revisions = []
+  for scope, root in (("staging", stage / "infra"),
+                      ("nginx-staging", stage / "infra/nginx"),
+                      ("prometheus-staging", stage / "infra/prometheus")):
+    if not optional_protected_dir(root):
+      continue
+    require(not os.path.lexists(root / "pending.json"),
+            "Interrupted staging infrastructure operation; recover first")
+    if os.path.lexists(root / "current.json"):
+      revision = Revisions(scope, root)
+      active = revision.active()
+      _, entries = revision.stored(active)
+      require(all(source in entries for source, _, _ in revision.targets),
+              "Staging infrastructure revision lacks scope files")
+      installed_revisions.append((scope, entries))
+  current_present = os.path.lexists(deployment.current)
+  unit_present = os.path.lexists(unit)
+  if not (installed_revisions or current_present or unit_present):
+    return False
+  require(unit_present, "Staging Web evidence is incomplete: missing service unit")
+  engine.protected_dir(deployment.releases)
+  unit_bytes = read_protected(unit, 0o644)
+  lines = unit_bytes.decode().splitlines()
+  for line in ("User=pfc-web-staging", "Group=pfc-web-staging",
+               "WorkingDirectory=/srv/pfc/staging/apps/web/current",
+               "EnvironmentFile=/srv/pfc/staging/shared/config/web.env",
+               "ExecStartPre=/usr/bin/node /usr/local/libexec/pfc/staging/web-preflight.mjs staging",
+               "ExecStart=/usr/bin/node apps/web/server.js"):
+    key = line.split("=", 1)[0]
+    require([value.strip() for value in lines if value.strip().startswith(key + "=")] == [line],
+            "Unexpected staging Web unit identity")
+  for scope, entries in installed_revisions:
+    if scope == "staging":
+      require(unit_bytes == entries["infra/systemd/pfc-web-staging.service"],
+              "Staging Web unit differs from its active revision")
+  if current_present:
+    require(deployment.current.lstat().st_uid == 0, "Untrusted staging Web release pointer")
+    require(deployment.selected() is not None, "Invalid staging Web release pointer")
+  return True
 
 
 def nginx_migration_selection():
@@ -1478,7 +1544,7 @@ def recover_prometheus_migration(prod_root, staging_root, validate=validate_prom
 
 @contextlib.contextmanager
 def prometheus_lock():
-  fd = os.open("/run/shared-prometheus-config.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+  fd = os.open(PROMETHEUS_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
   try:
     info = os.fstat(fd)
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
@@ -1487,6 +1553,36 @@ def prometheus_lock():
     yield
   finally:
     os.close(fd)
+
+
+@contextlib.contextmanager
+def existing_status_lock(path):
+  # Inspect without materializing a missing lock. If a first writer creates
+  # the lock during the observation, discard the potentially inconsistent result.
+  engine.protected_dir(path.parent)
+  try:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+  except FileNotFoundError:
+    yield
+    require(not os.path.lexists(path), "Infrastructure operation started during status; retry")
+    return
+  try:
+    info = os.fstat(fd)
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra status lock")
+    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    yield
+  finally:
+    os.close(fd)
+
+
+@contextlib.contextmanager
+def status_locks(scope):
+  with contextlib.ExitStack() as stack:
+    stack.enter_context(existing_status_lock(INFRA_LOCK))
+    if scope.startswith("prometheus-"):
+      stack.enter_context(existing_status_lock(PROMETHEUS_LOCK))
+    yield
 
 
 @contextlib.contextmanager
@@ -1588,13 +1684,14 @@ def main():
         require(nginx_migration_selection() == staging_evidence, "Staging installation evidence changed; re-plan")
         staging_dir = PFC_ROOT / "staging/infra/nginx"
         if staging_evidence:
-          require(staging_dir.exists(), "Incomplete staging nginx infra directory")
+          engine.protected_dir(staging_dir / "revisions")
         result = migrate_nginx(PFC_ROOT / "production/infra/nginx",
                                staging_dir if staging_evidence else None, meta, data, entries, args.check)
       else:
         staging_dir = PFC_ROOT / "staging/infra/prometheus"
         if staging_evidence:
-          require(staging_dir.exists(), "Incomplete staging prometheus infra directory")
+          engine.protected_dir(staging_dir / "revisions")
+        require(has_staging_evidence() == staging_evidence, "Staging installation evidence changed; re-plan")
         result = migrate_prometheus(PFC_ROOT / "production/infra/prometheus",
                                     staging_dir if staging_evidence else None, meta, data, entries, args.check)
     print(json.dumps(result, sort_keys=True))
@@ -1625,13 +1722,15 @@ def main():
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   verify_infra_host(selected, args.action)
   root = (LIB / "infra-operator" if selected == "operator" else
-          Path("/srv/pfc/production/infra") / selected if selected in ("backup", "backup-monitoring") else
-          Path("/srv/pfc") / args.environment / "infra" / args.scope if args.scope in ("nginx", "prometheus") else
-          Path("/srv/pfc") / selected / "infra")
-  with operation_locks(selected, args.action != "status", recovery=args.action == "recover"):
-    revisions = (NginxRevisions(root, scope=selected) if args.scope == "nginx" else
+          PFC_ROOT / "production/infra" / selected if selected in ("backup", "backup-monitoring") else
+          PFC_ROOT / args.environment / "infra" / args.scope if args.scope in ("nginx", "prometheus") else
+          PFC_ROOT / selected / "infra")
+  split_status = args.action == "status" and args.scope in ("nginx", "prometheus")
+  locks = status_locks(selected) if split_status else operation_locks(selected, args.action != "status", recovery=args.action == "recover")
+  with locks:
+    revisions = (NginxRevisions(root, scope=selected, allow_absent=split_status) if args.scope == "nginx" else
                  BackupRevisions(root) if selected == "backup" else
-                 PrometheusRevisions(root, scope=selected) if args.scope == "prometheus" else
+                 PrometheusRevisions(root, scope=selected, allow_absent=split_status) if args.scope == "prometheus" else
                  BackupMonitoringRevisions(root) if selected == "backup-monitoring" else Revisions(selected, root))
     if args.action == "status":
       result = revisions.status()
@@ -1647,9 +1746,9 @@ def main():
         data = archive.read(MAX_ARCHIVE + 1)
       entries = parse_bundle(data, meta)
       result = revisions.install(meta, data, entries, args.check)
-    print(json.dumps(result, sort_keys=True))
-    if args.action == "status" and (result["drift"] or result["pending"]):
-      return 1
+  print(json.dumps(result, sort_keys=True))
+  if args.action == "status" and (result["drift"] or result["pending"]):
+    return 1
   return 0
 
 

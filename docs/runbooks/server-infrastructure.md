@@ -175,3 +175,17 @@ and reload each service only after separate approval.
 Symmetric `web` application uninstall is deferred until `#109` archive and
 recovery acceptance. Environment-scoped ingress and Prometheus scopes can be
 disabled independently via `pfc-infra disable --scope=nginx|prometheus --environment=...`.
+
+### Controlled lifecycle-fixes trust-anchor upgrade
+
+For an existing host on the reviewed independent-lifecycle baseline `5a1e5cf7ebb4d13984c13a0b49b1afdcacdedf40`, verify the delivered archive digest and source against the accepted revision first. After owner approval, use the dedicated mode:
+
+```bash
+sudo bash payload/infra/operator/install.sh --upgrade-lifecycle-fixes
+sudo pfc-infra status --scope=nginx --environment=staging
+sudo pfc-infra status --scope=nginx --environment=production
+sudo pfc-infra status --scope=prometheus --environment=staging
+sudo pfc-infra status --scope=prometheus --environment=production
+```
+
+This path pins the baseline and candidate trust-anchor SHA-256 values, acquires the global infra lock, refuses pending operations and unsafe paths, and atomically replaces only the trusted anchor. Repeating it with the same verified candidate is safe. It does not initialize absent environment/component directories, modify installed revisions, services, Web pointers, databases or live configuration. Existing historical upgrade modes retain their original eligibility requirements. A clean absent scope has `revision: null`, `drift: false`, `pending: null` and exit 0; do not interpret drift or pending recovery as absence. The commands above are verification after separate approval, not permission to deploy or reload anything.

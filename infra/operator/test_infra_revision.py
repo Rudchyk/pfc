@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 import stat
 import sys
@@ -805,14 +807,126 @@ class IndependentLifecycleAndMigrationTest(unittest.TestCase):
       self.assertFalse(staging_target.exists())
       self.assertFalse(absent_staging_nginx.exists())
 
+  def test_absent_scope_cli_status_without_creating_state(self):
+    # Real directory existence/mode checks; simulate root ownership only.
+    # Keep actual missing-directory exceptions rather than mocking them away.
+    def protected(path):
+      for part in (path, *path.parents):
+        info = part.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+          raise infra.engine.Refusal("Untrusted deployment directory")
+        if part.is_relative_to(self.root) and info.st_mode & 0o022:
+          raise infra.engine.Refusal("Untrusted deployment directory")
+    prod_target = self.nginx_dir / "pfc-production.conf"
+    stage_target = self.nginx_dir / "pfc-staging.conf"
+    prod_scrape = self.scrape_dir / "pfc-production.yml"
+    stage_scrape = self.scrape_dir / "pfc-staging.yml"
+    legacy_scrape = self.scrape_dir / "pfc.yml"
+    rule = self.rules_dir / "57-pfc-web.yml"
+    def dump():
+      return "\n".join(f"# configuration file {path}:\n" + path.read_text()
+                       for path in (prod_target, stage_target) if path.exists())
+    original_nginx = infra.NginxRevisions
+    original_prom = infra.PrometheusRevisions
+    def nginx(root, scope, **kwargs):
+      instance = original_nginx(root, scope, validate=lambda *_: None, dump=dump, write=local_write, **kwargs)
+      instance.targets = [(infra.NGINX_SCOPE_SOURCES[scope], prod_target if scope.endswith("production") else stage_target, 0o644)]
+      return instance
+    def prometheus(root, scope, **kwargs):
+      instance = original_prom(root, scope=scope, validate=lambda *_: None, live=lambda: None, write=local_write, **kwargs)
+      instance.targets = ([(infra.PROMETHEUS_PROD_SCRAPE, prod_scrape, 0o644), (infra.PROMETHEUS_RULE, rule, 0o644)]
+                          if scope.endswith("production") else [(infra.PROMETHEUS_STAGING_SCRAPE, stage_scrape, 0o644)])
+      return instance
+    def status(kind, environment):
+      output = io.StringIO()
+      with patch.object(sys, "argv", ["pfc-infra", "status", "--scope=" + kind, "--environment=" + environment]), contextlib.redirect_stdout(output):
+        code = infra.main()
+      return code, json.loads(output.getvalue())
+    with patch.object(infra.engine, "protected_dir", side_effect=protected), \
+         patch.object(infra, "NginxRevisions", side_effect=nginx), \
+         patch.object(infra, "PrometheusRevisions", side_effect=prometheus), \
+         patch.object(infra, "PROMETHEUS_SCRAPE_TARGET", str(legacy_scrape)), \
+         patch.object(infra, "INFRA_LOCK", self.root / "infra.lock"), \
+         patch.object(infra, "PROMETHEUS_LOCK", self.root / "prometheus.lock"), \
+         patch.object(infra, "verify_infra_host"):
+      for env in ("production", "staging"):
+        for kind in ("nginx", "prometheus"):
+          root = self.root / env / "infra" / kind
+          (root / "revisions").rmdir()
+          root.rmdir()
+          code, record = status(kind, env)
+          self.assertEqual(code, 0)
+          self.assertEqual((record["revision"], record["drift"], record["pending"]), (None, False, None))
+          self.assertFalse(root.exists())
+      self.assertFalse((self.root / "infra.lock").exists())
+      self.assertFalse((self.root / "prometheus.lock").exists())
+      meta, data = self.split
+      entries = infra.parse_bundle(data, meta)
+      for kind, manager in (("nginx", nginx), ("prometheus", prometheus)):
+        stage_root = self.root / "staging/infra" / kind
+        (stage_root / "revisions").mkdir(parents=True)
+        stage = manager(stage_root, kind + "-staging")
+        stage.install(meta, data, entries, False)
+        self.assertEqual(status(kind, "production")[0], 0)
+        self.assertEqual(status(kind, "staging")[0], 0)
+        self.assertFalse((self.root / "production/infra" / kind).exists())
+        stage.disable(False)
+      local_write(prod_target, b"unmanaged", 0o644)
+      self.assertEqual(status("nginx", "production")[0], 1)
+      prod_target.unlink()
+      local_write(legacy_scrape, b"unmanaged", 0o644)
+      self.assertEqual(status("prometheus", "production")[0], 1)
+      legacy_scrape.unlink()
+      self.prod_nginx.mkdir()
+      self.prod_nginx.chmod(0o777)
+      with self.assertRaisesRegex(infra.engine.Refusal, "Untrusted deployment directory"):
+        status("nginx", "production")
+      self.prod_nginx.chmod(0o755)
+      self.prod_nginx.rmdir()
+      self.prod_nginx.symlink_to(self.nginx_dir, target_is_directory=True)
+      with self.assertRaisesRegex(infra.engine.Refusal, "Untrusted deployment directory"):
+        status("nginx", "production")
+      self.prod_nginx.unlink()
+
   def test_has_staging_evidence_ignores_empty_directory(self):
     base = self.root / "evidence-srv/pfc"
     systemd_dir = self.root / "evidence-systemd"
     (base / "staging/infra/nginx/revisions").mkdir(parents=True)
     systemd_dir.mkdir(parents=True)
     self.assertFalse(infra.has_staging_evidence(base=base, systemd_dir=systemd_dir))
-    (base / "staging/infra/current.json").write_text("{}")
-    self.assertTrue(infra.has_staging_evidence(base=base, systemd_dir=systemd_dir))
+    (base / "staging/db").mkdir()
+    self.assertFalse(infra.has_staging_evidence(base=base, systemd_dir=systemd_dir))
+    (base / "staging/infra/revisions").mkdir()
+    local_write(base / "staging/infra/current.json", b"{}", 0o600)
+    with self.assertRaisesRegex(infra.engine.Refusal, "Invalid current record"):
+      infra.has_staging_evidence(base=base, systemd_dir=systemd_dir)
+
+  def test_staging_evidence_rejects_orphan_pointer_and_malformed_unit(self):
+    base = self.root / "evidence-srv/pfc"
+    systemd_dir = self.root / "evidence-systemd"
+    releases = base / "staging/apps/web/releases"
+    releases.mkdir(parents=True)
+    systemd_dir.mkdir()
+    unit = systemd_dir / "pfc-web-staging.service"
+    current = releases.parent / "current"
+    current.symlink_to("releases/missing")
+    with self.assertRaisesRegex(infra.engine.Refusal, "missing service unit"):
+      infra.has_staging_evidence(base, systemd_dir)
+    local_write(unit, b"User=wrong\n", 0o644)
+    with self.assertRaisesRegex(infra.engine.Refusal, "unit identity"):
+      infra.has_staging_evidence(base, systemd_dir)
+    local_write(unit, (Path(__file__).resolve().parents[1] / "systemd/pfc-web-staging.service").read_bytes(), 0o644)
+    with self.assertRaises((infra.engine.Refusal, OSError)):
+      infra.has_staging_evidence(base, systemd_dir)
+    current.unlink()
+    # A verified bootstrapped unit and release storage, without activation,
+    # constitute installed Web infrastructure, even if the unit is stopped.
+    self.assertTrue(infra.has_staging_evidence(base, systemd_dir))
+    releases.rmdir()
+    # Real existence must not be hidden by the common protected_dir fixture.
+    with patch.object(infra.engine, "protected_dir", side_effect=lambda path: path.lstat()):
+      with self.assertRaises(FileNotFoundError):
+        infra.has_staging_evidence(base, systemd_dir)
 
   def test_real_interruption_points_during_nginx_and_prometheus_migration(self):
     prod_target = self.nginx_dir / "pfc-production.conf"
@@ -907,7 +1021,7 @@ class IndependentLifecycleAndMigrationTest(unittest.TestCase):
           (stage / "db").mkdir()
         if case in ("installed", "pending-staging"):
           (stage / "apps/web/releases").mkdir(parents=True)
-          (systemd / "pfc-web-staging.service").write_text("fixture")
+          local_write(systemd / "pfc-web-staging.service", (Path(__file__).resolve().parents[1] / "systemd/pfc-web-staging.service").read_bytes(), 0o644)
         if case == "pending-staging":
           (stage / "apps/web/.deploy-pending.json").write_text("{}")
         if case == "pending-production":
@@ -1099,6 +1213,80 @@ class IndependentLifecycleAndMigrationTest(unittest.TestCase):
             prod.recover()
           self.assertTrue(stage.pending.exists())
           stage.pending.unlink()
+
+
+class LifecycleAnchorUpgradeTest(unittest.TestCase):
+  """Execute the upgrade branch against isolated paths, not the host installer."""
+
+  def test_lifecycle_upgrade_layouts_and_refusals(self):
+    source_dir = Path(__file__).resolve().parent
+    source = (source_dir / "infra-revision.py").read_bytes().replace(b"\r\n", b"\n")
+    script = (source_dir / "install.sh").read_text()
+    pinned = re.search(r"accepted_lifecycle_fixes=([0-9a-f]{64})", script)
+    self.assertIsNotNone(pinned)
+    self.assertEqual(infra.sha(source), pinned.group(1))
+    old = b"# synthetic previously accepted anchor\n"
+    for case in ("staging-only", "production-only", "dual", "pending", "unknown", "unsafe", "bad-source"):
+      with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        host = root / "host"
+        for relative in ("usr/local/libexec/pfc", "usr/local/sbin", "run", "srv/pfc", "etc"):
+          (host / relative).mkdir(parents=True)
+        lib = host / "usr/local/libexec/pfc"
+        anchor = lib / "infra-revision.py"
+        local_write(anchor, b"unknown" if case == "unknown" else old, 0o755)
+        (host / "usr/local/sbin/pfc-infra").symlink_to(anchor)
+        envs = ("production",) if case == "production-only" else ("staging", "production") if case == "dual" else ("staging",)
+        for env in envs:
+          scope = host / "srv/pfc" / env / "infra/nginx"
+          (scope / "revisions").mkdir(parents=True)
+          local_write(scope / "current.json", b"fixture", 0o600)
+        stage = host / "srv/pfc/staging/infra/nginx"
+        if case == "pending":
+          local_write(stage / "pending.json", b"fixture", 0o600)
+        if case == "unsafe":
+          stage.chmod(0o777)
+
+        # The only substitutions are sandbox paths, synthetic old digest and
+        # root/hostname/ownership emulation. Real shell, checksum, flock,
+        # mode, symlink, nlink and atomic rename behavior are exercised.
+        fixture = re.sub(r"/usr/local|/srv\b|/run\b|/etc\b|/usr(?=\s)", lambda match: str(host) + match.group(), script)
+        fixture = re.sub(r"baseline_lifecycle=[0-9a-f]{64}", "baseline_lifecycle=" + infra.sha(old), fixture)
+        fixture = fixture.replace("[[ $EUID = 0 ]]", "[[ 0 = 0 ]]").replace("$(hostname)", "shared")
+        fixture = fixture.replace("install -o root -g root -m", "install -m")
+        fixture = fixture.replace("umask 022\n", """umask 022
+stat() {
+  case "$2" in
+    '%u') printf '0\\n' ;;
+    '%a:%u:%g:%h') printf '%s:0:0:%s\\n' "$(command stat -c '%a' "$3")" "$(command stat -c '%h' "$3")" ;;
+    *) command stat "$@" ;;
+  esac
+}
+""", 1)
+        payload = root / "payload" / "infra" / "operator"
+        payload.mkdir(parents=True)
+        (payload / "infra-revision.py").write_bytes(source + b"\n# changed" if case == "bad-source" else source)
+        installer = payload / "install.sh"
+        installer.write_text(fixture)
+        before = {str(path.relative_to(host)): path.read_bytes()
+                  for path in (host / "srv/pfc").rglob("*.json")}
+        result = subprocess.run(["/bin/bash", str(installer), "--upgrade-lifecycle-fixes"],
+                                capture_output=True, text=True, timeout=15)
+        if case in ("staging-only", "production-only", "dual"):
+          self.assertEqual(result.returncode, 0, result.stderr)
+          self.assertEqual(anchor.read_bytes(), source)
+          repeated = subprocess.run(["/bin/bash", str(installer), "--upgrade-lifecycle-fixes"],
+                                    capture_output=True, text=True, timeout=15)
+          self.assertEqual(repeated.returncode, 0, repeated.stderr)
+          self.assertEqual(anchor.read_bytes(), source)
+        else:
+          self.assertNotEqual(result.returncode, 0)
+          self.assertEqual(anchor.read_bytes(), b"unknown" if case == "unknown" else old)
+        self.assertEqual({path.name for path in (host / "srv/pfc").iterdir()}, set(envs))
+        self.assertEqual({str(path.relative_to(host)): path.read_bytes()
+                          for path in (host / "srv/pfc").rglob("*.json")}, before)
+        for env in envs:
+          self.assertFalse((host / "srv/pfc" / env / "infra/prometheus").exists())
 
 
 if __name__ == "__main__":

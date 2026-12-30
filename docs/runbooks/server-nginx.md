@@ -29,7 +29,7 @@ Do not load sensitive data into this reference staging environment.
   and `/etc/ssl/cloudflare/viking-r-pp-ua/origin.key` (root-owned 0600).
   Generate the key/CSR on the host, issue the certificate in Cloudflare and
   verify both hostnames, dates and matching public key before installing the vhost.
-- Existing production runtime is active and ready. No application rebuild,
+- The selected Web environment is installed (staging-only is supported). No application rebuild,
   database operation, or application restart is necessary.
 - Keep global Nginx policy, log rotation and Cloudflare trust configuration in
   shared infrastructure. PFC owns only its vhost and dedicated access/error
@@ -64,7 +64,7 @@ and verified running release.
 
 Only for hosts already using the #66 installer or the superseded initial #38 anchor. Fresh installs follow
 [server infrastructure bootstrap](server-infrastructure.md), which also
-initializes the Nginx scope for production.
+initializes the Nginx scope only for the selected environment on a fresh installation.
 
 Use the exact directory and SHA-256 returned by Work for the reviewed
 Nginx-capable artifact. Verify before extracting or executing any privileged
@@ -83,7 +83,7 @@ managed file in the plan, then apply and explicitly reload Nginx:
 sudo pfc-infra disable --scope=nginx --check
 sudo pfc-infra disable --scope=nginx
 sudo nginx -t && sudo systemctl reload nginx
-sudo pfc-infra status --scope=nginx
+sudo pfc-infra status --scope=nginx --environment=production
 ```
 
 Expect no active Nginx revision and no drift. Preserve all stored revisions;
@@ -97,7 +97,7 @@ echo '<SHA-256-from-Work>  infra.tar.gz' | sha256sum -c - &&
   python3 -B payload/infra/nginx/verify-proxy.py &&
   sudo bash payload/infra/operator/install.sh --upgrade-nginx
 
-sudo pfc-infra status --scope=nginx
+sudo pfc-infra status --scope=nginx --environment=production
 sudo pfc-infra status --environment=staging
 sudo pfc-infra status --environment=production
 sudo pfc-infra status --scope=operator
@@ -209,3 +209,9 @@ After each rollback/disable/recovery, inspect status and validate Nginx.
 Reload only after separate approval, then verify the expected public and
 private routes. The application, database and TLS files are not changed by
 these operations.
+
+### Independent staging-only deployment and status
+
+A fresh staging-only host does not require production Web or production Nginx directories. Use `--environment=staging` for the install and status commands. Status for an absent production scope returns `revision: null`, `drift: false`, `pending: null` and exit 0 if no unmanaged production vhost or pending migration exists. Unsafe paths, invalid metadata and unmanaged configuration fail closed; a surviving peer migration checkpoint requires recovery. Status does not create absent scope directories or lock files.
+
+For the reviewed lifecycle baseline, use the [controlled lifecycle-fixes trust-anchor upgrade](server-infrastructure.md#controlled-lifecycle-fixes-trust-anchor-upgrade) before checking absent scopes. This is separate from legacy migration and does not reload Nginx or change installed revisions.
