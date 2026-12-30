@@ -7,6 +7,14 @@
 - Retire environments independently. Remove project-wide resources only after verifying that no remaining consumer depends on them. Never remove shared infrastructure or historical telemetry as a shortcut.
 - Follow [Architecture](architecture.md), [Database](database.md), [Security](security.md) and [Testing](testing.md). Apply only relevant resource categories.
 
+## Component and environment independence
+
+- Install, operate and retire an explicitly selected application component and environment. An application is not the entire project; other applications and environments may be absent or independently provisioned.
+- Optional environments MUST NOT be implicitly created, enabled, monitored, or required by installing or operating another environment. Provision only the selected component and its declared dependencies.
+- Prefer separately managed service units, ingress configuration, monitoring targets, runtime configuration, and persistent paths for each component and environment. A shared rule or dependency is acceptable only when its ownership, consumers, and behavior with absent peers are explicit.
+- Uninstall mirrors the selected installation boundary. Remove only the selected component/environment's verified resources. Shared infrastructure and other components remain until last-consumer ownership and separate removal approval are established.
+- Migrate legacy combined configurations with validated, peer-preserving transitions; avoid duplicate ingress or scrape targets, unknown drift, and unsupported historical revisions. An intentionally absent environment is not an outage.
+
 ## Lifecycle and authorization
 
 1. Discover resources without writes; record exact identities, dependencies, ownership evidence and peer baselines.
