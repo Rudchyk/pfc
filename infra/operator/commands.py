@@ -120,6 +120,7 @@ def lock(db, allow_infra_pending=False):
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if not allow_infra_pending:
       require(not os.path.lexists(root.parent / "infra/pending.json")
+              and not os.path.lexists(root.parent / "infra/uninstall-pending.json")
               and not os.path.lexists(LIB / "infra-operator/pending.json"),
               "Interrupted infra operation; recover before database operations")
     yield
