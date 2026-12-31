@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib';
 import { buildInfraArtifact } from './infra-artifact.mjs';
 import { deliver, parseDelivery } from './deliver.mjs';
 
-function fixture(t) {
+function fixture(t, { alloy = true, referenceOnly = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'pfc-infra-git-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (...args) => {
@@ -53,6 +53,14 @@ function fixture(t) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), 'committed ' + file + '\n');
   }
+  if (alloy || referenceOnly) {
+    for (const env of ['staging', 'production']) {
+      const path = join(root, 'infra/alloy/pfc-web-' + env + '.alloy');
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'synthetic ' + env + ' fragment\n');
+    }
+  }
+  if (alloy) writeFileSync(join(root, 'infra/operator/infra-revision.py'), 'ALLOY_MAPPINGS = []\n');
   git('add', '.');
   git('commit', '-qm', 'fixture');
   const revision = git('rev-parse', 'HEAD');
@@ -84,13 +92,17 @@ test('infra package is deterministic and reads only explicit committed sources',
   assert.ok(tar.includes('"target":"/etc/prometheus/scrape.d/pfc-staging.yml"'));
   assert.ok(tar.includes('"target":"/etc/nginx/sites-enabled/pfc-production.conf"'));
   assert.ok(tar.includes('"target":"/etc/nginx/sites-enabled/pfc-staging.conf"'));
+  for (const env of ['staging', 'production']) {
+    assert.ok(tar.includes('"scope":"alloy-' + env + '"'));
+    assert.ok(tar.includes('"target":"/etc/alloy/conf.d/pfc-web-' + env + '.alloy","mode":"0640"'));
+  }
   assert.ok(!tar.includes('dirty-source-fixture'));
   assert.ok(!tar.includes('untracked-secret-fixture'));
   assert.throws(() => buildInfraArtifact(root, 'HEAD'), /full committed/);
 });
 
 test('explicit pre-Nginx revisions retain their original manifest schema', (t) => {
-  const { root, git } = fixture(t);
+  const { root, git } = fixture(t, { alloy: false });
   git(
     'rm',
     'infra/nginx/pfc-production.conf',
@@ -120,7 +132,7 @@ test('explicit pre-Nginx revisions retain their original manifest schema', (t) =
 });
 
 test('historical combined Nginx and Prometheus revisions remain buildable', (t) => {
-  const { root, git } = fixture(t);
+  const { root, git } = fixture(t, { alloy: false });
   git(
     'rm',
     'infra/nginx/pfc-staging.conf',
@@ -184,7 +196,7 @@ test('infra delivery shares SSH transport, pins Git SHA and refuses wrong option
 });
 
 test('partial Prometheus bundle is refused and explicit older backup revisions remain valid', (t) => {
-  const { root, git } = fixture(t);
+  const { root, git } = fixture(t, { alloy: false });
   git(
     'rm',
     'infra/backup-monitoring/collect.py',
@@ -215,7 +227,7 @@ test('partial Prometheus bundle is refused and explicit older backup revisions r
 });
 
 test('old Prometheus archives remain valid; incomplete monitoring scope is refused', (t) => {
-  const { root, git } = fixture(t);
+  const { root, git } = fixture(t, { alloy: false });
   git('rm', 'infra/backup-monitoring/collect.py');
   git('commit', '-qm', 'partial monitoring');
   assert.throws(() => buildInfraArtifact(root), /missing backup monitoring sources/);
@@ -233,4 +245,31 @@ test('old Prometheus archives remain valid; incomplete monitoring scope is refus
   assert.ok(tar.includes('"scope":"prometheus-production"'));
   assert.ok(tar.includes('"scope":"prometheus-staging"'));
   assert.ok(!tar.includes('"scope":"backup-monitoring"'));
+});
+
+test('historical #124 references without delivery contract preserve old manifest', (t) => {
+  const { root, revision } = fixture(t, { alloy: false, referenceOnly: true });
+  assert.throws(() => buildInfraArtifact(root), /complete Alloy delivery contract/);
+  const result = buildInfraArtifact(root, revision);
+  t.after(result.cleanup);
+  const tar = gunzipSync(readFileSync(join(result.directory, 'infra.tar.gz'))).toString();
+  assert.ok(tar.includes('"scope":"prometheus-staging"'));
+  assert.ok(!tar.includes('"scope":"alloy-staging"'));
+  assert.ok(!tar.includes('infra/alloy/pfc-web-production.alloy'));
+});
+
+test('new Alloy manifests refuse incomplete or nonregular fragment pairs', (t) => {
+  const { root, git } = fixture(t);
+  git('rm', 'infra/alloy/pfc-web-production.alloy');
+  git('commit', '-qm', 'partial Alloy');
+  assert.throws(() => buildInfraArtifact(root), /complete Alloy delivery contract/);
+  assert.throws(
+    () => buildInfraArtifact(root, git('rev-parse', 'HEAD')),
+    /complete Alloy delivery contract/,
+  );
+  mkdirSync(join(root, 'infra/alloy/pfc-web-production.alloy'));
+  writeFileSync(join(root, 'infra/alloy/pfc-web-production.alloy/child'), 'not a fragment');
+  git('add', 'infra/alloy/pfc-web-production.alloy');
+  git('commit', '-qm', 'nonregular Alloy');
+  assert.throws(() => buildInfraArtifact(root), /regular file/);
 });
