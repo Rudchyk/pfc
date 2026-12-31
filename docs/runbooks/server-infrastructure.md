@@ -141,4 +141,51 @@ The independent `backup` scope manages the project backup/restore operator entry
 
 Prometheus has an independent project-owned fragment scope. See the [server Prometheus runbook](server-prometheus.md) for installation, validation, explicit reload and removal.
 
-Scheduled backup observability is a separate, removable project scope: see the [backup monitoring runbook](server-backup-monitoring.md). It does not modify the backup or web-monitoring scopes.
+## Independent component/environment lifecycle (#110)
+
+Each application environment (`staging` or `production`) is independently
+installable and removable. Staging is optional and must never be provisioned
+merely because production is installed; an absent environment is distinct
+from an installed-but-stopped on-demand staging environment.
+
+On hosts already running the `#103` backup-monitoring trust anchor, perform the
+one-time trust-anchor extension from a verified delivery before migrating or
+uninstalling:
+
+```bash
+sudo bash payload/infra/operator/install.sh --upgrade-independent-lifecycle
+```
+
+To migrate existing combined Nginx and Prometheus configurations without
+dropping an installed peer or creating duplicate targets (and without
+creating staging when staging is absent):
+
+```bash
+sudo pfc-infra migrate --scope=nginx --sha256='<SHA-256-from-Work>' --check
+sudo pfc-infra migrate --scope=nginx --sha256='<SHA-256-from-Work>'
+sudo pfc-infra migrate --scope=prometheus --sha256='<SHA-256-from-Work>' --check
+sudo pfc-infra migrate --scope=prometheus --sha256='<SHA-256-from-Work>'
+```
+
+`--check` is nonmutating and creates no lock files. Staging is included in
+migration only when actual staging installation evidence exists. Validate
+shared configs (`sudo nginx -t`, `sudo promtool check config /etc/prometheus/prometheus.yml`)
+and reload each service only after separate approval.
+
+Symmetric `web` application uninstall is deferred until `#109` archive and
+recovery acceptance. Environment-scoped ingress and Prometheus scopes can be
+disabled independently via `pfc-infra disable --scope=nginx|prometheus --environment=...`.
+
+### Controlled lifecycle-fixes trust-anchor upgrade
+
+For an existing host on the reviewed independent-lifecycle baseline `5a1e5cf7ebb4d13984c13a0b49b1afdcacdedf40`, verify the delivered archive digest and source against the accepted revision first. After owner approval, use the dedicated mode:
+
+```bash
+sudo bash payload/infra/operator/install.sh --upgrade-lifecycle-fixes
+sudo pfc-infra status --scope=nginx --environment=staging
+sudo pfc-infra status --scope=nginx --environment=production
+sudo pfc-infra status --scope=prometheus --environment=staging
+sudo pfc-infra status --scope=prometheus --environment=production
+```
+
+This path pins the baseline and candidate trust-anchor SHA-256 values, acquires the global infra lock, refuses pending operations and unsafe paths, and atomically replaces only the trusted anchor. Repeating it with the same verified candidate is safe. It does not initialize absent environment/component directories, modify installed revisions, services, Web pointers, databases or live configuration. Existing historical upgrade modes retain their original eligibility requirements. A clean absent scope has `revision: null`, `drift: false`, `pending: null` and exit 0; do not interpret drift or pending recovery as absence. The commands above are verification after separate approval, not permission to deploy or reload anything.

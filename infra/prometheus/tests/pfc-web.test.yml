@@ -4,13 +4,13 @@ evaluation_interval: 15s
 tests:
   - interval: 15s
     input_series:
-      - series: 'up{job="pfc-web",instance="127.0.0.1:7100",environment="production",monitoring="continuous"}'
+      - series: 'up{job="pfc-web-production",instance="127.0.0.1:7100",environment="production",monitoring="continuous"}'
         values: '1x12 0x12'
-      - series: 'pfc_web_ready{job="pfc-web",instance="127.0.0.1:7100",environment="production",monitoring="continuous"}'
+      - series: 'pfc_web_ready{job="pfc-web-production",instance="127.0.0.1:7100",environment="production",monitoring="continuous"}'
         values: '0x12 0x12'
-      - series: 'up{job="pfc-web",instance="127.0.0.1:7101",environment="staging",monitoring="on-demand"}'
+      - series: 'up{job="pfc-web-staging",instance="127.0.0.1:7101",environment="staging",monitoring="on-demand"}'
         values: '0x25'
-      - series: 'pfc_web_ready{job="pfc-web",instance="127.0.0.1:7101",environment="staging",monitoring="on-demand"}'
+      - series: 'pfc_web_ready{job="pfc-web-staging",instance="127.0.0.1:7101",environment="staging",monitoring="on-demand"}'
         values: '0x25'
     alert_rule_test:
       - eval_time: 1m
@@ -20,7 +20,7 @@ tests:
         alertname: PfcWebNotReady
         exp_alerts:
           - exp_labels:
-              job: pfc-web
+              job: pfc-web-production
               instance: '127.0.0.1:7100'
               environment: production
               monitoring: continuous
@@ -33,20 +33,20 @@ tests:
         exp_alerts: []
   - interval: 15s
     input_series:
-      - series: 'up{job="pfc-web",instance="127.0.0.1:7100",environment="production"}'
+      - series: 'up{job="pfc-web-production",instance="127.0.0.1:7100",environment="production"}'
         values: '1x20 0x10'
-      - series: 'pfc_web_request_errors_total{job="pfc-web",instance="127.0.0.1:7100",environment="production",kind="render"}'
+      - series: 'pfc_web_request_errors_total{job="pfc-web-production",instance="127.0.0.1:7100",environment="production",kind="render"}'
         values: '0+1x20 0x10'
-      - series: 'up{job="pfc-web",instance="127.0.0.1:7101",environment="staging"}'
+      - series: 'up{job="pfc-web-staging",instance="127.0.0.1:7101",environment="staging"}'
         values: '1x30'
-      - series: 'pfc_web_request_errors_total{job="pfc-web",instance="127.0.0.1:7101",environment="staging",kind="render"}'
+      - series: 'pfc_web_request_errors_total{job="pfc-web-staging",instance="127.0.0.1:7101",environment="staging",kind="render"}'
         values: '0+2x30'
     alert_rule_test:
       - eval_time: 5m
         alertname: PfcWebErrors
         exp_alerts:
           - exp_labels:
-              job: pfc-web
+              job: pfc-web-production
               instance: '127.0.0.1:7100'
               environment: production
               severity: warning
@@ -54,5 +54,18 @@ tests:
               summary: 'PFC production server errors'
               description: 'PFC web 127.0.0.1:7100 recorded approximately five or more server errors in five minutes.'
       - eval_time: 6m
+        alertname: PfcWebErrors
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'up{job="pfc-web-production",instance="127.0.0.1:7100",environment="production",monitoring="continuous"}'
+        values: '1x24'
+      - series: 'pfc_web_ready{job="pfc-web-production",instance="127.0.0.1:7100",environment="production",monitoring="continuous"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PfcWebNotReady
+        exp_alerts: []
+      - eval_time: 5m
         alertname: PfcWebErrors
         exp_alerts: []

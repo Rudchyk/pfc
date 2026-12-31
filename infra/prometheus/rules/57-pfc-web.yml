@@ -3,9 +3,9 @@ groups:
     rules:
       - alert: PfcWebNotReady
         expr: |
-          (pfc_web_ready{job="pfc-web",environment="production"} == 0)
+          (pfc_web_ready{job="pfc-web-production",environment="production"} == 0)
           and on(job,instance,environment)
-          (up{job="pfc-web",environment="production"} == 1)
+          (up{job="pfc-web-production",environment="production"} == 1)
         for: 2m
         labels:
           severity: critical
@@ -14,9 +14,9 @@ groups:
           description: 'PFC web {{ $labels.instance }} failed its dependency readiness check.'
       - alert: PfcWebErrors
         expr: |
-          (sum by(job,instance,environment) (increase(pfc_web_request_errors_total{job="pfc-web",environment="production"}[5m])) >= 5)
+          (sum by(job,instance,environment) (increase(pfc_web_request_errors_total{job="pfc-web-production",environment="production"}[5m])) >= 5)
           and on(job,instance,environment)
-          (up{job="pfc-web",environment="production"} == 1)
+          (up{job="pfc-web-production",environment="production"} == 1)
         labels:
           severity: warning
         annotations:
