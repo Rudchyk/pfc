@@ -97,7 +97,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   accepted_prometheus=73e82785e5b3a88ee4af437806dabec76be17d4984c1df5a1423119caa6db46c
   accepted_backup_monitoring=f5dd77efacb3fabbc3b71cc45c517ae85a15ab303d1ba8d5f4cdb6bc755a7e6f
   accepted_lifecycle_fixes=046abd6f0f7e33159bbfc9b68471282ee564934be3bc80b8f5c0cbd77f3f394c
-  accepted_alloy=1c8f2d8a12dd8a3ed74776d21463c63c904ec4cd76e0fb79da950b6f790fe9ec
+  accepted_alloy=2ad9ca4adcc00a5124cc82cf14af462cdd71d07fdf10b97e60958550050e91f6
   if [[ $1 = --upgrade-alloy ]]; then
     [[ $new = "$accepted_alloy" ]] || fail 'Source differs from reviewed Alloy trust anchor'
     [[ $old = "$accepted_lifecycle_fixes" || $old = "$new" ]] || fail 'Expected reviewed lifecycle-fixes trust anchor'
