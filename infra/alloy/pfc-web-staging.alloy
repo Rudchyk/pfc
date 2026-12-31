@@ -1,0 +1,157 @@
+// PFC Web staging: dedicated Nginx combined access and native error logs.
+// The Shared base supplies global logging configuration.
+local.file_match "pfc_web_staging_access" {
+  path_targets = [{
+    "__path__" = "/var/log/nginx/pfc-staging.access.log",
+    "job" = "pfc-web-nginx-access",
+    "environment" = "staging",
+  }]
+}
+loki.source.file "pfc_web_staging_access" {
+  targets = local.file_match.pfc_web_staging_access.targets
+  forward_to = [loki.process.pfc_web_staging_access_privacy.receiver]
+  tail_from_end = true
+}
+loki.process "pfc_web_staging_access_privacy" {
+  forward_to = [loki.write.pfc_web_staging.receiver]
+  // Strict default Nginx combined format; unsupported variants are discarded.
+  // Only capture fields used in the fixed output. Never forward the original line.
+  stage.regex {
+    expression = `^[^ \x00-\x1f\x{FFFD}]+ - [^ \x00-\x1f\x{FFFD}]+ \[(?P<event_time>[0-9]{2}/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/[0-9]{4}:[0-9]{2}:[0-9]{2}:[0-9]{2} [+-](?:[01][0-9]|2[0-3])[0-5][0-9])\] "(?P<method>GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE) (?P<target>/[^"\x00-\x20\\\x{FFFD}]*) HTTP/(?:1\.0|1\.1|2\.0|3\.0)" (?P<status>[1-5][0-9]{2}) (?:0|[1-9][0-9]*) "(?:[^"\\\x00-\x1f\x{FFFD}]|\\x[0-9A-Fa-f]{2})*" "(?:[^"\\\x00-\x1f\x{FFFD}]|\\x[0-9A-Fa-f]{2})*"$`
+  }
+  stage.labels {
+    values = { method = "" }
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-access",method!~"GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE"}`
+    action = "drop"
+    drop_counter_reason = "access_privacy_input"
+  }
+  stage.template {
+    source = "calendar_valid"
+    template = `{{ $t := mustToDate "02/Jan/2006:15:04:05 -0700" .event_time }}{{ if eq ($t.Format "02/Jan/2006:15:04:05 -0700") .event_time }}yes{{ else }}no{{ end }}`
+  }
+  stage.labels {
+    values = { calendar_valid = "" }
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-access",calendar_valid!="yes"}`
+    action = "drop"
+    drop_counter_reason = "access_privacy_timestamp"
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-access",environment!="staging"}`
+    action = "drop"
+    drop_counter_reason = "access_privacy_environment"
+  }
+  stage.timestamp {
+    source = "event_time"
+    format = "02/Jan/2006:15:04:05 -0700"
+    action_on_failure = "skip"
+  }
+  stage.template {
+    source = "route_category"
+    template = `{{ $path := regexReplaceAll "\\?.*$" .target "" }}{{ if eq $path "/" }}home{{ else if regexMatch "^/(api/(health|version|metrics|internal)(/|$)|metrics(/|$))" $path }}technical{{ else if regexMatch "^/api(/|$)" $path }}api{{ else if regexMatch "^/_next(/|$)" $path }}static{{ else }}other{{ end }}`
+  }
+  stage.template {
+    source = "sanitized"
+    template = `{"schema_version":1,"route_category":"{{ .route_category }}","method":"{{ .method }}","status":{{ .status }}}`
+  }
+  stage.output {
+    source = "sanitized"
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-access"} !~ "^\\{\"schema_version\":1,\"route_category\":\"(home|technical|api|static|other)\",\"method\":\"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE)\",\"status\":[1-5][0-9]{2}\\}$"`
+    action = "drop"
+    drop_counter_reason = "access_privacy_output"
+  }
+  stage.label_keep {
+    values = ["job", "environment"]
+  }
+}
+
+// Dedicated error source; never read rotated archives or global error.log.
+local.file_match "pfc_web_staging_error" {
+  path_targets = [{
+    "__path__" = "/var/log/nginx/pfc-staging.error.log",
+    "job" = "pfc-web-nginx-error",
+    "environment" = "staging",
+  }]
+}
+loki.source.file "pfc_web_staging_error" {
+  targets = local.file_match.pfc_web_staging_error.targets
+  forward_to = [loki.process.pfc_web_staging_error_privacy.receiver]
+  tail_from_end = true
+}
+loki.process "pfc_web_staging_error_privacy" {
+  forward_to = [loki.write.pfc_web_staging.receiver]
+  stage.regex {
+    expression = `^(?P<event_time>[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}) \[(?P<severity>error|crit|alert|emerg)\] [0-9]+#[0-9]+: (?:\*[0-9]+ )?(?P<message>[^\x00-\x1f\x{FFFD}]+)$`
+  }
+  stage.labels {
+    values = { severity = "" }
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-error",severity!~"error|crit|alert|emerg"}`
+    action = "drop"
+    drop_counter_reason = "error_privacy_input"
+  }
+  stage.template {
+    source = "calendar_valid"
+    template = `{{ $t := mustToDate "2006/01/02 15:04:05" .event_time }}{{ if eq ($t.Format "2006/01/02 15:04:05") .event_time }}yes{{ else }}no{{ end }}`
+  }
+  stage.labels {
+    values = { calendar_valid = "" }
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-error",calendar_valid!="yes"}`
+    action = "drop"
+    drop_counter_reason = "error_privacy_timestamp"
+  }
+  stage.template {
+    source = "category"
+    template = `{{ if regexMatch "^access forbidden by rule, client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}access_denied{{ else if regexMatch "^limiting connections by zone \"[^\"]+\", client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}connection_limit{{ else if regexMatch "^limiting requests, excess: [0-9]+[.][0-9]+ by zone \"[^\"]+\", client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}rate_limit{{ else if regexMatch "^client intended to send too large body: [0-9]+ bytes, client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}client_body_size{{ else if regexMatch "^client prematurely closed connection, client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}client_closed{{ else if regexMatch "^upstream timed out [(][0-9]+: [^()]+[)] while (connecting to upstream|reading response header from upstream|reading upstream|sending request to upstream), client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}upstream_timeout{{ else if regexMatch "^connect[(][)] failed [(][0-9]+: [^()]+[)] while connecting to upstream, client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}upstream_connection{{ else if regexMatch "^upstream prematurely closed connection while (reading response header from upstream|reading upstream), client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}upstream_closed{{ else if regexMatch "^recv[(][)] failed [(][0-9]+: Connection reset by peer[)] while (reading response header from upstream|reading upstream), client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}upstream_reset{{ else if regexMatch "^no live upstreams while connecting to upstream, client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}upstream_unavailable{{ else if regexMatch "^upstream sent invalid header: [^,]+ while reading response header from upstream, client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}upstream_invalid_header{{ else if regexMatch "^upstream sent too big header while reading response header from upstream, client: [^, ]+, server: [^,]*, request: \"[^\"]*\"(, upstream: \"[^\"]*\")?(, host: \"[^\"]*\")?(, referrer: \"[^\"]*\")?$" .message }}upstream_header_size{{ else }}unknown{{ end }}`
+  }
+  stage.labels {
+    values = { category = "" }
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-error",category!~"access_denied|connection_limit|rate_limit|client_body_size|client_closed|upstream_timeout|upstream_connection|upstream_closed|upstream_reset|upstream_unavailable|upstream_invalid_header|upstream_header_size"}`
+    action = "drop"
+    drop_counter_reason = "error_privacy_category"
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-error",environment!="staging"}`
+    action = "drop"
+    drop_counter_reason = "error_privacy_environment"
+  }
+  // Nginx emits local wall time. Verify host timezone matches Alloy before deployment.
+  stage.timestamp {
+    source = "event_time"
+    format = "2006/01/02 15:04:05"
+    location = "Local"
+    action_on_failure = "skip"
+  }
+  stage.template {
+    source = "sanitized"
+    template = `{"schema_version":1,"severity":"{{ .severity }}","category":"{{ .category }}"}`
+  }
+  stage.output {
+    source = "sanitized"
+  }
+  stage.match {
+    selector = `{job="pfc-web-nginx-error"} !~ "^\\{\"schema_version\":1,\"severity\":\"(error|crit|alert|emerg)\",\"category\":\"(access_denied|connection_limit|rate_limit|client_body_size|client_closed|upstream_timeout|upstream_connection|upstream_closed|upstream_reset|upstream_unavailable|upstream_invalid_header|upstream_header_size)\"\\}$"`
+    action = "drop"
+    drop_counter_reason = "error_privacy_output"
+  }
+  stage.label_keep {
+    values = ["job", "environment"]
+  }
+}
+
+// The concrete reference shares one loopback Loki on the same host.
+loki.write "pfc_web_staging" {
+  endpoint {
+    url = "http://127.0.0.1:3100/loki/api/v1/push"
+  }
+}

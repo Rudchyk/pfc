@@ -251,6 +251,10 @@ curl -fsS http://127.0.0.1:3017/api/metrics | promtool check metrics
 
 Моніторинг production-бекапів (#103) має незалежний scope `backup-monitoring`: PFC володіє oneshot/timer, textfile-метриками та alert rules; наявні Shared Prometheus і Node Exporter лише підхоплюють файли. Порядок доставки, перевірки та видалення — у [backup monitoring runbook](docs/runbooks/server-backup-monitoring.md).
 
+### Референс централізованих логів Web (#124)
+
+Окремі `infra/alloy/pfc-web-production.alloy` та `infra/alloy/pfc-web-staging.alloy` описують privacy-safe збір існуючих Nginx access/error logs для Shared Alloy/Loki. Це опційна референсна конфігурація, не встановлення collector або активація середовища. Передумови, контракт даних, ізольовані тести та окремі release gates: [server Alloy runbook](docs/runbooks/server-alloy.md).
+
 ### Серверні середовища: systemd service Web
 
 План: [Production Infrastructure Implementation Plan](docs/plans/production.md). Systemd запускає готовий Linux-артефакт, не створює реліз і не встановлює залежності. Це референсний unit для staging та production; автоматизовані доставка, активація, rollback та встановлення інфраструктури — окремі механізми (#54, #66; колишня #55).
