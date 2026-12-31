@@ -253,7 +253,7 @@ curl -fsS http://127.0.0.1:3017/api/metrics | promtool check metrics
 
 ### Референс централізованих логів Web (#124)
 
-Окремі `infra/alloy/pfc-web-production.alloy` та `infra/alloy/pfc-web-staging.alloy` описують privacy-safe збір існуючих Nginx access/error logs для Shared Alloy/Loki. Це опційна референсна конфігурація, не встановлення collector або активація середовища. Передумови, контракт даних, ізольовані тести та окремі release gates: [server Alloy runbook](docs/runbooks/server-alloy.md).
+Окремі `infra/alloy/pfc-web-production.alloy` та `infra/alloy/pfc-web-staging.alloy` описують privacy-safe збір існуючих Nginx access/error logs для Shared Alloy/Loki. Це опційна референсна конфігурація, не встановлення collector або активація середовища. #126 додає незалежний `pfc-infra --scope=alloy --environment=staging|production` lifecycle через чинний `pnpm deliver:infra`: підготовка конфігурації, окрема активація, disable, rollback і recovery. Staging перевіряє ту саму реалізацію, яку надалі використовує production; жоден collector, peer або application release не встановлюється автоматично. Передумови, контракт даних, ізольовані тести та окремі release gates: [server Alloy runbook](docs/runbooks/server-alloy.md).
 
 ### Серверні середовища: systemd service Web
 

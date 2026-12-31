@@ -189,3 +189,15 @@ sudo pfc-infra status --scope=prometheus --environment=production
 ```
 
 This path pins the baseline and candidate trust-anchor SHA-256 values, acquires the global infra lock, refuses pending operations and unsafe paths, and atomically replaces only the trusted anchor. Repeating it with the same verified candidate is safe. It does not initialize absent environment/component directories, modify installed revisions, services, Web pointers, databases or live configuration. Existing historical upgrade modes retain their original eligibility requirements. A clean absent scope has `revision: null`, `drift: false`, `pending: null` and exit 0; do not interpret drift or pending recovery as absence. The commands above are verification after separate approval, not permission to deploy or reload anything.
+
+## Alloy extension (#126)
+
+The independent `alloy` scope requires explicit `--environment=staging|production`.
+It reuses the committed infrastructure artifact, trusted manifest, protected
+revision store, preview/status, rollback and recovery. First extend an existing
+accepted #110.7 anchor with the reviewed `--upgrade-alloy` path; existing
+environments are not initialized by the upgrade. The selected Alloy scope
+creates its own revision store only on approved first install. Neither a
+preview nor an installer apply implicitly reloads the shared collector.
+See the [server Alloy runbook](server-alloy.md) for shared lock, pending
+activation/recovery, exact owner approval gates and staging acceptance.

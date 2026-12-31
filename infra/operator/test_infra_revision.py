@@ -23,15 +23,19 @@ infra = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(infra)
 
 
-def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False, pre_monitor=False, combined=False):
+def bundle(revision, value, extra=None, tamper=False, legacy=False, apex=False, pre_backup=False, pre_prometheus=False, pre_monitor=False, combined=False, pre_alloy=False, omit_alloy=None):
   release = "2026-12-08T00-00-00-000Z_" + revision[:12]
   mappings = (infra.LEGACY_MAPPINGS if legacy else
               infra.NGINX_MAPPINGS if pre_backup else
               infra.BACKUP_MAPPINGS if pre_prometheus else
               infra.PROMETHEUS_MAPPINGS if pre_monitor else
               infra.COMBINED_MONITOR_MAPPINGS if combined else
-              infra.MAPPINGS)
+              infra.SPLIT_MONITOR_MAPPINGS if pre_alloy else infra.MAPPINGS)
+  if omit_alloy:
+    mappings = [item for item in mappings if item[0] != omit_alloy]
   files = {name: (name + value).encode() for name, _, _, _ in mappings}
+  if any(source in files for source, _, _, _ in infra.ALLOY_MAPPINGS):
+    files["infra/operator/infra-revision.py"] += b"\nALLOY_MAPPINGS = []\n"
   if not legacy:
     if pre_backup or pre_prometheus or pre_monitor or combined:
       hosts = ("viking-r.pp.ua",) if apex else infra.NGINX_HOSTS
@@ -1222,11 +1226,12 @@ class LifecycleAnchorUpgradeTest(unittest.TestCase):
     source_dir = Path(__file__).resolve().parent
     source = (source_dir / "infra-revision.py").read_bytes().replace(b"\r\n", b"\n")
     script = (source_dir / "install.sh").read_text()
-    pinned = re.search(r"accepted_lifecycle_fixes=([0-9a-f]{64})", script)
+    pinned = re.search(r"accepted_alloy=([0-9a-f]{64})", script)
     self.assertIsNotNone(pinned)
     self.assertEqual(infra.sha(source), pinned.group(1))
+    self.assertIn("accepted_lifecycle_fixes=046abd6f0f7e33159bbfc9b68471282ee564934be3bc80b8f5c0cbd77f3f394c", script)
     old = b"# synthetic previously accepted anchor\n"
-    for case in ("staging-only", "production-only", "dual", "pending", "unknown", "unsafe", "bad-source"):
+    for case in ("staging-only", "production-only", "dual", "pending", "alloy-pending", "unknown", "unsafe", "bad-source", "old-upgrade"):
       with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         host = root / "host"
@@ -1244,6 +1249,10 @@ class LifecycleAnchorUpgradeTest(unittest.TestCase):
         stage = host / "srv/pfc/staging/infra/nginx"
         if case == "pending":
           local_write(stage / "pending.json", b"fixture", 0o600)
+        if case == "alloy-pending":
+          scope = host / "srv/pfc/staging/infra/alloy"
+          scope.mkdir()
+          local_write(scope / "pending.json", b"fixture", 0o600)
         if case == "unsafe":
           stage.chmod(0o777)
 
@@ -1251,7 +1260,7 @@ class LifecycleAnchorUpgradeTest(unittest.TestCase):
         # root/hostname/ownership emulation. Real shell, checksum, flock,
         # mode, symlink, nlink and atomic rename behavior are exercised.
         fixture = re.sub(r"/usr/local|/srv\b|/run\b|/etc\b|/usr(?=\s)", lambda match: str(host) + match.group(), script)
-        fixture = re.sub(r"baseline_lifecycle=[0-9a-f]{64}", "baseline_lifecycle=" + infra.sha(old), fixture)
+        fixture = re.sub(r"accepted_lifecycle_fixes=[0-9a-f]{64}", "accepted_lifecycle_fixes=" + infra.sha(old), fixture)
         fixture = fixture.replace("[[ $EUID = 0 ]]", "[[ 0 = 0 ]]").replace("$(hostname)", "shared")
         fixture = fixture.replace("install -o root -g root -m", "install -m")
         fixture = fixture.replace("umask 022\n", """umask 022
@@ -1270,12 +1279,12 @@ stat() {
         installer.write_text(fixture)
         before = {str(path.relative_to(host)): path.read_bytes()
                   for path in (host / "srv/pfc").rglob("*.json")}
-        result = subprocess.run(["/bin/bash", str(installer), "--upgrade-lifecycle-fixes"],
+        result = subprocess.run(["/bin/bash", str(installer), "--upgrade-lifecycle-fixes" if case == "old-upgrade" else "--upgrade-alloy"],
                                 capture_output=True, text=True, timeout=15)
         if case in ("staging-only", "production-only", "dual"):
           self.assertEqual(result.returncode, 0, result.stderr)
           self.assertEqual(anchor.read_bytes(), source)
-          repeated = subprocess.run(["/bin/bash", str(installer), "--upgrade-lifecycle-fixes"],
+          repeated = subprocess.run(["/bin/bash", str(installer), "--upgrade-alloy"],
                                     capture_output=True, text=True, timeout=15)
           self.assertEqual(repeated.returncode, 0, repeated.stderr)
           self.assertEqual(anchor.read_bytes(), source)
@@ -1287,6 +1296,450 @@ stat() {
                           for path in (host / "srv/pfc").rglob("*.json")}, before)
         for env in envs:
           self.assertFalse((host / "srv/pfc" / env / "infra/prometheus").exists())
+
+
+class AlloyLifecycleTest(unittest.TestCase):
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    self.base = self.root / "pfc"
+    self.directory = self.root / "conf.d"
+    self.directory.mkdir(mode=0o750)
+    self.directory.chmod(0o750)
+    self.gid = os.getgid()
+    local_write(self.directory / "00-base.alloy", b'logging { level = "info" }\n', 0o640)
+    local_write(self.directory / "toyswap-staging.alloy", b"synthetic peer", 0o640)
+    self.read = infra.read_protected
+    self.real_write = infra.write_atomic
+    self.calls = []
+    self.wrong_owner = set()
+    self.wrong_group = set()
+    self.bad_live = False
+
+    # Exercise the real file guards and atomic writer with real modes/links.
+    # Only root ownership is emulated in this unprivileged test process.
+    actual_lstat = Path.lstat
+    def owned(path):
+      info = actual_lstat(path)
+      return types.SimpleNamespace(st_mode=info.st_mode, st_nlink=info.st_nlink,
+                                   st_size=info.st_size, st_uid=999 if path in self.wrong_owner else 0,
+                                   st_gid=999 if path in self.wrong_group else self.gid if path.parent == self.directory or path == self.directory else 0)
+    for mock in [patch.object(infra.engine, "protected_dir"),
+                 patch.object(Path, "lstat", owned),
+                 patch.object(infra.os, "fchown")]:
+      mock.start()
+      self.addCleanup(mock.stop)
+    self.addCleanup(self.make_writable)
+
+  def make_writable(self):
+    for path in self.root.rglob("*"):
+      if path.is_dir():
+        path.chmod(0o700)
+
+  def manager(self, env, installed=True):
+    parent = self.base / env / "infra"
+    if installed:
+      parent.mkdir(parents=True, exist_ok=True)
+    def validate(snapshot, gid):
+      self.calls.append(("validate", sorted(snapshot)))
+      infra.require(gid == self.gid and not any(b"invalid" in item for item in snapshot.values()), "Invalid candidate")
+    def live(directory):
+      self.calls.append(("live", directory))
+      infra.require(not self.bad_live, "Invalid live Alloy configuration")
+    def sources(selected, base):
+      self.calls.append(("source", selected))
+      infra.require((base / selected / "infra").is_dir(), "Selected Web not installed")
+    def reload(directory):
+      self.calls.append(("reload", directory))
+    def write(path, data, mode, **kwargs):
+      if path.parent == self.directory:
+        self.assertEqual(kwargs, {"gid": self.gid, "staging_dir": self.directory.parent})
+      self.real_write(path, data, mode, **kwargs)
+    return infra.AlloyRevisions(parent / "alloy", "alloy-" + env, directory=self.directory,
+                                gid=self.gid, validate=validate, live=live, sources=sources, reload=reload,
+                                write=write)
+
+  def install(self, mgr, revision="a", value="one", check=False, pre_alloy=False):
+    meta, data = bundle(revision * 40, value, pre_alloy=pre_alloy)
+    return mgr.install(meta, data, infra.parse_bundle(data, meta), check)
+
+  def reloads(self):
+    return sum(call[0] == "reload" for call in self.calls)
+
+  def test_symmetric_first_install_upgrade_disable_rollback_and_absent_peer(self):
+    for env in ("staging", "production"):
+      with self.subTest(env=env):
+        # Each case has an empty independent fixture state.
+        mgr = self.manager(env)
+        peer = "production" if env == "staging" else "staging"
+        peer_bytes = (self.directory / "toyswap-staging.alloy").read_bytes()
+        before_reload = self.reloads()
+        self.assertFalse(mgr.status()["drift"])
+        self.assertFalse(mgr.root.exists())
+        self.assertEqual(self.install(mgr, check=True)["changed"], [str(mgr.target)])
+        self.assertFalse(mgr.root.exists())
+        self.assertFalse(mgr.target.exists())
+        self.assertEqual(self.install(mgr)["status"], "prepared")
+        self.assertIsNone(mgr.active())
+        self.assertEqual(mgr.status()["onDiskRevision"], "a" * 40)
+        self.assertEqual(mgr.status()["pending"]["phase"], "prepared")
+        self.assertEqual(self.reloads(), before_reload)
+        mgr.activate()
+        self.assertEqual(mgr.active(), "a" * 40)
+        self.assertFalse(mgr.pending.exists())
+        self.assertFalse(mgr.status()["effectiveRevisionVerified"])
+        self.assertEqual(self.install(mgr)["status"], "unchanged")
+        self.install(mgr, "b", "two")
+        mgr.activate()
+        self.assertEqual(mgr.active(), "b" * 40)
+        self.assertEqual(mgr.rollback("a" * 40, True)["status"], "planned")
+        self.assertFalse(mgr.pending.exists())
+        mgr.rollback("a" * 40, False)
+        self.assertEqual(mgr.active(), "b" * 40)
+        mgr.activate()
+        self.assertEqual(mgr.active(), "a" * 40)
+        self.assertTrue(mgr.disable(True)["alloyReloadRequired"])
+        self.assertTrue(mgr.target.exists())
+        mgr.disable(False)
+        self.assertFalse(mgr.target.exists())
+        self.assertEqual(mgr.active(), "a" * 40)
+        mgr.activate()
+        self.assertIsNone(mgr.active())
+        self.assertFalse(mgr.pending.exists())
+        self.assertEqual(mgr.disable(False)["status"], "unchanged")
+        self.assertEqual(self.reloads() - before_reload, 4)
+        self.assertEqual((self.directory / "toyswap-staging.alloy").read_bytes(), peer_bytes)
+        self.assertFalse((self.base / peer).exists())
+        self.assertEqual(mgr.rollback("a" * 40, False)["status"], "prepared")
+        mgr.activate()
+        mgr.disable(False)
+        mgr.activate()
+        # Remove only disposable test fixture directories before other case.
+        import shutil
+        self.make_writable()
+        shutil.rmtree(self.base / env)
+        self.directory.chmod(0o750)
+
+  def test_dual_environment_pending_gate_and_preserves_peer(self):
+    stage, prod = self.manager("staging"), self.manager("production")
+    self.install(stage)
+    self.assertEqual(prod.status()["pending"], {"peerPending": True})
+    with self.assertRaisesRegex(infra.engine.Refusal, "Pending"):
+      self.install(prod)
+    with self.assertRaisesRegex(infra.engine.Refusal, "peer"):
+      prod.activate()
+    stage.activate()
+    self.install(prod)
+    prod.activate()
+    before = prod.target.read_bytes()
+    stage.disable(False)
+    stage.activate()
+    self.assertEqual(prod.target.read_bytes(), before)
+    self.assertEqual(prod.active(), "a" * 40)
+    self.assertEqual(prod.status()["pending"], None)
+
+  def test_rejects_partial_archive_legacy_and_drift_without_writes(self):
+    mgr = self.manager("staging")
+    with self.assertRaisesRegex(infra.engine.Refusal, "predates"):
+      self.install(mgr, pre_alloy=True)
+    meta, data = bundle("b" * 40, "one", omit_alloy=infra.ALLOY_MAPPINGS[1][0])
+    with self.assertRaisesRegex(infra.engine.Refusal, "Missing"):
+      infra.parse_bundle(data, meta)
+    meta, data = bundle("b" * 40, "one")
+    with self.assertRaisesRegex(infra.engine.Refusal, "checksum"):
+      infra.parse_bundle(data + b"x", meta)
+    with self.assertRaisesRegex(infra.engine.Refusal, "Invalid candidate"):
+      self.install(mgr, value="invalid")
+    self.assertFalse(mgr.root.exists())
+    local_write(mgr.target, b"unmanaged", 0o640)
+    with self.assertRaisesRegex(infra.engine.Refusal, "Unmanaged"):
+      self.install(mgr)
+    self.assertEqual(mgr.target.read_bytes(), b"unmanaged")
+    self.assertFalse(mgr.root.exists())
+    mgr.target.unlink()
+    self.install(mgr)
+    mgr.activate()
+    before = mgr.target.read_bytes()
+    local_write(mgr.target, b"manual drift", 0o640)
+    self.assertTrue(mgr.status()["drift"])
+    with self.assertRaisesRegex(infra.engine.Refusal, "drift"):
+      mgr.disable(False)
+    self.assertEqual(mgr.target.read_bytes(), b"manual drift")
+    local_write(mgr.target, before, 0o640)
+    self.assertFalse(mgr.status()["drift"])
+
+  def test_peer_ownership_modes_and_unsafe_entries(self):
+    mgr = self.manager("staging")
+    peer = self.directory / "toyswap-staging.alloy"
+    for invalid in ("symlink", "hardlink", "wrong-mode", "wrong-owner", "wrong-group", "directory", "extra"):
+      with self.subTest(invalid=invalid):
+        probe = self.directory / ("unknown.txt" if invalid == "extra" else "probe.alloy")
+        if invalid == "symlink":
+          probe.symlink_to(peer)
+        elif invalid == "hardlink":
+          os.link(peer, probe)
+        elif invalid == "directory":
+          probe.mkdir()
+        else:
+          local_write(probe, b"fixture", 0o644 if invalid == "wrong-mode" else 0o640)
+          if invalid == "wrong-owner":
+            self.wrong_owner.add(probe)
+          if invalid == "wrong-group":
+            self.wrong_group.add(probe)
+        with self.assertRaises(infra.engine.Refusal):
+          self.install(mgr)
+        self.assertFalse(mgr.root.exists())
+        self.assertFalse(mgr.target.exists())
+        if invalid == "directory":
+          probe.rmdir()
+        else:
+          probe.unlink()
+        self.wrong_owner.discard(probe)
+        self.wrong_group.discard(probe)
+
+  def test_interrupted_publish_and_explicit_rollback_activation(self):
+    mgr = self.manager("staging")
+    write = mgr.write
+    def interrupted(path, data, mode, **kwargs):
+      write(path, data, mode, **kwargs)
+      if path == mgr.target:
+        raise KeyboardInterrupt("simulated process death after publication")
+    mgr.write = interrupted
+    with self.assertRaises(KeyboardInterrupt):
+      self.install(mgr)
+    mgr.write = write
+    self.assertEqual(mgr.record()["phase"], "publishing")
+    self.assertTrue(mgr.target.exists())
+    self.assertEqual(mgr.status()["onDiskRevision"], "a" * 40)
+    with self.assertRaisesRegex(infra.engine.Refusal, "recover"):
+      mgr.activate()
+    mgr.recover()
+    self.assertFalse(mgr.target.exists())
+    self.assertEqual(mgr.record()["phase"], "rollback-prepared")
+    self.assertEqual(mgr.recover()["status"], "rollback-prepared")
+    self.assertEqual(self.reloads(), 0)
+    mgr.activate()
+    self.assertFalse(mgr.pending.exists())
+    self.assertIsNone(mgr.active())
+    self.assertEqual(self.reloads(), 1)
+
+  def test_activation_failure_restores_only_own_and_needs_approval(self):
+    mgr = self.manager("production")
+    self.install(mgr)
+    mgr.activate()
+    before = mgr.target.read_bytes()
+    peer = self.directory / "toyswap-staging.alloy"
+    peer_before = peer.read_bytes()
+    self.install(mgr, "b", "two")
+    reload = mgr.reload
+    def failure(directory):
+      reload(directory)
+      raise infra.engine.Refusal("Reload failed")
+    mgr.reload = failure
+    with self.assertRaisesRegex(infra.engine.Refusal, "Reload failed"):
+      mgr.activate()
+    self.assertEqual(self.reloads(), 2)
+    self.assertEqual(mgr.target.read_bytes(), before)
+    self.assertEqual(mgr.active(), "a" * 40)
+    self.assertEqual(mgr.record()["phase"], "rollback-prepared")
+    self.assertEqual(peer.read_bytes(), peer_before)
+    with self.assertRaisesRegex(infra.engine.Refusal, "Pending"):
+      mgr.disable(False)
+    mgr.reload = reload
+    mgr.activate()
+    self.assertEqual(self.reloads(), 3)
+    self.assertFalse(mgr.pending.exists())
+    self.assertEqual(mgr.active(), "a" * 40)
+
+  def test_peer_drift_blocks_activation_and_recovery_without_overwrite(self):
+    mgr = self.manager("production")
+    self.install(mgr)
+    owned = mgr.target.read_bytes()
+    peer = self.directory / "toyswap-staging.alloy"
+    previous = peer.read_bytes()
+    local_write(peer, b"changed peer", 0o640)
+    with self.assertRaisesRegex(infra.engine.Refusal, "drift"):
+      mgr.activate()
+    with self.assertRaisesRegex(infra.engine.Refusal, "drift"):
+      mgr.recover()
+    self.assertEqual(mgr.target.read_bytes(), owned)
+    self.assertEqual(peer.read_bytes(), b"changed peer")
+    self.assertEqual(self.reloads(), 0)
+    local_write(peer, previous, 0o640)
+    mgr.activate()
+    self.assertEqual(self.reloads(), 1)
+
+  def test_post_publish_validation_failure_restores_without_reloading(self):
+    mgr = self.manager("staging")
+    self.install(mgr)
+    mgr.activate()
+    before = mgr.target.read_bytes()
+    live = mgr.live
+    def invalid_live(directory):
+      live(directory)
+      if mgr.target.read_bytes() != before:
+        raise infra.engine.Refusal("Actual combined validation failed")
+    mgr.live = invalid_live
+    with self.assertRaisesRegex(infra.engine.Refusal, "Actual combined"):
+      self.install(mgr, "b", "two")
+    self.assertEqual(mgr.target.read_bytes(), before)
+    self.assertEqual(mgr.record()["phase"], "rollback-prepared")
+    self.assertEqual(self.reloads(), 1)
+    mgr.activate()
+    self.assertEqual(self.reloads(), 2)
+    self.assertIsNone(mgr.status()["pending"])
+
+  def test_interruption_before_publish_and_absent_selected_preview(self):
+    mgr = self.manager("staging", installed=False)
+    with self.assertRaisesRegex(infra.engine.Refusal, "not installed"):
+      self.install(mgr, check=True)
+    self.assertFalse(mgr.root.exists())
+    self.assertFalse((self.base / "staging").exists())
+    mgr = self.manager("staging")
+    write = mgr.write
+    def interrupted(path, data, mode, **kwargs):
+      write(path, data, mode, **kwargs)
+      if path == mgr.pending:
+        raise KeyboardInterrupt("after durable intent before fragment write")
+    mgr.write = interrupted
+    with self.assertRaises(KeyboardInterrupt):
+      self.install(mgr)
+    mgr.write = write
+    self.assertFalse(mgr.target.exists())
+    self.assertEqual(mgr.record()["phase"], "publishing")
+    mgr.recover()
+    mgr.activate()
+    self.assertIsNone(mgr.active())
+    self.assertEqual(self.reloads(), 1)
+
+  def test_interruption_after_ack_before_pointer_and_invalid_pending(self):
+    mgr = self.manager("staging")
+    self.install(mgr)
+    write = mgr.write
+    def interrupted(path, data, mode, **kwargs):
+      write(path, data, mode, **kwargs)
+      if path == mgr.current:
+        raise KeyboardInterrupt("after current pointer")
+    mgr.write = interrupted
+    with self.assertRaises(KeyboardInterrupt):
+      mgr.activate()
+    mgr.write = write
+    self.assertEqual(mgr.active(), "a" * 40)
+    self.assertEqual(mgr.record()["phase"], "activating")
+    record = mgr.pending.read_bytes()
+    local_write(mgr.pending, b'{"phase":"prepared"}', 0o600)
+    with self.assertRaisesRegex(infra.engine.Refusal, "Invalid Alloy pending"):
+      mgr.recover()
+    local_write(mgr.pending, record, 0o600)
+    mgr.recover()
+    self.assertFalse(mgr.target.exists())
+    self.assertEqual(self.reloads(), 1)
+    mgr.activate()
+    self.assertIsNone(mgr.active())
+    self.assertEqual(self.reloads(), 2)
+
+
+class AlloyNativeValidationTest(unittest.TestCase):
+  def test_native_prospective_valid_invalid_and_duplicate(self):
+    binary = os.environ.get("ALLOY_BIN")
+    if not binary:
+      self.skipTest("Use the verified ALLOY_BIN for native full-directory validation")
+    self.assertIn("version v1.23.0 ", subprocess.check_output([binary, "--version"], text=True))
+    root = Path(__file__).resolve().parents[1] / "alloy"
+    snapshot = {"00-base.alloy": b'logging { level = "info" }\n'}
+    for env in ("staging", "production"):
+      name = f"pfc-web-{env}.alloy"
+      snapshot[name] = (root / name).read_bytes()
+    shared = os.environ.get("SHARED_ALLOY_FRAGMENT")
+    if shared:
+      snapshot["toyswap-staging.alloy"] = Path(shared).read_bytes()
+    seen = []
+    def validate(directory):
+      seen.append({path.name: path.read_bytes() for path in directory.iterdir()})
+      self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o750)
+      self.assertTrue(all(stat.S_IMODE(path.stat().st_mode) == 0o640 for path in directory.iterdir()))
+      result = subprocess.run([binary, "validate", str(directory)], cwd="/", capture_output=True, timeout=30)
+      infra.require(result.returncode == 0, "Native Alloy validation refused invalid snapshot")
+    # Emulate root chown only. Run real pinned Alloy on the exact temporary
+    # prospective directory; no collector service or source files are opened.
+    with patch.object(infra.os, "chown"), patch.object(infra, "validate_alloy_directory", validate):
+      infra.validate_alloy_prospective(snapshot, os.getgid())
+      self.assertEqual(seen[-1], snapshot)
+      with self.assertRaisesRegex(infra.engine.Refusal, "Native Alloy"):
+        infra.validate_alloy_prospective({**snapshot, "invalid.alloy": b"} invalid !!!"}, os.getgid())
+      with self.assertRaisesRegex(infra.engine.Refusal, "Native Alloy"):
+        infra.validate_alloy_prospective({**snapshot, "duplicate.alloy": snapshot["pfc-web-staging.alloy"]}, os.getgid())
+
+  def test_root_and_collector_validation_commands_are_distinct(self):
+    info = types.SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
+    with patch.object(infra.engine, "protected_dir"), patch.object(Path, "lstat", return_value=info), \
+         patch.object(infra.engine, "command", return_value="alloy, version v1.23.0 (branch: HEAD)"), \
+         patch.object(infra.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
+      infra.validate_alloy_directory(Path("/approved/fixture"))
+      self.assertEqual(run.call_args_list[0].args[0], [infra.ALLOY, "validate", "/approved/fixture"])
+      self.assertEqual(run.call_args_list[1].args[0], ["/usr/sbin/runuser", "-u", "alloy", "--", infra.ALLOY, "validate", "/approved/fixture"])
+      self.assertTrue(all(call.kwargs["cwd"] == "/" for call in run.call_args_list))
+
+
+class AlloyCliTest(unittest.TestCase):
+  def test_explicit_host_and_nonmutating_preview_lock_selection(self):
+    with patch.object(infra.socket, "gethostname", return_value="not-shared"), \
+         patch.object(infra.engine, "verify_platform") as verify:
+      with self.assertRaisesRegex(infra.engine.Refusal, "host"):
+        infra.verify_infra_host("alloy-staging", "install")
+      verify.assert_not_called()
+    for scope_args in (["--scope=alloy-staging"], ["--scope=alloy", "--environment=production"]):
+      for action, args in (("status", []), ("disable", ["--check"])):
+        with patch.object(sys, "argv", ["pfc-infra", action, *scope_args, *args]), \
+             patch.object(infra, "verify_infra_host"), \
+             patch.object(infra, "status_locks", return_value=contextlib.nullcontext()) as read_lock, \
+             patch.object(infra, "operation_locks") as mutating_lock, \
+             patch.object(infra, "AlloyRevisions") as manager, \
+             contextlib.redirect_stdout(io.StringIO()):
+          manager.return_value.status.return_value = {"drift": False, "pending": None}
+          manager.return_value.disable.return_value = {"status": "planned"}
+          self.assertEqual(infra.main(), 0)
+          read_lock.assert_called_once()
+          mutating_lock.assert_not_called()
+
+  def test_shared_locks_are_nonmutating_on_preview_and_exclusive_on_apply(self):
+    with tempfile.TemporaryDirectory() as temp:
+      root = Path(temp)
+      infra_lock, alloy_lock = root / "infra.lock", root / "alloy.lock"
+      real_fstat = os.fstat
+      def root_fstat(fd):
+        actual = real_fstat(fd)
+        return types.SimpleNamespace(st_mode=actual.st_mode, st_uid=0, st_gid=0, st_nlink=actual.st_nlink)
+      with patch.object(infra, "INFRA_LOCK", infra_lock), patch.object(infra, "ALLOY_LOCK", alloy_lock), \
+           patch.object(infra.engine, "protected_dir"), patch.object(infra.os, "fstat", root_fstat), \
+           patch.object(infra.commands, "lock") as db, patch.object(infra.engine, "Deployment") as web:
+        with infra.status_locks("alloy-staging"):
+          self.assertFalse(infra_lock.exists() or alloy_lock.exists())
+        with infra.operation_locks("alloy-production", True):
+          self.assertTrue(infra_lock.exists() and alloy_lock.exists())
+          with self.assertRaises(BlockingIOError):
+            with infra.status_locks("alloy-staging"):
+              self.fail("Preview bypassed active writer")
+          with self.assertRaises(BlockingIOError):
+            with infra.operation_locks("alloy-staging", True):
+              self.fail("Peer bypassed active writer")
+        with infra.status_locks("alloy-staging"):
+          self.assertTrue(infra_lock.exists() and alloy_lock.exists())
+        db.assert_not_called()
+        web.assert_not_called()
+
+  def test_reload_is_one_private_post_and_checks_pid(self):
+    with patch.object(infra, "alloy_service_identity", side_effect=["100", "100"]) as identity, \
+         patch.object(infra, "alloy_request") as request:
+      infra.reload_alloy(infra.ALLOY_DIR)
+      self.assertEqual(identity.call_count, 2)
+      request.assert_called_once_with("POST", "/-/reload")
+    with patch.object(infra, "alloy_service_identity", side_effect=["100", "101"]), \
+         patch.object(infra, "alloy_request"):
+      with self.assertRaisesRegex(infra.engine.Refusal, "process changed"):
+        infra.reload_alloy(infra.ALLOY_DIR)
+
 
 
 if __name__ == "__main__":

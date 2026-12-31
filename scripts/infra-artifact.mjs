@@ -132,6 +132,16 @@ const backupMonitoringMappings = [
   ['infra/prometheus/tests/pfc-backup.test.yml', 'bootstrap', null, '0644'],
 ];
 
+// #126 is the first revision that publishes the reference files. Older
+// commits may contain both reference fragments but their original manifest
+// excluded them. Preserve the historical shape for explicit old revisions.
+const alloyMappings = ['staging', 'production'].map((env) => [
+  'infra/alloy/pfc-web-' + env + '.alloy',
+  'alloy-' + env,
+  '/etc/alloy/conf.d/pfc-web-' + env + '.alloy',
+  '0640',
+]);
+
 function git(root, args) {
   const result = spawnSync('git', args, {
     cwd: root,
@@ -192,12 +202,31 @@ export function buildInfraArtifact(root, requested) {
     (requested === undefined || backupMonitoringSources.length > 0)
   )
     throw new Error('Infra revision is missing backup monitoring sources.');
+  const alloySources = alloyMappings.filter(
+    ([source]) => git(root, ['ls-tree', revision, '--', source]).length > 0,
+  );
+  const hasAlloyContract = git(root, ['show', revision + ':infra/operator/infra-revision.py'])
+    .toString()
+    .includes('ALLOY_MAPPINGS =');
+  if (
+    (alloySources.length > 0 && alloySources.length !== alloyMappings.length) ||
+    ((hasAlloyContract || requested === undefined) &&
+      alloySources.length !== alloyMappings.length) ||
+    (requested === undefined && !hasAlloyContract) ||
+    (hasAlloyContract &&
+      (!hasSplitNginx ||
+        !hasSplitPrometheus ||
+        !hasBackup ||
+        backupMonitoringSources.length !== backupMonitoringMappings.length))
+  )
+    throw new Error('Infra revision is missing the complete Alloy delivery contract.');
   const mappings = [
     ...legacyMappings,
     ...(hasSplitNginx ? nginxSplitMappings : hasNginx ? nginxMappings : []),
     ...(hasBackup ? backupMappings : []),
     ...prometheusSources,
     ...backupMonitoringSources,
+    ...(hasAlloyContract ? alloyMappings : []),
   ];
   const sources = [...new Set(mappings.map(([source]) => source))];
   const files = new Map();

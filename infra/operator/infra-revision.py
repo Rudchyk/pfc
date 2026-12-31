@@ -5,7 +5,9 @@ import ast
 import contextlib
 import fcntl
 import gzip
+import grp
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -31,6 +33,11 @@ PFC_ROOT = Path("/srv/pfc")
 SYSTEMD_DIR = Path("/etc/systemd/system")
 INFRA_LOCK = Path("/run/pfc-infra.lock")
 PROMETHEUS_LOCK = Path("/run/shared-prometheus-config.lock")
+ALLOY_LOCK = Path("/run/shared-alloy-config.lock")
+ALLOY_DIR = Path("/etc/alloy/conf.d")
+ALLOY = "/usr/bin/alloy"
+ALLOY_HOST = "shared"
+ALLOY_SCOPES = ("alloy-staging", "alloy-production")
 MAPPINGS = [
   (".nvmrc", "bootstrap", None, "0644"),
   ("infra/bootstrap.sh", "bootstrap", None, "0644"),
@@ -117,6 +124,13 @@ MAPPINGS = [
   ("infra/prometheus/tests/pfc-web.test.yml", "bootstrap", None, "0644"),
   *MONITOR_DELTAS,
 ]
+SPLIT_MONITOR_MAPPINGS = tuple(MAPPINGS)
+ALLOY_MAPPINGS = [
+  (f"infra/alloy/pfc-web-{env}.alloy", f"alloy-{env}",
+   str(ALLOY_DIR / f"pfc-web-{env}.alloy"), "0640")
+  for env in ("staging", "production")
+]
+MAPPINGS.extend(ALLOY_MAPPINGS)
 SOURCES = {source for source, _, _, _ in (*MAPPINGS, *COMBINED_MONITOR_MAPPINGS)}
 DIRS = {str(parent) for source in SOURCES for parent in PurePosixPath(source).parents} - {"."}
 require = engine.require
@@ -149,7 +163,12 @@ def parse_bundle(data, expected):
   # Stored pre-Nginx and legacy combined bundles must remain readable for existing scopes.
   monitor_sources = {source for source, scope, _, _ in COMBINED_MONITOR_MAPPINGS
                      if scope == "backup-monitoring" or source == "infra/prometheus/tests/pfc-backup.test.yml"}
-  mappings = (MAPPINGS if NGINX_STAGING_SOURCE in entries or PROMETHEUS_STAGING_SCRAPE in entries else
+  alloy_bundle = any(source in entries for source, _, _, _ in ALLOY_MAPPINGS)
+  # Reference-only revisions contained the files in Git, but not in delivery.
+  alloy_contract = b"ALLOY_MAPPINGS =" in entries.get("infra/operator/infra-revision.py", b"")
+  require(alloy_contract == alloy_bundle, "Alloy manifest and bootstrap contract differ")
+  mappings = (MAPPINGS if alloy_bundle else
+              SPLIT_MONITOR_MAPPINGS if NGINX_STAGING_SOURCE in entries or PROMETHEUS_STAGING_SCRAPE in entries else
               COMBINED_MONITOR_MAPPINGS if monitor_sources.intersection(entries) else
               PROMETHEUS_MAPPINGS if PROMETHEUS_SCRAPE in entries or PROMETHEUS_RULE in entries else
               BACKUP_MAPPINGS if BACKUP_SOURCE in entries else
@@ -167,27 +186,31 @@ def parse_bundle(data, expected):
   return entries
 
 
-def read_protected(path, mode):
+def read_protected(path, mode, *, gid=0):
   engine.protected_dir(path.parent)
   info = path.lstat()
   require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == 0
-          and info.st_gid == 0 and stat.S_IMODE(info.st_mode) == mode,
+          and info.st_gid == gid and stat.S_IMODE(info.st_mode) == mode,
           "Unsafe or drifted file: " + str(path))
   return path.read_bytes()
 
 
-def write_atomic(path, data, mode):
+def write_atomic(path, data, mode, *, gid=0, staging_dir=None):
   engine.protected_dir(path.parent)
-  with tempfile.NamedTemporaryFile(prefix=".infra-", dir=path.parent, delete=False) as stream:
+  staging_dir = path.parent if staging_dir is None else Path(staging_dir)
+  engine.protected_dir(staging_dir)
+  with tempfile.NamedTemporaryFile(prefix=".infra-", dir=staging_dir, delete=False) as stream:
     tmp = Path(stream.name)
     try:
       stream.write(data)
       os.fchmod(stream.fileno(), mode)
-      os.fchown(stream.fileno(), 0, 0)
+      os.fchown(stream.fileno(), 0, gid)
       stream.flush()
       os.fsync(stream.fileno())
       os.replace(tmp, path)
       engine.sync_directory(path.parent)
+      if staging_dir != path.parent:
+        engine.sync_directory(staging_dir)
     finally:
       tmp.unlink(missing_ok=True)
 
@@ -1237,56 +1260,438 @@ class BackupMonitoringRevisions(PrometheusRevisions):
             "daemonReloadRequired": previous is not None}
 
 
-def has_staging_evidence(base=None, systemd_dir=None):
+def alloy_group():
+  collector = pwd.getpwnam("alloy")
+  gid = grp.getgrnam("alloy").gr_gid
+  require(collector.pw_uid != 0 and gid != 0 and collector.pw_gid == gid, "Unexpected Alloy identity")
+  return gid
+
+
+def alloy_snapshot(directory, gid):
+  engine.protected_dir(directory)
+  info = directory.lstat()
+  require(info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o750, "Unsafe Alloy configuration directory")
+  result = {}
+  for path in sorted(directory.iterdir()):
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.alloy", path.name) is not None,
+            "Unexpected entry in Alloy configuration directory")
+    require(path.lstat().st_size <= 1024 * 1024, "Alloy fragment exceeds size limit")
+    result[path.name] = read_protected(path, 0o640, gid=gid)
+    require(result[path.name], "Empty Alloy fragment")
+  require(len(result) <= 64 and sum(map(len, result.values())) <= MAX_EXPANDED,
+          "Alloy configuration exceeds validation limits")
+  require(len({"base.alloy", "00-base.alloy"}.intersection(result)) == 1, "Missing or ambiguous Shared Alloy base")
+  return result
+
+
+def validate_alloy_directory(directory):
+  engine.protected_dir(Path(ALLOY).parent)
+  binary = Path(ALLOY).lstat()
+  require(stat.S_ISREG(binary.st_mode) and binary.st_uid == 0 and not binary.st_mode & 0o022,
+          "Untrusted Alloy binary")
+  require(re.search(r"\bversion v1\.23\.0\b", engine.command(ALLOY, "--version")),
+          "Unreviewed Alloy version")
+  for args in ([ALLOY, "validate", str(directory)],
+               ["/usr/sbin/runuser", "-u", "alloy", "--", ALLOY, "validate", str(directory)]):
+    result = subprocess.run(args, cwd="/", capture_output=True, timeout=45, check=False)
+    require(result.returncode == 0, "Alloy native full-directory validation failed")
+
+
+def validate_alloy_prospective(snapshot, gid):
+  # Native validation includes every real peer; never stage a temporary file
+  # or backup inside the active configuration directory.
+  with tempfile.TemporaryDirectory(prefix="pfc-alloy-check-") as temp:
+    directory = Path(temp)
+    os.chown(directory, 0, gid)
+    directory.chmod(0o750)
+    for name, data in snapshot.items():
+      path = directory / name
+      path.write_bytes(data)
+      os.chown(path, 0, gid)
+      path.chmod(0o640)
+    validate_alloy_directory(directory)
+
+
+def validate_alloy_sources(env, base):
+  require(not os.path.lexists(Path(base) / env / "apps/web/.deploy-pending.json"),
+          "Interrupted selected Web deployment; recover first")
+  require(has_web_evidence(env, base), "Selected PFC Web environment is not installed")
+  directory = Path("/var/log/nginx")
+  engine.protected_dir(directory)
+  for suffix in ("access", "error"):
+    path = directory / f"pfc-{env}.{suffix}.log"
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and info.st_uid == pwd.getpwnam("www-data").pw_uid
+            and info.st_gid == grp.getgrnam("adm").gr_gid
+            and stat.S_IMODE(info.st_mode) == 0o640, "Unsafe Alloy log source metadata")
+    engine.command("/usr/sbin/runuser", "-u", "alloy", "--", "/usr/bin/test", "-r", str(path))
+    result = subprocess.run(["/usr/sbin/runuser", "-u", "alloy", "--", "/usr/bin/test", "-w", str(path)],
+                            capture_output=True, timeout=15, check=False)
+    require(result.returncode == 1, "Alloy log source is writable or permission probe failed")
+
+
+def alloy_request(method, path):
+  # Exact local endpoint; no proxy, redirect, credentials, or raw response diagnostics.
+  connection = http.client.HTTPConnection("127.0.0.1", 12345, timeout=20)
+  try:
+    connection.request(method, path)
+    response = connection.getresponse()
+    require(response.status == 200, "Alloy private endpoint rejected request")
+    response.read(4096)
+  except (http.client.HTTPException, OSError):
+    raise engine.Refusal("Alloy private endpoint unavailable") from None
+  finally:
+    connection.close()
+
+
+def alloy_service_identity(directory):
+  output = engine.command("/usr/bin/systemctl", "show", "alloy.service", "-p",
+                          "LoadState,ActiveState,MainPID,User,Group,NeedDaemonReload")
+  state = dict(line.split("=", 1) for line in output.splitlines())
+  pid = state.get("MainPID", "")
+  require(state.get("LoadState") == "loaded" and state.get("ActiveState") == "active"
+          and state.get("User") == "alloy" and state.get("Group") in ("", "alloy")
+          and state.get("NeedDaemonReload") == "no" and re.fullmatch(r"[1-9][0-9]*", pid),
+          "Unexpected Alloy service identity")
+  process = Path("/proc") / pid
+  require((process / "exe").resolve(strict=True) == Path(ALLOY).resolve(strict=True),
+          "Unexpected running Alloy executable")
+  args = (process / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+  require(len(args) >= 3 and args[1] == b"run" and args[-1] == os.fsencode(directory)
+          and args.count(b"--server.http.listen-addr=127.0.0.1:12345") == 1
+          and sum(arg.startswith(b"--server.http.listen-addr") for arg in args) == 1,
+          "Alloy does not use the reviewed private directory configuration")
+  alloy_request("GET", "/-/ready")
+  return pid
+
+
+def reload_alloy(directory):
+  pid = alloy_service_identity(directory)
+  alloy_request("POST", "/-/reload")
+  require(alloy_service_identity(directory) == pid, "Alloy process changed during reload")
+
+
+class AlloyRevisions(Revisions):
+  """One selected fragment, existing immutable revision store, explicit reload."""
+  PHASES = ("publishing", "prepared", "activating", "restoring", "rollback-prepared", "rollback-activating")
+
+  def __init__(self, root, scope, *, directory=None, gid=None, validate=validate_alloy_prospective,
+               live=validate_alloy_directory, sources=validate_alloy_sources,
+               reload=reload_alloy, write=write_atomic):
+    require(scope in ALLOY_SCOPES, "Invalid Alloy environment scope")
+    super().__init__(scope, root, system=lambda: None, write=write, allow_absent=True)
+    self.env = scope.removeprefix("alloy-")
+    self.base = self.root.parents[2]
+    self.directory = ALLOY_DIR if directory is None else Path(directory)
+    self.gid = alloy_group() if gid is None else gid
+    require(len(self.targets) == 1, "Invalid trusted Alloy target mapping")
+    source, target, self.mode = self.targets[0]
+    self.source = source
+    self.target = self.directory / target.name
+    self.validate_candidate = validate
+    self.live = live
+    self.sources = sources
+    self.reload = reload
+
+  def entries(self, revision):
+    if revision is None:
+      return None
+    _, entries = self.stored(revision)
+    require(all(source in entries for source, _, _, _ in ALLOY_MAPPINGS),
+            "Revision predates Alloy delivery support")
+    return entries
+
+  def desired(self, revision):
+    entries = self.entries(revision)
+    return entries[self.source] if entries is not None else None
+
+  def snapshot(self):
+    return alloy_snapshot(self.directory, self.gid)
+
+  def peer_hashes(self, snapshot):
+    return {name: sha(data) for name, data in snapshot.items() if name != self.target.name}
+
+  def prospective(self, snapshot, desired):
+    result = dict(snapshot)
+    if desired is None:
+      result.pop(self.target.name, None)
+    else:
+      result[self.target.name] = desired
+    self.validate_candidate(result, self.gid)
+    return result
+
+  def require_snapshot(self, expected):
+    require(self.snapshot() == expected, "Alloy configuration changed; recover or re-plan")
+
+  def peer_pending(self):
+    other = "production" if self.env == "staging" else "staging"
+    root = self.base / other / "infra/alloy"
+    optional_protected_dir(root)
+    return os.path.lexists(root / "pending.json")
+
+  def require_no_pending(self):
+    require(not os.path.lexists(self.pending) and not self.peer_pending(),
+            "Pending Alloy operation; activate or recover the selected environment first")
+
+  def record(self):
+    record = read_json(self.pending)
+    require(isinstance(record, dict) and set(record) == {"previous", "target", "phase", "peers"}
+            and record["phase"] in self.PHASES and record["previous"] != record["target"]
+            and all(value is None or (isinstance(value, str) and engine.REVISION.fullmatch(value))
+                    for value in (record["previous"], record["target"]))
+            and isinstance(record["peers"], dict)
+            and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.alloy", name)
+                    and name != self.target.name and isinstance(digest, str) and engine.DIGEST.fullmatch(digest)
+                    for name, digest in record["peers"].items()),
+            "Invalid Alloy pending record")
+    require(self.active() in (record["previous"], record["target"]), "Unexpected Alloy committed revision")
+    return record
+
+  def checkpoint(self, record, phase):
+    record = {**record, "phase": phase}
+    self.write(self.pending, json_bytes(record), 0o600)
+    return record
+
+  def store_root(self):
+    # Only the already installed selected environment can acquire an Alloy
+    # revision directory. No bootstrap or peer directory creation.
+    engine.protected_dir(self.root.parent)
+    for directory in (self.root, self.revisions):
+      if not optional_protected_dir(directory):
+        directory.mkdir(mode=0o700)
+        engine.sync_directory(directory.parent)
+      engine.protected_dir(directory)
+
+  def clean_snapshot(self, revision):
+    snapshot = self.snapshot()
+    require(snapshot.get(self.target.name) == self.desired(revision),
+            "Unmanaged or drifted Alloy fragment")
+    self.live(self.directory)
+    self.require_snapshot(snapshot)
+    return snapshot
+
+  def plan(self, meta, entries):
+    self.require_no_pending()
+    require(all(source in entries for source, _, _, _ in ALLOY_MAPPINGS),
+            "Revision predates Alloy delivery support")
+    self.sources(self.env, self.base)
+    engine.protected_dir(self.root.parent)
+    previous = self.active()
+    snapshot = self.clean_snapshot(previous)
+    desired = entries[self.source]
+    self.prospective(snapshot, desired)
+    self.require_snapshot(snapshot)
+    return {"scope": self.scope, "before": previous, "revision": meta["revision"],
+            "sha256": meta["sha256"], "changed": [str(self.target)] if snapshot.get(self.target.name) != desired else [],
+            "peers": self.peer_hashes(snapshot), "alloyReloadRequired": previous != meta["revision"],
+            "adoption": False}
+
+  def install(self, meta, data, entries, check):
+    plan = self.plan(meta, entries)
+    if check:
+      return plan
+    self.store_root()
+    self.save(meta, data)
+    self.switch(meta, entries, plan)
+    return {**plan, "status": "prepared" if self.pending.exists() else "unchanged"}
+
+  def rollback(self, revision, check):
+    meta, entries = self.stored(revision)
+    plan = self.plan(meta, entries)
+    if not check:
+      self.switch(meta, entries, plan)
+    return {**plan, "status": "planned" if check else "prepared" if self.pending.exists() else "unchanged"}
+
+  def disable(self, check):
+    self.require_no_pending()
+    previous = self.active()
+    snapshot = self.clean_snapshot(previous)
+    self.prospective(snapshot, None)
+    self.require_snapshot(snapshot)
+    plan = {"scope": self.scope, "before": previous, "revision": None,
+            "peers": self.peer_hashes(snapshot), "changed": [str(self.target)] if previous else [],
+            "alloyReloadRequired": previous is not None}
+    if not check and previous:
+      self.switch({"revision": None}, None, plan)
+    return {**plan, "status": "planned" if check else "prepared" if self.pending.exists() else "unchanged"}
+
+  def replace_owned(self, snapshot, desired):
+    expected = self.prospective(snapshot, desired)
+    self.require_snapshot(snapshot)
+    if snapshot.get(self.target.name) != desired:
+      if desired is None:
+        self.target.unlink()
+        engine.sync_directory(self.directory)
+      else:
+        self.write(self.target, desired, self.mode, gid=self.gid, staging_dir=self.directory.parent)
+    self.require_snapshot(expected)
+    self.live(self.directory)
+    self.require_snapshot(expected)
+    return expected
+
+  def switch(self, meta, entries, plan):
+    previous, revision = plan["before"], meta["revision"]
+    self.require_no_pending()
+    require(self.active() == previous, "Alloy revision changed; re-plan")
+    snapshot = self.clean_snapshot(previous)
+    require(self.peer_hashes(snapshot) == plan["peers"], "Alloy peers changed; re-plan")
+    if previous == revision:
+      return
+    desired = entries[self.source] if entries is not None else None
+    # The immutable archive already exists. Persist intent before publishing.
+    require(self.desired(revision) == desired, "Stored Alloy candidate differs")
+    record = self.checkpoint({"previous": previous, "target": revision, "peers": plan["peers"]}, "publishing")
+    try:
+      self.replace_owned(snapshot, desired)
+      self.checkpoint(record, "prepared")
+    except Exception:
+      # Only restores the owned bytes. Reload of the restored state requires
+      # a separate explicit activate; the pending marker survives.
+      self.recover()
+      raise
+
+  def recover(self):
+    require(not self.peer_pending(), "Conflicting peer Alloy operation")
+    record = self.record()
+    snapshot = self.snapshot()
+    before, after = self.desired(record["previous"]), self.desired(record["target"])
+    require(self.peer_hashes(snapshot) == record["peers"]
+            and snapshot.get(self.target.name) in (before, after), "Unexpected Alloy recovery drift")
+    self.checkpoint(record, "restoring")
+    self.replace_owned(snapshot, before)
+    self.checkpoint(record, "rollback-prepared")
+    return {"scope": self.scope, "revision": record["previous"], "status": "rollback-prepared",
+            "alloyReloadRequired": True}
+
+  def activate(self):
+    require(not self.peer_pending(), "Conflicting peer Alloy operation")
+    record = self.record()
+    require(record["phase"] in ("prepared", "rollback-prepared"),
+            "Interrupted Alloy operation; recover before activation")
+    restoring = record["phase"] == "rollback-prepared"
+    revision = record["previous"] if restoring else record["target"]
+    snapshot = self.snapshot()
+    require(self.peer_hashes(snapshot) == record["peers"]
+            and snapshot.get(self.target.name) == self.desired(revision), "Alloy activation drift")
+    if revision is not None and not restoring:
+      self.sources(self.env, self.base)
+    self.live(self.directory)
+    self.require_snapshot(snapshot)
+    self.checkpoint(record, "rollback-activating" if restoring else "activating")
+    try:
+      self.reload(self.directory)
+      self.require_snapshot(snapshot)
+      if revision is None:
+        self.current.unlink(missing_ok=True)
+        engine.sync_directory(self.root)
+      else:
+        self.write(self.current, json_bytes({"revision": revision}), 0o600)
+    except Exception:
+      self.recover()
+      raise
+    # The current pointer has been durably committed after successful reload.
+    # If unlink fails the surviving marker still blocks subsequent operations.
+    self.pending.unlink()
+    engine.sync_directory(self.root)
+    return {"scope": self.scope, "revision": revision, "status": "reload-acknowledged",
+            "alloyReloadRequired": False, "ingestionVerified": False}
+
+  def status(self):
+    revision = self.active()
+    record = self.record() if os.path.lexists(self.pending) else None
+    peer = self.peer_pending()
+    valid = False
+    drift = False
+    disk_revision = None
+    disk_known = False
+    try:
+      snapshot = self.snapshot()
+      observed = snapshot.get(self.target.name)
+      if record:
+        require(self.peer_hashes(snapshot) == record["peers"], "Alloy peer drift")
+        # Stable phases require the exact intended disk identity; only
+        # interrupted publication/recovery can have either known byte set.
+        if record["phase"] in ("prepared", "activating"):
+          possible = (record["target"],)
+        elif record["phase"] in ("rollback-prepared", "rollback-activating"):
+          possible = (record["previous"],)
+        else:
+          possible = (record["previous"], record["target"])
+        for candidate in possible:
+          if observed == self.desired(candidate):
+            disk_revision, disk_known = candidate, True
+            break
+      elif observed == self.desired(revision):
+        disk_revision, disk_known = revision, True
+      require(disk_known, "Unmanaged or drifted Alloy fragment")
+      self.live(self.directory)
+      self.require_snapshot(snapshot)
+      valid = True
+    except (engine.Refusal, OSError, ValueError, subprocess.SubprocessError):
+      drift = True
+    return {"scope": self.scope, "revision": revision, "lastReloadAcknowledgedRevision": revision,
+            "onDiskRevision": disk_revision, "onDiskKnown": disk_known, "drift": drift,
+            "pending": record or ({"peerPending": True} if peer else None),
+            "alloyConfigValid": valid, "effectiveRevisionVerified": False,
+            "alloyReloadRequired": bool(record or peer)}
+
+
+def has_web_evidence(env, base=None, systemd_dir=None):
   """Distinguish absent Web from incomplete or untrusted installation evidence."""
   base = PFC_ROOT if base is None else Path(base)
   systemd_dir = SYSTEMD_DIR if systemd_dir is None else Path(systemd_dir)
-  stage = base / "staging"
-  deployment = engine.Deployment("staging", "web", root=base)
+  require(env in ("staging", "production"), "Invalid Web environment")
+  stage = base / env
+  deployment = engine.Deployment(env, "web", root=base)
   unit = systemd_dir / deployment.service
   optional_protected_dir(stage)
   optional_protected_dir(deployment.directory)
   optional_protected_dir(systemd_dir)
   # DB-only and empty component directories are not Web installation evidence.
   installed_revisions = []
-  for scope, root in (("staging", stage / "infra"),
-                      ("nginx-staging", stage / "infra/nginx"),
-                      ("prometheus-staging", stage / "infra/prometheus")):
+  for scope, root in ((env, stage / "infra"),
+                      (f"nginx-{env}", stage / "infra/nginx"),
+                      (f"prometheus-{env}", stage / "infra/prometheus")):
     if not optional_protected_dir(root):
       continue
     require(not os.path.lexists(root / "pending.json"),
-            "Interrupted staging infrastructure operation; recover first")
+            f"Interrupted {env} infrastructure operation; recover first")
     if os.path.lexists(root / "current.json"):
       revision = Revisions(scope, root)
       active = revision.active()
       _, entries = revision.stored(active)
       require(all(source in entries for source, _, _ in revision.targets),
-              "Staging infrastructure revision lacks scope files")
+              f"{env.title()} infrastructure revision lacks scope files")
       installed_revisions.append((scope, entries))
   current_present = os.path.lexists(deployment.current)
   unit_present = os.path.lexists(unit)
   if not (installed_revisions or current_present or unit_present):
     return False
-  require(unit_present, "Staging Web evidence is incomplete: missing service unit")
+  require(unit_present, f"{env.title()} Web evidence is incomplete: missing service unit")
   engine.protected_dir(deployment.releases)
   unit_bytes = read_protected(unit, 0o644)
   lines = unit_bytes.decode().splitlines()
-  for line in ("User=pfc-web-staging", "Group=pfc-web-staging",
-               "WorkingDirectory=/srv/pfc/staging/apps/web/current",
-               "EnvironmentFile=/srv/pfc/staging/shared/config/web.env",
-               "ExecStartPre=/usr/bin/node /usr/local/libexec/pfc/staging/web-preflight.mjs staging",
+  for line in (f"User=pfc-web-{env}", f"Group=pfc-web-{env}",
+               f"WorkingDirectory=/srv/pfc/{env}/apps/web/current",
+               f"EnvironmentFile=/srv/pfc/{env}/shared/config/web.env",
+               f"ExecStartPre=/usr/bin/node /usr/local/libexec/pfc/{env}/web-preflight.mjs {env}",
                "ExecStart=/usr/bin/node apps/web/server.js"):
     key = line.split("=", 1)[0]
     require([value.strip() for value in lines if value.strip().startswith(key + "=")] == [line],
-            "Unexpected staging Web unit identity")
+            f"Unexpected {env} Web unit identity")
   for scope, entries in installed_revisions:
-    if scope == "staging":
-      require(unit_bytes == entries["infra/systemd/pfc-web-staging.service"],
-              "Staging Web unit differs from its active revision")
+    if scope == env:
+      require(unit_bytes == entries[f"infra/systemd/pfc-web-{env}.service"],
+              f"{env.title()} Web unit differs from its active revision")
   if current_present:
-    require(deployment.current.lstat().st_uid == 0, "Untrusted staging Web release pointer")
-    require(deployment.selected() is not None, "Invalid staging Web release pointer")
+    require(deployment.current.lstat().st_uid == 0, f"Untrusted {env} Web release pointer")
+    require(deployment.selected() is not None, f"Invalid {env} Web release pointer")
   return True
+
+
+def has_staging_evidence(base=None, systemd_dir=None):
+  return has_web_evidence("staging", base, systemd_dir)
 
 
 def nginx_migration_selection():
@@ -1543,16 +1948,21 @@ def recover_prometheus_migration(prod_root, staging_root, validate=validate_prom
 
 
 @contextlib.contextmanager
-def prometheus_lock():
-  fd = os.open(PROMETHEUS_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+def shared_config_lock(path):
+  engine.protected_dir(path.parent)
+  fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
   try:
     info = os.fstat(fd)
     require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
-            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted Prometheus lock")
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted shared config lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     yield
   finally:
     os.close(fd)
+
+
+def prometheus_lock():
+  return shared_config_lock(PROMETHEUS_LOCK)
 
 
 @contextlib.contextmanager
@@ -1582,6 +1992,8 @@ def status_locks(scope):
     stack.enter_context(existing_status_lock(INFRA_LOCK))
     if scope.startswith("prometheus-"):
       stack.enter_context(existing_status_lock(PROMETHEUS_LOCK))
+    if scope in ALLOY_SCOPES:
+      stack.enter_context(existing_status_lock(ALLOY_LOCK))
     yield
 
 
@@ -1595,6 +2007,10 @@ def operation_locks(scope, mutation, recovery=False):
             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1, "Untrusted infra lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with contextlib.ExitStack() as stack:
+      if scope in ALLOY_SCOPES:
+        stack.enter_context(shared_config_lock(ALLOY_LOCK))
+        yield
+        return
       nginx_recovery = (migration_checkpoint(PFC_ROOT / "production/infra/nginx",
                                              PFC_ROOT / "staging/infra/nginx", "nginx")
                         if recovery and scope in ("nginx-production", "nginx-staging") else None)
@@ -1638,6 +2054,8 @@ def verify_infra_host(scope, action):
   # is outdated. The old trusted engine lacks verify_platform; keep this narrow
   # bridge for adopting the new operator revision without downgrading Node.
   host = socket.gethostname()
+  if scope in ALLOY_SCOPES:
+    require(host == ALLOY_HOST, "Unexpected Alloy target host")
   if hasattr(engine, "verify_platform"):
     engine.verify_platform(host)
   else:
@@ -1656,9 +2074,9 @@ def verify_infra_host(scope, action):
 def main():
   os.umask(0o077)
   parser = argparse.ArgumentParser(prog="pfc-infra", allow_abbrev=False)
-  parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable", "migrate"])
+  parser.add_argument("action", choices=["install", "status", "rollback", "recover", "disable", "migrate", "activate"])
   parser.add_argument("--environment", choices=["staging", "production"])
-  parser.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus", "backup-monitoring"])
+  parser.add_argument("--scope", choices=["operator", "nginx", "backup", "prometheus", "backup-monitoring", "alloy", *ALLOY_SCOPES])
   parser.add_argument("--revision")
   parser.add_argument("--sha256")
   parser.add_argument("--check", action="store_true")
@@ -1697,7 +2115,10 @@ def main():
     print(json.dumps(result, sort_keys=True))
     return 0
 
-  if args.scope in ("nginx", "prometheus"):
+  if args.scope in ALLOY_SCOPES:
+    require(args.environment is None, "Alloy scope alias does not accept --environment")
+    selected = args.scope
+  elif args.scope in ("nginx", "prometheus", "alloy"):
     require(args.environment in ("staging", "production"),
             f"--scope={args.scope} requires explicit --environment=staging|production")
     selected = f"{args.scope}-{args.environment}"
@@ -1708,7 +2129,8 @@ def main():
     require(args.environment in ("staging", "production"), "Specify --environment or --scope")
     selected = args.environment
 
-  require(args.action != "disable" or selected in ("nginx-production", "nginx-staging", "prometheus-production", "prometheus-staging", "backup-monitoring"),
+  require(args.action != "activate" or selected in ALLOY_SCOPES, "Activate requires an Alloy scope")
+  require(args.action != "disable" or selected in ("nginx-production", "nginx-staging", "prometheus-production", "prometheus-staging", "backup-monitoring", *ALLOY_SCOPES),
           "Disable requires a removable scope")
   require(args.action != "disable" or args.revision is None, "Unexpected revision")
   require(args.action == "install" or args.sha256 is None, "SHA-256 only applies to delivery")
@@ -1721,19 +2143,24 @@ def main():
     require(args.sha256 and engine.DIGEST.fullmatch(args.sha256),
             "Use exact approved SHA-256 from Work delivery; receipt alone is not trust")
   verify_infra_host(selected, args.action)
-  root = (LIB / "infra-operator" if selected == "operator" else
+  root = (PFC_ROOT / selected.removeprefix("alloy-") / "infra/alloy" if selected in ALLOY_SCOPES else
+          LIB / "infra-operator" if selected == "operator" else
           PFC_ROOT / "production/infra" / selected if selected in ("backup", "backup-monitoring") else
           PFC_ROOT / args.environment / "infra" / args.scope if args.scope in ("nginx", "prometheus") else
           PFC_ROOT / selected / "infra")
   split_status = args.action == "status" and args.scope in ("nginx", "prometheus")
-  locks = status_locks(selected) if split_status else operation_locks(selected, args.action != "status", recovery=args.action == "recover")
+  read_only = split_status or (selected in ALLOY_SCOPES and (args.action == "status" or args.check))
+  locks = status_locks(selected) if read_only else operation_locks(selected, args.action != "status", recovery=args.action == "recover")
   with locks:
-    revisions = (NginxRevisions(root, scope=selected, allow_absent=split_status) if args.scope == "nginx" else
+    revisions = (AlloyRevisions(root, selected) if selected in ALLOY_SCOPES else
+                 NginxRevisions(root, scope=selected, allow_absent=split_status) if args.scope == "nginx" else
                  BackupRevisions(root) if selected == "backup" else
                  PrometheusRevisions(root, scope=selected, allow_absent=split_status) if args.scope == "prometheus" else
                  BackupMonitoringRevisions(root) if selected == "backup-monitoring" else Revisions(selected, root))
     if args.action == "status":
       result = revisions.status()
+    elif args.action == "activate":
+      result = revisions.activate()
     elif args.action == "recover":
       result = revisions.recover()
     elif args.action == "rollback":

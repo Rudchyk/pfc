@@ -5,7 +5,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
 fail() { echo "PFC operator installation: $*" >&2; exit 1; }
 [[ $EUID = 0 ]] || fail 'Run using sudo'
-[[ $# = 1 ]] || fail 'Specify --environment=staging, --environment=production or --upgrade-nginx or --upgrade-backup or --upgrade-prometheus or --upgrade-backup-monitoring or --upgrade-independent-lifecycle or --upgrade-lifecycle-fixes'
+[[ $# = 1 ]] || fail 'Specify --environment=staging, --environment=production or --upgrade-nginx or --upgrade-backup or --upgrade-prometheus or --upgrade-backup-monitoring or --upgrade-independent-lifecycle or --upgrade-lifecycle-fixes or --upgrade-alloy'
 src=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 lib=/usr/local/libexec/pfc
 protected() {
@@ -50,14 +50,14 @@ monitor_dirs() {
     protected "$dir"
   done
 }
-if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus || $1 = --upgrade-backup-monitoring || $1 = --upgrade-independent-lifecycle || $1 = --upgrade-lifecycle-fixes ]]; then
+if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus || $1 = --upgrade-backup-monitoring || $1 = --upgrade-independent-lifecycle || $1 = --upgrade-lifecycle-fixes || $1 = --upgrade-alloy ]]; then
   # Explicit one-time trust-anchor extension from the reviewed #66 installer.
   # The archive's digest and source must have been verified by the operator.
   [[ $(hostname) = shared ]] || fail 'Unexpected host'
   for dir in /usr /usr/local /usr/local/libexec "$lib" /usr/local/sbin /run /srv /srv/pfc; do
     protected "$dir"
   done
-  if [[ $1 != --upgrade-lifecycle-fixes ]]; then
+  if [[ $1 != --upgrade-lifecycle-fixes && $1 != --upgrade-alloy ]]; then
     protected /srv/pfc/production
     protected /srv/pfc/production/infra
   fi
@@ -74,9 +74,9 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   umask 077
   exec 9>>/run/pfc-infra.lock
   flock -n 9 || fail 'Another infra operation is running'
-  if [[ $1 = --upgrade-lifecycle-fixes ]]; then
+  if [[ $1 = --upgrade-lifecycle-fixes || $1 = --upgrade-alloy ]]; then
     # Validate only existing scopes and their ancestors. Never initialize one.
-    for dir in "$lib/infra-operator" "$lib/infra-operator/revisions" /srv/pfc/{staging,production}{,/infra,/infra/nginx,/infra/nginx/revisions,/infra/prometheus,/infra/prometheus/revisions,/apps,/apps/web} /srv/pfc/production/infra/{backup,backup/revisions,backup-monitoring,backup-monitoring/revisions}; do
+    for dir in "$lib/infra-operator" "$lib/infra-operator/revisions" /srv/pfc/{staging,production}{,/infra,/infra/nginx,/infra/nginx/revisions,/infra/prometheus,/infra/prometheus/revisions,/infra/alloy,/infra/alloy/revisions,/apps,/apps/web} /srv/pfc/production/infra/{backup,backup/revisions,backup-monitoring,backup-monitoring/revisions}; do
       if [[ -e "$dir" || -L "$dir" ]]; then protected "$dir"; fi
     done
     for pending in /srv/pfc/{staging,production}/apps/web/.deploy-pending.json; do
@@ -84,7 +84,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
     done
     [[ -f "$src/operator/infra-revision.py" && ! -L "$src/operator/infra-revision.py" ]] || fail 'Unexpected source trust anchor'
   fi
-  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json /srv/pfc/{staging,production}/infra/nginx/pending.json /srv/pfc/production/infra/backup/pending.json /srv/pfc/{staging,production}/infra/prometheus/pending.json /srv/pfc/production/infra/backup-monitoring/pending.json; do
+  for pending in "$lib/infra-operator/pending.json" /srv/pfc/{staging,production}/infra/pending.json /srv/pfc/{staging,production}/infra/nginx/pending.json /srv/pfc/production/infra/backup/pending.json /srv/pfc/{staging,production}/infra/prometheus/pending.json /srv/pfc/production/infra/backup-monitoring/pending.json /srv/pfc/{staging,production}/infra/alloy/pending.json; do
     [[ ! -e "$pending" && ! -L "$pending" ]] || fail 'Recover pending infra operation first'
   done
   old=$(sha256sum "$anchor" | cut -d' ' -f1)
@@ -96,9 +96,16 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   accepted_backup=69f69779771cfc6138cd3b1b2b2fbbba2dc4cbde7d8f3805ce0497cac804777f
   accepted_prometheus=73e82785e5b3a88ee4af437806dabec76be17d4984c1df5a1423119caa6db46c
   accepted_backup_monitoring=f5dd77efacb3fabbc3b71cc45c517ae85a15ab303d1ba8d5f4cdb6bc755a7e6f
+  accepted_lifecycle_fixes=046abd6f0f7e33159bbfc9b68471282ee564934be3bc80b8f5c0cbd77f3f394c
+  accepted_alloy=1c8f2d8a12dd8a3ed74776d21463c63c904ec4cd76e0fb79da950b6f790fe9ec
+  if [[ $1 = --upgrade-alloy ]]; then
+    [[ $new = "$accepted_alloy" ]] || fail 'Source differs from reviewed Alloy trust anchor'
+    [[ $old = "$accepted_lifecycle_fixes" || $old = "$new" ]] || fail 'Expected reviewed lifecycle-fixes trust anchor'
+  elif [[ $new = "$accepted_alloy" ]]; then
+    fail 'Use the reviewed --upgrade-alloy trust-anchor extension'
+  fi
   if [[ $1 = --upgrade-lifecycle-fixes ]]; then
     baseline_lifecycle=4e1b45493eeb88b19b62714c59b8e64e6af27f0dd51407640da4d0b003365f31
-    accepted_lifecycle_fixes=046abd6f0f7e33159bbfc9b68471282ee564934be3bc80b8f5c0cbd77f3f394c
     [[ $new = "$accepted_lifecycle_fixes" ]] || fail 'Source differs from reviewed lifecycle-fixes anchor'
     [[ $old = "$baseline_lifecycle" || $old = "$new" ]] || fail 'Expected reviewed independent-lifecycle trust anchor'
   fi
@@ -114,7 +121,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
   if [[ $1 = --upgrade-backup ]]; then
     [[ $old = "$accepted_nginx" || $old = "$previous_backup" || $old = "$new" ]] || fail 'Expected reviewed #38 or initial #40 trust anchor'
   fi
-  if [[ $1 != --upgrade-lifecycle-fixes ]]; then
+  if [[ $1 != --upgrade-lifecycle-fixes && $1 != --upgrade-alloy ]]; then
     [[ $old = "$approved" || $old = "$initial_nginx" || $old = "$accepted_nginx" || $old = "$previous_backup" || $old = "$accepted_backup" || $old = "$accepted_prometheus" || $old = "$accepted_backup_monitoring" || $old = "$new" ]] || fail 'Unknown installed trust anchor; refuse replacement'
   fi
   if [[ $old = "$initial_nginx" ]]; then
@@ -124,7 +131,7 @@ if [[ $1 = --upgrade-nginx || $1 = --upgrade-backup || $1 = --upgrade-prometheus
     done
   fi
   /usr/bin/python3 -I -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_bytes())' "$src/operator/infra-revision.py"
-  if [[ $1 != --upgrade-lifecycle-fixes ]]; then
+  if [[ $1 != --upgrade-lifecycle-fixes && $1 != --upgrade-alloy ]]; then
     nginx_dirs production
     backup_dirs
     if [[ $1 = --upgrade-prometheus || $1 = --upgrade-backup-monitoring || $1 = --upgrade-independent-lifecycle ]]; then prometheus_dirs production; fi
