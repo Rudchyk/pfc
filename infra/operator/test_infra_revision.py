@@ -1683,6 +1683,9 @@ class AlloyNativeValidationTest(unittest.TestCase):
 
 
 class AlloyCliTest(unittest.TestCase):
+  def test_shared_lock_path_matches_approved_contract(self):
+    self.assertEqual(infra.ALLOY_LOCK, Path("/run/lock/alloy-config.lock"))
+
   def test_explicit_host_and_nonmutating_preview_lock_selection(self):
     with patch.object(infra.socket, "gethostname", return_value="not-shared"), \
          patch.object(infra.engine, "verify_platform") as verify:
