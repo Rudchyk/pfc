@@ -1312,23 +1312,103 @@ def validate_alloy_prospective(snapshot, gid):
     validate_alloy_directory(directory)
 
 
-def validate_alloy_sources(env, base):
-  require(not os.path.lexists(Path(base) / env / "apps/web/.deploy-pending.json"),
-          "Interrupted selected Web deployment; recover first")
-  require(has_web_evidence(env, base), "Selected PFC Web environment is not installed")
-  directory = Path("/var/log/nginx")
-  engine.protected_dir(directory)
+# Source-only host contract: no CLI/environment path override. Keep the
+# generic root-protected infrastructure guard unchanged.
+NGINX_LOG_DIRECTORY = Path("/var/log/nginx")
+
+
+def alloy_source_acl(path):
+  # Numeric IDs avoid locale/NSS name ambiguity. The ACL mask is an explicit
+  # entry; strip only getfacl's effective-rights comment (not the mask).
+  output = engine.command("/usr/bin/getfacl", "-cpn", "--", str(path))
+  entries = [line.split("#", 1)[0].strip() for line in output.splitlines() if line.strip()]
+  require(len(entries) == len(set(entries)), "Duplicate Alloy source ACL entry")
+  return set(entries)
+
+
+def alloy_source_identity(info):
+  return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid, info.st_nlink)
+
+
+def alloy_source_nonwritable(path):
+  result = subprocess.run(["/usr/sbin/runuser", "-u", "alloy", "--", "/usr/bin/test", "-w", str(path)],
+                          capture_output=True, timeout=15, check=False)
+  require(result.returncode == 1, "Alloy log source is writable or permission probe failed")
+
+
+def validate_nginx_log_sources(env):
+  require(env in ("staging", "production"), "Unexpected Alloy source environment")
+  directory = NGINX_LOG_DIRECTORY
+  log_root = directory.parent
+  # /var and every ancestor must still meet the existing strict contract.
+  engine.protected_dir(log_root.parent)
+  observed = {}
+  info = log_root.lstat()
+  require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0, "Unsafe system log root")
+  if info.st_mode & 0o022:
+    # Only the exact Shared distro-managed /var/log exception is accepted.
+    # Root and the designated syslog service are the trusted write principals,
+    # not every system UID or arbitrary group-writable directory.
+    group = grp.getgrnam("syslog")
+    service = pwd.getpwnam("syslog")
+    require(info.st_gid == group.gr_gid and stat.S_IMODE(info.st_mode) == 0o775
+            and service.pw_uid != 0 and service.pw_gid == group.gr_gid
+            and set(group.gr_mem) <= {"syslog"}
+            and {entry.pw_name for entry in pwd.getpwall() if entry.pw_gid == group.gr_gid} == {"syslog"},
+            "Untrusted system log writer or root mode")
+    for user in ("alloy", "www-data"):
+      account = pwd.getpwnam(user)
+      require(group.gr_gid not in os.getgrouplist(user, account.pw_gid),
+              "Unexpected syslog group membership")
+    require(alloy_source_acl(log_root) == {"user::rwx", "group::rwx", "other::r-x"},
+            "Untrusted system log root ACL")
+  else:
+    engine.protected_dir(log_root)
+  observed[log_root] = alloy_source_identity(info)
+  alloy_source_nonwritable(log_root)
+
+  adm = grp.getgrnam("adm").gr_gid
+  alloy = pwd.getpwnam("alloy").pw_uid
+  info = directory.lstat()
+  require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and info.st_gid == adm
+          and stat.S_IMODE(info.st_mode) == 0o755, "Unsafe dedicated Nginx log directory")
+  require(alloy_source_acl(directory) == {
+    "user::rwx", "group::r-x", "other::r-x",
+    "default:user::rwx", f"default:user:{alloy}:r--", "default:group::r-x",
+    "default:mask::r-x", "default:other::r-x",
+  }, "Unsafe Nginx log directory ACL")
+  observed[directory] = alloy_source_identity(info)
+  alloy_source_nonwritable(directory)
+
   for suffix in ("access", "error"):
     path = directory / f"pfc-{env}.{suffix}.log"
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
             and info.st_uid == pwd.getpwnam("www-data").pw_uid
-            and info.st_gid == grp.getgrnam("adm").gr_gid
-            and stat.S_IMODE(info.st_mode) == 0o640, "Unsafe Alloy log source metadata")
+            and info.st_gid == adm and stat.S_IMODE(info.st_mode) == 0o640,
+            "Unsafe Alloy log source metadata")
+    acl = alloy_source_acl(path)
+    # An inherited group execute bit may remain masked off by the 0640 create
+    # mode; the exact mask and named Alloy read ACL must not grant write.
+    expected = {"user::rw-", f"user:{alloy}:r--", "mask::r--", "other::---"}
+    require(acl in (expected | {"group::r--"}, expected | {"group::r-x"}),
+            "Unsafe Alloy log source ACL")
+    observed[path] = alloy_source_identity(info)
     engine.command("/usr/sbin/runuser", "-u", "alloy", "--", "/usr/bin/test", "-r", str(path))
-    result = subprocess.run(["/usr/sbin/runuser", "-u", "alloy", "--", "/usr/bin/test", "-w", str(path)],
-                            capture_output=True, timeout=15, check=False)
-    require(result.returncode == 1, "Alloy log source is writable or permission probe failed")
+    alloy_source_nonwritable(path)
+  # Do not accept a replacement or rotation *during* this validation. This
+  # does not pin the running collector to one inode: later natural rotation
+  # is part of the approved trust in root/syslog and must be checked live.
+  engine.protected_dir(log_root.parent)
+  require(all(alloy_source_identity(path.lstat()) == identity for path, identity in observed.items()),
+          "Alloy log source changed during validation; re-plan")
+
+
+def validate_alloy_sources(env, base):
+  require(not os.path.lexists(Path(base) / env / "apps/web/.deploy-pending.json"),
+          "Interrupted selected Web deployment; recover first")
+  require(has_web_evidence(env, base), "Selected PFC Web environment is not installed")
+  validate_nginx_log_sources(env)
 
 
 def alloy_request(method, path):

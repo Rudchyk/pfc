@@ -1298,6 +1298,210 @@ stat() {
           self.assertFalse((host / "srv/pfc" / env / "infra/prometheus").exists())
 
 
+class AlloySourceSecurityTest(unittest.TestCase):
+  """Real path types, modes and links; emulate host identities and ACL probes."""
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.root = Path(temp.name)
+    self.log_root = self.root / "var/log"
+    self.directory = self.log_root / "nginx"
+    self.directory.mkdir(parents=True)
+    self.log_root.chmod(0o775)
+    self.directory.chmod(0o755)
+    self.access = self.directory / "pfc-staging.access.log"
+    self.error = self.directory / "pfc-staging.error.log"
+    for path in (self.access, self.error):
+      local_write(path, b"synthetic only", 0o640)
+    self.owners = {self.log_root: (0, 104), self.directory: (0, 4),
+                   self.access: (33, 4), self.error: (33, 4)}
+    self.acls = {
+      self.log_root: "user::rwx\ngroup::rwx\nother::r-x",
+      self.directory: ("user::rwx\ngroup::r-x\nother::r-x\n"
+                       "default:user::rwx\ndefault:user:973:r--\ndefault:group::r-x\n"
+                       "default:mask::r-x\ndefault:other::r-x"),
+      self.access: "user::rw-\nuser:973:r--\ngroup::r-x\t#effective:r--\nmask::r--\nother::---",
+      self.error: "user::rw-\nuser:973:r--\ngroup::r--\nmask::r--\nother::---",
+    }
+    self.users = {name: types.SimpleNamespace(pw_name=name, pw_uid=uid, pw_gid=gid)
+                  for name, uid, gid in (("root",0,0),("syslog",103,104),("alloy",973,966),("www-data",33,33))}
+    self.groups = {"syslog": types.SimpleNamespace(gr_gid=104, gr_mem=[]),
+                   "adm": types.SimpleNamespace(gr_gid=4, gr_mem=[])}
+    self.memberships = {"alloy": [966], "www-data": [33]}
+    self.write_probe = {}
+    self.read_failure = set()
+    self.calls = []
+    actual_lstat = Path.lstat
+    def owned(path):
+      info = actual_lstat(path)
+      uid, gid = self.owners.get(path, (0, 0))
+      return types.SimpleNamespace(st_mode=info.st_mode, st_nlink=info.st_nlink, st_dev=info.st_dev,
+                                   st_ino=info.st_ino, st_uid=uid, st_gid=gid)
+    # Keep the real protected_dir guard for project-internal ancestors; the
+    # outer scratch /tmp is not part of the simulated host.
+    real_guard = infra.engine.protected_dir
+    def protected(path):
+      self.calls.append(("protected", path))
+      for part in (path, *path.parents):
+        if part == self.root.parent:
+          break
+        info = part.lstat()
+        infra.require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022,
+                      "Untrusted deployment directory")
+    self.real_guard = real_guard
+    def command(*args):
+      if args[0] == "/usr/bin/getfacl":
+        self.assertEqual(args[1:3], ("-cpn", "--"))
+        return self.acls[Path(args[-1])]
+      self.assertEqual(args[:-1], ("/usr/sbin/runuser","-u","alloy","--","/usr/bin/test","-r"))
+      infra.require(Path(args[-1]) not in self.read_failure, "Cannot read source")
+      return ""
+    def run(args, **kwargs):
+      self.assertEqual(args[:-1], ["/usr/sbin/runuser","-u","alloy","--","/usr/bin/test","-w"])
+      return types.SimpleNamespace(returncode=self.write_probe.get(Path(args[-1]), 1))
+    for mock in (patch.object(infra, "NGINX_LOG_DIRECTORY", self.directory),
+                 patch.object(Path, "lstat", owned),
+                 patch.object(infra.engine, "protected_dir", protected),
+                 patch.object(infra.engine, "command", command),
+                 patch.object(infra.subprocess, "run", run),
+                 patch.object(infra.pwd, "getpwnam", side_effect=self.users.__getitem__),
+                 patch.object(infra.pwd, "getpwall", side_effect=lambda: list(self.users.values())),
+                 patch.object(infra.grp, "getgrnam", side_effect=self.groups.__getitem__),
+                 patch.object(infra.os, "getgrouplist", side_effect=lambda user, gid: self.memberships[user])):
+      mock.start()
+      self.addCleanup(mock.stop)
+
+  def validate(self):
+    return infra.validate_nginx_log_sources("staging")
+
+  def refuse(self, message):
+    with self.assertRaisesRegex(infra.engine.Refusal, message):
+      self.validate()
+
+  def test_exact_shared_log_layout_and_root_protected_fallback(self):
+    self.validate()
+    self.assertIn(("protected", self.log_root.parent), self.calls)
+    # No exception for generic infrastructure paths.
+    with self.assertRaisesRegex(infra.engine.Refusal, "Untrusted deployment directory"):
+      self.real_guard(self.log_root)
+    self.log_root.chmod(0o755)
+    self.owners[self.log_root] = (0,0)
+    self.validate()
+
+  def test_untrusted_writable_ancestor_or_log_root_refused(self):
+    self.log_root.parent.chmod(0o775)
+    self.refuse("Untrusted deployment directory")
+    self.log_root.parent.chmod(0o755)
+    self.owners[self.log_root] = (0,999)
+    self.refuse("Untrusted system log writer")
+    self.owners[self.log_root] = (0,104)
+    self.log_root.chmod(0o777)
+    self.refuse("Untrusted system log writer")
+
+  def test_extra_write_principals_and_membership_refused(self):
+    self.groups["syslog"].gr_mem.append("unexpected")
+    self.refuse("Untrusted system log writer")
+    self.groups["syslog"].gr_mem.clear()
+    self.users["unexpected"] = types.SimpleNamespace(pw_name="unexpected", pw_uid=1001,pw_gid=104)
+    self.refuse("Untrusted system log writer")
+    del self.users["unexpected"]
+    self.memberships["alloy"].append(104)
+    self.refuse("Unexpected syslog group")
+    self.memberships["alloy"].remove(104)
+    self.memberships["www-data"].append(104)
+    self.refuse("Unexpected syslog group")
+
+  def test_unreviewed_acl_or_mask_refused(self):
+    for path, value, message in (
+      (self.log_root, self.acls[self.log_root] + "\nuser:1000:rwx\nmask::rwx", "Untrusted system log root ACL"),
+      (self.directory, self.acls[self.directory].replace("default:user:973:r--", "default:user:973:rw-"), "Unsafe Nginx log directory ACL"),
+      (self.access, self.acls[self.access].replace("user:973:r--", "user:973:rw-"), "Unsafe Alloy log source ACL"),
+      (self.access, self.acls[self.access] + "\nuser:1000:r--", "Unsafe Alloy log source ACL"),
+      (self.error, self.acls[self.error].replace("mask::r--", "mask::rw-"), "Unsafe Alloy log source ACL"),
+    ):
+      with self.subTest(path=path, message=message):
+        old = self.acls[path]
+        self.acls[path] = value
+        self.refuse(message)
+        self.acls[path] = old
+
+  def test_wrong_source_metadata_and_directory_refused(self):
+    self.directory.chmod(0o775)
+    self.refuse("Unsafe dedicated Nginx")
+    self.directory.chmod(0o755)
+    self.owners[self.directory] = (0,999)
+    self.refuse("Unsafe dedicated Nginx")
+    self.owners[self.directory] = (0,4)
+    for path in (self.access, self.error):
+      self.owners[path] = (999,4)
+      self.refuse("Unsafe Alloy log source metadata")
+      self.owners[path] = (33,999)
+      self.refuse("Unsafe Alloy log source metadata")
+      self.owners[path] = (33,4)
+      path.chmod(0o644)
+      self.refuse("Unsafe Alloy log source metadata")
+      path.chmod(0o640)
+
+  def test_real_symlink_hardlink_fifo_refused(self):
+    target = self.root / "outside"
+    local_write(target, b"synthetic only", 0o640)
+    self.access.unlink()
+    self.access.symlink_to(target)
+    self.refuse("Unsafe Alloy log source metadata")
+    self.access.unlink()
+    self.access.hardlink_to(target)
+    self.refuse("Unsafe Alloy log source metadata")
+    self.access.unlink()
+    os.mkfifo(self.access, 0o640)
+    self.refuse("Unsafe Alloy log source metadata")
+    self.access.unlink()
+    local_write(self.access, b"synthetic only", 0o640)
+    # The directory symlink can target an otherwise identical real directory.
+    self.directory.rename(self.log_root / "other")
+    self.directory.symlink_to(self.log_root / "other")
+    self.refuse("Unsafe dedicated Nginx")
+
+  def test_system_log_root_symlink_refused(self):
+    self.log_root.rename(self.root / "elsewhere")
+    self.log_root.symlink_to(self.root / "elsewhere")
+    self.refuse("Unsafe system log root")
+
+  def test_alloy_read_write_probes_fail_closed(self):
+    for path in (self.log_root, self.directory, self.access, self.error):
+      for code in (0, 2):
+        self.write_probe[path] = code
+        self.refuse("Alloy log source is writable or permission probe failed")
+        del self.write_probe[path]
+    self.read_failure.add(self.error)
+    self.refuse("Cannot read source")
+
+  def test_replacement_during_validation_refused(self):
+    probe = infra.alloy_source_nonwritable
+    replacement = self.directory / "replacement"
+    local_write(replacement, b"synthetic replacement", 0o640)
+    def replacing(path):
+      probe(path)
+      if path == self.access:
+        replacement.replace(path)
+    with patch.object(infra, "alloy_source_nonwritable", side_effect=replacing):
+      self.refuse("Alloy log source changed during validation")
+
+  def test_selected_scope_and_web_pending_guard_retained(self):
+    with self.assertRaisesRegex(infra.engine.Refusal, "Unexpected Alloy source environment"):
+      infra.validate_nginx_log_sources("../other")
+    base = self.root / "pfc"
+    web = base / "staging/apps/web"
+    web.mkdir(parents=True)
+    (web / ".deploy-pending.json").symlink_to(self.root / "missing")
+    with patch.object(infra, "has_web_evidence") as evidence:
+      with self.assertRaisesRegex(infra.engine.Refusal, "Interrupted selected Web"):
+        infra.validate_alloy_sources("staging", base)
+      evidence.assert_not_called()
+    (web / ".deploy-pending.json").unlink()
+    with patch.object(infra, "has_web_evidence", return_value=True):
+      infra.validate_alloy_sources("staging", base)
+
+
 class AlloyLifecycleTest(unittest.TestCase):
   def setUp(self):
     temp = tempfile.TemporaryDirectory()
@@ -1420,6 +1624,30 @@ class AlloyLifecycleTest(unittest.TestCase):
         self.make_writable()
         shutil.rmtree(self.base / env)
         self.directory.chmod(0o750)
+
+  def test_source_refusal_blocks_preview_prepare_and_normal_activation(self):
+    mgr = self.manager("staging")
+    peer_bytes = (self.directory / "toyswap-staging.alloy").read_bytes()
+    def refused(env, base):
+      raise infra.engine.Refusal("Source contract changed")
+    source = mgr.sources
+    mgr.sources = refused
+    for check in (True, False):
+      with self.assertRaisesRegex(infra.engine.Refusal, "Source contract changed"):
+        self.install(mgr, check=check)
+      self.assertFalse(mgr.root.exists())
+      self.assertFalse(mgr.target.exists())
+      self.assertEqual(self.reloads(), 0)
+    mgr.sources = source
+    self.install(mgr)
+    mgr.sources = refused
+    before = mgr.pending.read_bytes()
+    with self.assertRaisesRegex(infra.engine.Refusal, "Source contract changed"):
+      mgr.activate()
+    self.assertEqual(mgr.pending.read_bytes(), before)
+    self.assertIsNone(mgr.active())
+    self.assertEqual(self.reloads(), 0)
+    self.assertEqual((self.directory / "toyswap-staging.alloy").read_bytes(), peer_bytes)
 
   def test_dual_environment_pending_gate_and_preserves_peer(self):
     stage, prod = self.manager("staging"), self.manager("production")
