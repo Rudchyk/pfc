@@ -44,6 +44,10 @@
 
 - Follow [Production Incident Management](docs/agents/incident-management.md) for authorized read-only triage, evidence-based diagnosis, controlled recovery and verification of deployed incidents.
 
+## Project Decommissioning
+
+- Before planning or executing project retirement, archival or recovery, follow [Project Decommissioning, Archival and Recovery](docs/agents/decommissioning.md).
+
 ## Environment Configuration
 
 - Before proposing or implementing any environment configuration changes, follow the [Environment Configuration](docs/agents/environment.md) rules.

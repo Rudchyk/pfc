@@ -14,7 +14,10 @@ import threading
 import time
 
 HOSTS = {"production": "pfc.viking-r.pp.ua", "staging": "pfc-staging.viking-r.pp.ua"}
-SOURCE = Path(__file__).with_name("pfc-production.conf")
+SOURCES = {
+  "production": Path(__file__).with_name("pfc-production.conf"),
+  "staging": Path(__file__).with_name("pfc-staging.conf"),
+}
 
 
 def reserve_port():
@@ -69,7 +72,7 @@ def main():
       http_port, https_port = reserve_port(), reserve_port()
       while https_port == http_port:
         https_port = reserve_port()
-      source = SOURCE.read_text()
+      source = "\n".join(path.read_text() for path in SOURCES.values())
       source = source.replace("listen 80;", f"listen 127.0.0.1:{http_port};")
       source = source.replace("listen [::]:80;", "")
       source = source.replace("listen 443 ssl;", f"listen 127.0.0.1:{https_port} ssl;")
