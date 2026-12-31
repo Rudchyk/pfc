@@ -80,6 +80,7 @@ export async function buildLinux(
           ...(migration
             ? ['--target', 'db-toolkit-artifact']
             : [
+                ...(app.kind === 'static' ? ['--target', 'static-artifact'] : []),
                 '--build-arg',
                 'APP_PACKAGE=' + app.workspace,
                 '--build-arg',
@@ -88,8 +89,7 @@ export async function buildLinux(
                 'APP_ARTIFACT=' + artifactName,
                 '--build-arg',
                 'APP_NAME=' + app.name,
-                '--build-arg',
-                'APP_ENTRYPOINT=' + app.entrypoint,
+                ...(app.kind === 'node' ? ['--build-arg', 'APP_ENTRYPOINT=' + app.entrypoint] : []),
               ]),
           '--build-arg',
           'SOURCE_REVISION=' + revision,

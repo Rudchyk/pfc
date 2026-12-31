@@ -21,3 +21,26 @@ export const transferBudgets = {
 // Apply SEO score thresholds only to deliberately indexable routes.
 export const seoScores = { target: 95, minimum: 90 };
 export const seoRoutes = ['/about', '/about/foundation'];
+
+// Independent static reference policy: owner-approved on 2026-12-15
+// against the measured Astro Linux release baseline. Not a universal Astro budget.
+const astroTransferBudget = { script: 0, stylesheet: 0, total: 8 * 1024 };
+export const astroPolicy = {
+  mode: 'enforced',
+  routes: ['/', '/about/'],
+  repetitions,
+  indexable: false,
+  scores: {
+    performance: { target: 95, minimum: 90 },
+    accessibility: { target: 100, minimum: 95 },
+  },
+  diagnosticLimits: {
+    'largest-contentful-paint': 1000,
+    'total-blocking-time': 100,
+    'cumulative-layout-shift': 0.05,
+  },
+  transferBudgets: {
+    '/': astroTransferBudget,
+    '/about/': astroTransferBudget,
+  },
+};

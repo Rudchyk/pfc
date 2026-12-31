@@ -2,7 +2,7 @@
 # Keep the Node version aligned with .nvmrc; Corepack uses packageManager.
 FROM node:24.23.0-bookworm-slim AS dependencies
 WORKDIR /workspace
-ENV NEXT_TELEMETRY_DISABLED=1 TURBO_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 TURBO_TELEMETRY_DISABLED=1 ASTRO_TELEMETRY_DISABLED=1
 
 # Git is required by the DB-free infra artifact tests (temporary repositories).
 RUN apt-get update \
@@ -26,6 +26,21 @@ RUN mkdir /artifact && tar -czf /artifact/db-toolkit.tar.gz -C /db-payload .
 
 FROM scratch AS db-toolkit-artifact
 COPY --from=db-toolkit-builder /artifact/ /
+
+# Independent static payload (no application runtime or workspace dependencies).
+FROM dependencies AS static-builder
+ARG APP_PACKAGE
+ARG APP_OUTPUT
+ARG APP_ARTIFACT
+ARG APP_NAME
+ARG SOURCE_REVISION
+ARG RELEASE_ID
+RUN --network=none pnpm check && pnpm exec turbo run build --filter="$APP_PACKAGE"
+RUN --network=none node scripts/prepare-static-release.mjs "$APP_OUTPUT" "$APP_NAME" "$SOURCE_REVISION" "$RELEASE_ID" /static-payload \
+    && mkdir /artifact && tar -czf "/artifact/$APP_ARTIFACT" -C /static-payload .
+
+FROM scratch AS static-artifact
+COPY --from=static-builder /artifact/ /
 
 FROM dependencies AS builder
 # No runtime credentials or network access during checks or compilation.
