@@ -36,6 +36,10 @@
 
 - Follow [Application Security](docs/agents/security.md) for all projects; apply relevant controls to the actual trust boundaries and features without making optional implementation plans mandatory.
 
+## Logging
+
+- Follow [Logging and Centralized Log Collection](docs/agents/logging.md) for operational event contracts, privacy-safe collection, ownership, resource limits and verification. Centralized collection is an owner-selected capability.
+
 ## Production Incidents
 
 - Follow [Production Incident Management](docs/agents/incident-management.md) for authorized read-only triage, evidence-based diagnosis, controlled recovery and verification of deployed incidents.
