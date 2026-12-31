@@ -56,14 +56,63 @@ The following boundaries must mirror installation. They are not executable CLI e
 
 Preserve a durable checkpoint outside paths scheduled for removal. Stop at missing contracts; do not invent commands or silently fall back to recursive deletion.
 
-## 6. External dependencies and shared operator
+## 6. Retire selected logging sources and historical telemetry
+
+Follow the Alloy component lifecycle before removing source files. For an approved staging retirement, inspect status and review the exact selected fragment plan:
+
+```bash
+sudo pfc-infra status --scope=alloy --environment=staging
+sudo pfc-infra disable --scope=alloy --environment=staging --check
+sudo pfc-infra disable --scope=alloy --environment=staging
+sudo pfc-infra activate --scope=alloy --environment=staging
+sudo pfc-infra status --scope=alloy --environment=staging
+```
+
+Review the plan before applying and obtain activation approval separately. Verify no pending revision, no drift, unchanged peer fragments, and healthy Alloy/Loki. Disable collection before ingress and application retirement; remove source files and state only after writers are stopped. Inventory exact environment-owned Nginx access/error files (including rotations) and Alloy component directories. For staging, the observed state directories are `/var/lib/alloy/data/loki.source.file.pfc_web_staging_access` and `/var/lib/alloy/data/loki.source.file.pfc_web_staging_error`. Verify no active component references, no symlinks or unexpected contents, and only the expected `positions.yml` files. With destructive approval, remove the exact files and use rmdir for empty directories. Do not remove shared Alloy storage or restart Alloy merely to clean positions. Verify absence and service health. This manual state cleanup is not an implemented guarded uninstall.
+
+Historical Loki deletion requires explicit approval of exact selectors and a fixed time interval, consistent with archive, retention and legal requirements. Otherwise retain historical telemetry under shared retention. Never delete shared chunks, WAL, index, or Compactor storage manually. For staging, the exact selectors are:
+
+- `{job="pfc-web-nginx-access",environment="staging"}`
+- `{job="pfc-web-nginx-error",environment="staging"}`
+
+For production independently discover and verify the corresponding labels; never broaden the selector to a job or environment alone. Check the running Loki version and effective configuration and confirm Compactor retention, delete request store, compatible schema, and `deletion_mode: filter-and-delete`. On Shared the verified local endpoint is `http://127.0.0.1:3100`. Read existing requests first:
+
+```bash
+curl -fsS http://127.0.0.1:3100/config | grep -E 'deletion_mode:|delete_request|retention_enabled:|retention_delete_delay:|compaction_interval:'
+curl -fsS http://127.0.0.1:3100/loki/api/v1/delete
+```
+
+Record approved START and END as Unix seconds, covering only the intended retired environment history. Capture a read-only baseline of selected and peer streams. After explicit approval, submit each exact selector once; the following staging example requires START and END to be set to the approved values:
+
+```bash
+(
+set -euo pipefail
+: "${START:?approved start required}" "${END:?approved end required}"
+[[ "$START" =~ ^[0-9]+$ && "$END" =~ ^[0-9]+$ ]]
+test "$START" -lt "$END"
+for JOB in pfc-web-nginx-access pfc-web-nginx-error; do
+  curl --fail-with-body -sS -X POST -G \
+    'http://127.0.0.1:3100/loki/api/v1/delete' \
+    --data-urlencode "query={job=\"$JOB\",environment=\"staging\"}" \
+    --data-urlencode "start=$START" \
+    --data-urlencode "end=$END" \
+    -w '\nHTTP %{http_code}\n'
+done
+)
+```
+
+Expect HTTP 204 and record request IDs, selectors, interval and status from GET /loki/api/v1/delete. On interruption re-read requests before any retry. A received request is not completed deletion. Wait for the effective cancellation period and Compactor processing; verify processed status, query the approved interval in supported windows, confirm selected records are absent and peer logs remain accessible. Query absence alone is not proof of physical erasure. Do not change shared retention or restart Loki to accelerate deletion. On 2026-12-31 Shared had 24h cancellation, 10m compaction, 2h retention delete delay and 72h staging retention; these are observed settings, not universal constants. The two staging requests were received, not yet verified processed (#106).
+
+Systemd journal is shared: retain service history until normal rotation; do not vacuum or remove shared journal files to erase one unit. Record this residual explicitly.
+
+## 7. External dependencies and shared operator
 
 Review DNS, tunnels, access, deploy credentials and other external dependencies (#112). Remove only separately approved owned resources. Preserve shared services and any dependencies still needed by a peer.
 
 Remove shared operator tooling last, after proving no remaining consumers and independent recovery. A complete guarded operator uninstall remains a #110 implementation gap. Do not remove the operator merely because one environment is retired.
 
-## 7. Interruption and final verification
+## 8. Interruption and final verification
 
 Stop on unexpected state; preserve journals and evidence. Re-discover before resuming. Do not blindly retry irreversible operations or recreate removed resources. Use the affected component's documented recovery procedure; project restore requires a separately approved isolated target.
 
-Verify exact resource absence, peer/shared health, loaded configuration, expected alert state and independent archive accessibility. Preserve historical telemetry under shared retention. Record retained resources, unresolved gaps and owner acceptance separately for each environment. The previous manual pilot cleanup and staging redeployment do not constitute acceptance of automated retirement.
+Verify exact resource absence, peer/shared health, loaded configuration, expected alert state and independent archive accessibility. Preserve historical telemetry under shared retention unless separately approved for scoped deletion under section 6. Record pending deletion requests and verify completion before claiming historical cleanup. Record retained resources, unresolved gaps and owner acceptance separately for each environment. The previous manual pilot cleanup and staging redeployment do not constitute acceptance of automated retirement.
